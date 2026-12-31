@@ -358,6 +358,31 @@ func (f *LedgerFacts) PlanInstalments(ctx context.Context,
 	return paymentsPlanInstalments(items), nil
 }
 
+// PlanPosition returns one plan reference's account facts, marker state and
+// whole instalment list for adoption by Payments.
+func (f *LedgerFacts) PlanPosition(ctx context.Context, planReference string) (payments.PlanPosition, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.PlanPosition{}, err
+	}
+	position, err := f.planFacts.PlanPosition(ctx, planReference)
+	if err != nil {
+		return payments.PlanPosition{}, err
+	}
+	return paymentsPlanPosition(position), nil
+}
+
+func paymentsPlanPosition(p accounting.PlanPosition) payments.PlanPosition {
+	return payments.PlanPosition{
+		AccountReference:      p.AccountReference,
+		RegistrationReference: p.RegistrationReference,
+		TaxpayerReference:     p.TaxpayerReference,
+		TaxType:               p.TaxType,
+		Currency:              p.Currency,
+		State:                 p.State,
+		Instalments:           paymentsPlanInstalments(p.Instalments),
+	}
+}
+
 // ActivePlanInstalments returns the whole instalment list of an account's
 // active plan, empty when the account has no active plan.
 func (f *LedgerFacts) ActivePlanInstalments(ctx context.Context, account string) ([]accounting.PlanInstalment, error) {

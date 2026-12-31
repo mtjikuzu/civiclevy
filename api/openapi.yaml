@@ -10691,7 +10691,7 @@ paths:
       operationId: post_api_v1_payment_sender_families_family_adoptions
       tags: [Payments]
       summary: Adopt an existing reference into a real sender family
-      description: Creates the Payments record around an existing reference in a family that is already real. A simulated family answers 409 family_not_switched, a malformed or blank reference answers 422 at /reference, and repeating the same reference returns the existing record.
+      description: Creates the Payments record around an existing reference in a family that is already real. A simulated family answers 409 family_not_switched, a malformed or blank reference answers 422 at /reference, and repeating the same reference returns the existing record. Adopting a plan reference imports the plan and its whole instalment list from the ledger's plan facts.
       parameters:
         - { name: family, in: path, required: true, schema: { type: string, enum: [clearing, refund, plan, tourist_refund] }, example: refund }
       x-access-policy:
@@ -10727,7 +10727,7 @@ paths:
       operationId: post_api_v1_payment_sender_families_family_takeover
       tags: [Payments]
       summary: Switch a sender family to real
-      description: Switches a simulated family to real while the ledger holds no work in flight for that family. Open ledger work answers 409 work_in_flight listing the references, an unbackfilled clearing family answers 409 backfill_incomplete, and an already real family answers 409 family_already_real.
+      description: Switches a simulated family to real while the ledger holds no work in flight for that family. Open ledger work answers 409 work_in_flight listing the references, an unbackfilled clearing family answers 409 backfill_incomplete, and an already real family answers 409 family_already_real. Active plan markers do not refuse the plan family; adoption carries each plan into Payments.
       parameters:
         - { name: family, in: path, required: true, schema: { type: string, enum: [clearing, refund, plan, tourist_refund] }, example: refund }
         - $ref: '#/components/parameters/IdempotencyKey'

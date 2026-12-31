@@ -31,7 +31,7 @@ func TestSenderFamilyPureHelpers(t *testing.T) {
 	}{
 		{"refund", "refund", true},
 		{"refund", "plan", false},
-		{"plan", "plan", true},
+		{"plan", "plan", false},
 		{"plan", "refund", false},
 		{"clearing", "refund", false},
 		{"tourist_refund", "plan", false},
@@ -53,8 +53,8 @@ func TestSenderFamilyPureHelpers(t *testing.T) {
 	if detail := workInFlightDetail(refunds); detail != "Work in flight: REF-1, REF-2." {
 		t.Fatalf("work detail = %q", detail)
 	}
-	if plans := workInFlightForFamily(items, "plan"); len(plans) != 1 || plans[0].Reference != "PLAN-1" {
-		t.Fatalf("plan work = %+v", plans)
+	if plans := workInFlightForFamily(items, "plan"); len(plans) != 0 {
+		t.Fatalf("plan work = %+v, want none", plans)
 	}
 	if clearing := workInFlightForFamily(items, "clearing"); len(clearing) != 0 {
 		t.Fatalf("clearing work = %+v", clearing)

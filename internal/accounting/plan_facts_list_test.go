@@ -87,6 +87,68 @@ func assertUnwoundPlanInstalments(t *testing.T, p assessmentFixture, account str
 	}
 }
 
+func TestPlanPositionReadsAccountStateAndWholeSchedule(t *testing.T) {
+	t.Parallel()
+	_, p := planInstalmentFixture(t)
+	readyForBalance(t, p)
+	references := planInstalmentReferences(t, p)
+	q := PlanFactsQuery{Store: p.store, Pack: p.Pack}
+	position, err := q.PlanPosition(t.Context(), planReference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPlanPosition(t, p, position, planStateActive)
+	assertPlanInstalmentList(t, position.Instalments, references, 0, 0)
+
+	p.payPlan(t, "PLAN-POSITION-1", planReference, 1050_00)
+	position, err = q.PlanPosition(t.Context(), planReference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPlanPosition(t, p, position, planStateActive)
+	assertPlanInstalmentList(t, position.Instalments, references, 1, 0)
+
+	p.payPlan(t, "PLAN-POSITION-REST", planReference, 11*1050_00)
+	position, err = q.PlanPosition(t.Context(), planReference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPlanPosition(t, p, position, planStateSettled)
+	assertPlanInstalmentList(t, position.Instalments, references, 12, 0)
+}
+
+func assertPlanPosition(t *testing.T, p assessmentFixture, got PlanPosition, state string) {
+	t.Helper()
+	if got.AccountReference == "" || got.RegistrationReference != p.Registration ||
+		got.TaxpayerReference != p.Taxpayer || got.TaxType != "vat" ||
+		got.Currency != p.Pack.Currency || got.State != state {
+		t.Fatalf("plan position = %+v, want state %s", got, state)
+	}
+}
+
+func TestPlanPositionRefusesUnknownAndUnavailable(t *testing.T) {
+	t.Parallel()
+	p := newAssessmentFixture(t)
+	q := PlanFactsQuery{Store: p.store, Pack: p.Pack}
+	if _, err := q.PlanPosition(t.Context(), "PLAN-NONE"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown plan position = %v", err)
+	}
+	if _, err := q.PlanPosition(t.Context(), " "); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("blank plan position = %v", err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := q.PlanPosition(cancelled, planReference); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("cancelled plan position = %v", err)
+	}
+	if _, err := (PlanFactsQuery{Pack: p.Pack}).PlanPosition(t.Context(), planReference); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("plan position without store = %v", err)
+	}
+	if _, err := (PlanFactsQuery{Store: p.store}).PlanPosition(t.Context(), planReference); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("plan position without pack = %v", err)
+	}
+}
+
 func TestActivePlanInstalmentsAreEmptyWithNoPlan(t *testing.T) {
 	t.Parallel()
 	p := newAssessmentFixture(t)
