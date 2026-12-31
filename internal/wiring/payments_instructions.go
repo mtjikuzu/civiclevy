@@ -30,11 +30,12 @@ type paymentsInstructionDeps struct {
 	enrichment paymentsmodule.Enrichment
 	signer     paymentsmodule.PaymentReceiptSigner
 	taxpayers  paymentsmodule.PaymentReceiptTaxpayers
+	confirmer  paymentsmodule.RefundSettlementConfirmer
 }
 
 func paymentsInstructionHandlers(deps paymentsInstructionDeps) map[string]paymentsmodule.InstructionAnswerHandler {
 	handlers := paymentsmodule.RefundAnswerHandlersWithEnrichment(
-		deps.ledger, deps.clock, deps.pack, deps.registry, deps.filing, deps.enrichment)
+		deps.ledger, deps.clock, deps.pack, deps.registry, deps.filing, deps.enrichment, deps.confirmer)
 	for message, handler := range paymentsmodule.PlanAnswerHandlers(deps.store, deps.clock) {
 		handlers[message] = handler
 	}
@@ -154,8 +155,10 @@ func paymentsRefundAuditDestination(st *store.Store, c clock.Clock,
 
 // paymentsRefundSettlementDestination marks a claim paid once Accounting
 // confirms the refund payable settled.
-func paymentsRefundSettlementDestination(st *store.Store, c clock.Clock) delivery.Destination {
-	consumer := paymentsmodule.NewRefundSettlementConsumer(st, c)
+func paymentsRefundSettlementDestination(st *store.Store, c clock.Clock,
+	confirmer paymentsmodule.RefundSettlementConfirmer,
+) delivery.Destination {
+	consumer := paymentsmodule.NewRefundSettlementConsumer(st, c, confirmer)
 	return delivery.Destination{
 		ID: paymentsRefundSettlementDestinationID,
 		Subscriptions: []delivery.Subscription{{

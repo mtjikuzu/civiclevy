@@ -41,6 +41,7 @@ const (
 	JobProviderSettlementWatch = "provider_settlement_watch"
 	JobLedgerParity            = "ledger_parity"
 	JobPayoutHandoff           = "payout_handoff"
+	JobClosureRefundReadback   = "closure_refund_readback"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in

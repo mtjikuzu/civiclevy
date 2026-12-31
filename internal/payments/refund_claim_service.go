@@ -26,6 +26,7 @@ type refundClaims struct {
 	filing     FilingFacts
 	writer     *audit.Writer
 	enrichment Enrichment
+	confirmer  RefundSettlementConfirmer
 }
 
 func (s refundClaims) officer(actor auth.Principal) bool {
@@ -147,19 +148,31 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 }
 
 func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim, minor int64, jobRun string) error {
-	intake, channel, correlation := RefundIntakeClaim, channelForPaymentActor(actor), ""
-	if jobRun != "" {
-		intake, channel, correlation = RefundIntakeAssessment, audit.ChannelService, "payments-job-"+jobRun
-	}
-	err := insertRefundClaim(ctx, tx, c, minor, s.pack, actor.ID, intake)
-	if errors.Is(err, pgx.ErrNoRows) {
+	intake, channel, correlation := c.Intake, channelForPaymentActor(actor), ""
+	if intake == "" {
+		intake = RefundIntakeClaim
 		if jobRun != "" {
+			intake = RefundIntakeAssessment
+		}
+	}
+	if intake == RefundIntakeAssessment || intake == RefundIntakeDeregistration {
+		channel = audit.ChannelService
+	}
+	if jobRun != "" {
+		correlation = "payments-job-" + jobRun
+	} else if intake == RefundIntakeDeregistration {
+		correlation = "payments-closure:" + c.CaseReference + ":" + c.TaxType
+	}
+	c.Intake = intake
+	created, err := insertRefundClaim(ctx, tx, c, minor, s.pack, actor.ID, intake)
+	if err != nil {
+		return err
+	}
+	if !created {
+		if intake == RefundIntakeDeregistration || jobRun != "" {
 			return nil
 		}
 		return domain.NewConflict(domain.ReasonClaimAlreadyOpen, "/account", refundAlreadyOpenDetail)
-	}
-	if err != nil {
-		return err
 	}
 	if err := s.startRefundReservation(ctx, tx, c, jobRun); err != nil {
 		return err

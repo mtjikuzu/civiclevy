@@ -91,7 +91,7 @@ func TestBuildEventDeliveryRoutesTaskEventToSubscribedDestinationOnly(t *testing
 	}
 }
 
-func TestBuildEventDeliveryRoutesRefundClearanceToAccounting(t *testing.T) {
+func TestBuildEventDeliveryRoutesRefundClearanceToPaymentsNotLocalRouter(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	instant := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -121,13 +121,8 @@ func TestBuildEventDeliveryRoutesRefundClearanceToAccounting(t *testing.T) {
 		t.Fatalf("append refund clearance event: %v", err)
 	}
 	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
+	if err != nil || result.Acknowledged != 0 || result.Failed != 1 {
 		t.Fatalf("DispatchDue result=%+v err=%v", result, err)
-	}
-	record, found, err := dispatcher.Delivery(t.Context(),
-		outbox.TaskDestinationAccounting, event.ID)
-	if err != nil || !found || record.State != delivery.StateAcknowledged {
-		t.Fatalf("accounting refund delivery = %+v found=%v err=%v", record, found, err)
 	}
 	var applied int
 	if err := st.QueryRow(t.Context(),
@@ -135,8 +130,8 @@ func TestBuildEventDeliveryRoutesRefundClearanceToAccounting(t *testing.T) {
 		outbox.TaskDestinationAccounting, event.ID).Scan(&applied); err != nil {
 		t.Fatalf("count applied refund clearance: %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("accounting applied refund rows = %d, want 1", applied)
+	if applied != 0 {
+		t.Fatalf("local router applied refund rows = %d, want 0", applied)
 	}
 }
 

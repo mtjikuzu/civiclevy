@@ -12,16 +12,19 @@ import (
 )
 
 const (
-	refundClaimKind       = "refund_claim"
-	refundClaimOpened     = "refund_claim_opened"
-	refundAmountPointer   = "/amount"
-	refundPayoutPointer   = "/payout_account_reference"
-	refundSubmitted       = "submitted"
-	refundVerifying       = "verifying"
-	refundReserved        = "reserved"
-	refundRefused         = "refused"
-	refundMandateDetail   = "No current mandate allows a refund request for this tax type."
-	refundPendingApproval = "pending_approval"
+	refundClaimKind   = "refund_claim"
+	refundClaimOpened = "refund_claim_opened"
+	// RefundIntakeDeregistration marks a claim opened for a registry closure
+	// refund request.
+	RefundIntakeDeregistration = "deregistration"
+	refundAmountPointer        = "/amount"
+	refundPayoutPointer        = "/payout_account_reference"
+	refundSubmitted            = "submitted"
+	refundVerifying            = "verifying"
+	refundReserved             = "reserved"
+	refundRefused              = "refused"
+	refundMandateDetail        = "No current mandate allows a refund request for this tax type."
+	refundPendingApproval      = "pending_approval"
 	// RefundClaimStateReducing awaits Accounting confirmation of a lower reservation.
 	RefundClaimStateReducing = "reducing"
 	refundApproved           = "approved"
@@ -67,6 +70,11 @@ type RefundClaim struct {
 	VoucherNumber       string                            `json:"voucher_number,omitempty"`
 	EnrichmentReference string                            `json:"enrichment_reference,omitempty"`
 	EnrichmentAnswer    string                            `json:"enrichment_answer,omitempty"`
+
+	Intake                string `json:"-"`
+	CaseReference         string `json:"-"`
+	RegistrationReference string `json:"-"`
+	RefundReference       string `json:"-"`
 
 	amountMinor         int64  `json:"-"`
 	fractionalDigits    int    `json:"-"`

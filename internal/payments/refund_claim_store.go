@@ -72,22 +72,36 @@ func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, 
 
 func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int64,
 	pack *countrypack.Pack, actor domain.PrincipalID, intake string,
-) error {
+) (bool, error) {
 	c.amountMinor = minor
 	const insert = `INSERT INTO payments.refund_claim
 		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
-		 fractional_digits,intake,state,credit_reference,requested_by,created_at,pack_version,refund_reference)
-		SELECT ref,$1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,ref
+		 fractional_digits,intake,state,credit_reference,requested_by,created_at,pack_version,refund_reference,
+		 case_reference,registration_reference)
+		SELECT ref,$1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,
+		       COALESCE(NULLIF($14,''),ref),NULLIF($15,''),NULLIF($16,'')
 		FROM (SELECT 'RFC-' || nextval('payments.refund_claim_reference_seq') AS ref) AS claim`
 	query := insert + ` ON CONFLICT (taxpayer) WHERE ` + openRefundClaim + `
 		DO NOTHING RETURNING reference`
-	if c.State == refundCarriedForward {
+	switch {
+	case intake == RefundIntakeDeregistration:
+		query = insert + ` ON CONFLICT (case_reference,tax_type) WHERE intake='deregistration'
+			DO NOTHING RETURNING reference`
+	case c.State == refundCarriedForward:
 		query = insert + ` ON CONFLICT (account_reference,amount_minor) WHERE state='carried_forward'
 			DO NOTHING RETURNING reference`
 	}
-	return tx.QueryRow(ctx, query,
+	err := tx.QueryRow(ctx, query,
 		c.TaxpayerReference, c.AccountReference, c.TaxType, c.PayoutAccountReference, minor, c.Currency,
-		pack.FractionalDigits, intake, c.State, c.CreditReference, actor, c.CreatedAt, pack.Edition).Scan(&c.Reference)
+		pack.FractionalDigits, intake, c.State, c.CreditReference, actor, c.CreatedAt, pack.Edition,
+		c.RefundReference, c.CaseReference, c.RegistrationReference).Scan(&c.Reference)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,
@@ -99,7 +113,8 @@ const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,
 	COALESCE((SELECT e.reference FROM payments.enrichment_request e
 	WHERE e.claim_reference=c.reference ORDER BY e.id DESC LIMIT 1),''),
 	COALESCE((SELECT e.answer FROM payments.enrichment_request e
-	WHERE e.claim_reference=c.reference ORDER BY e.id DESC LIMIT 1),'')
+	WHERE e.claim_reference=c.reference ORDER BY e.id DESC LIMIT 1),''),
+	intake,COALESCE(case_reference,''),COALESCE(registration_reference,''),COALESCE(refund_reference,'')
 	FROM payments.refund_claim c WHERE c.reference=$1`
 
 func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
@@ -108,7 +123,8 @@ func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &c.amountMinor, &c.Currency, &c.fractionalDigits, &c.State,
 		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest,
 		&c.ApprovedBySystem, &c.cancellationPending, &c.residualMinor, &c.VoucherNumber, &c.VerificationReference,
-		&c.EnrichmentReference, &c.EnrichmentAnswer)
+		&c.EnrichmentReference, &c.EnrichmentAnswer,
+		&c.Intake, &c.CaseReference, &c.RegistrationReference, &c.RefundReference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefundClaim{}, domain.ErrNotFound
 	}
