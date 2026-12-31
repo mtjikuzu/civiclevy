@@ -43,6 +43,8 @@ const (
 	TouristClaimStateInspectionRequired = "inspection_required"
 	TouristClaimStateRejectedBorder     = "rejected_border"
 	TouristClaimStateExpired            = "expired"
+	TouristClaimStatePayoutQueued       = "payout_queued"
+	TouristClaimStatePaid               = "paid"
 )
 
 // TouristClaimRequest is a traveller's document and purchases at issue.

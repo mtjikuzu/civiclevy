@@ -270,6 +270,9 @@ const (
 	ReasonBatchAlreadyLoaded        Code = "batch_already_loaded"
 	ReasonBatchAlreadyReleased      Code = "batch_already_released"
 	ReasonDigestMismatch            Code = "digest_mismatch"
+	ReasonExitNotValidated          Code = "exit_not_validated"
+	ReasonCashCapExceeded           Code = "cash_cap_exceeded"
+	ReasonClaimAlreadyPaid          Code = "claim_already_paid"
 	ReasonWorkInFlight              Code = "work_in_flight"
 	ReasonFamilyAlreadyReal         Code = "family_already_real"
 	ReasonFamilyNotSwitched         Code = "family_not_switched"
@@ -389,6 +392,7 @@ func AllConflictReasons() []Code {
 		ReasonTillNotReconciled, ReasonDepositReceiptMissing,
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
+		ReasonExitNotValidated, ReasonCashCapExceeded, ReasonClaimAlreadyPaid,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
 		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonReceiptNotReady,
 		ReasonPaymentNotCleared, ReasonBackfillIncomplete,

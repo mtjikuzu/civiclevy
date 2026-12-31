@@ -79,6 +79,7 @@ func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[st
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaPayoutAccountChanged, reflect.TypeFor[paymentsmodule.PayoutAccountChanged](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaPayoutAccountRequired, reflect.TypeFor[paymentsmodule.PayoutAccountRequired](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaTouristClaimIssued, reflect.TypeFor[paymentsmodule.TouristClaimIssued](), nil, true)
+	assertSchema(t, paymentSpec, paymentsmodule.SchemaTouristClaimPaid, reflect.TypeFor[paymentsmodule.TouristClaimPaid](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaRefundAuditReferred, reflect.TypeFor[paymentsmodule.RefundAuditReferred](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaRefundAuditSampled, reflect.TypeFor[paymentsmodule.RefundAuditSampled](), nil, true)
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaRefundClaimDecided, paymentsmodule.RefundClaimDecided{})
@@ -113,6 +114,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountChangedAction, paymentsmodule.SchemaPayoutAccountChanged},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountRequiredAction, paymentsmodule.SchemaPayoutAccountRequired},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimIssuedAction, paymentsmodule.SchemaTouristClaimIssued},
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimPaidAction, paymentsmodule.SchemaTouristClaimPaid},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundSetOffNotifiedAction, paymentsmodule.SchemaRefundSetOffNotified},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentReturnNotifiedAction, paymentsmodule.SchemaPaymentReturnNotified},
@@ -160,6 +162,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanCompleted)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanInstalmentReminder)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanInGrace)
+	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaTouristClaimPaid)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanReduced)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanDefaulted)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundClaimDecided)

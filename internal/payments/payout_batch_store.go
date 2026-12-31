@@ -18,13 +18,24 @@ const (
 	prepared_by,prepared_at,released_by,released_at,signature,signing_key_id,
 	cancelled_by,cancelled_at,withdrawn_by,withdrawn_at,revision,
 	file_bytes,COALESCE(file_sha256,''),COALESCE(instruction_count,0),COALESCE(control_sum_minor,0)`
-	payoutInstructionColumns = `batch_reference,line_number,claim_reference,
-	payout_account_reference,end_to_end_id,amount_minor,state,created_at`
+	payoutInstructionColumns = `batch_reference,line_number,COALESCE(claim_reference,''),
+	COALESCE(tourist_claim_reference,''),payout_account_reference,end_to_end_id,
+	amount_minor,state,created_at`
 )
 
 func livePayoutBatchClaims(ctx context.Context, db store.DBTX, refs []string) (map[string]bool, error) {
-	rows, err := db.Query(ctx, `SELECT claim_reference FROM `+payoutInstructionTable+`
-		WHERE claim_reference = ANY($1::text[]) AND state <> $2`,
+	return livePayoutBatchClaimColumn(ctx, db, "claim_reference", refs)
+}
+
+func liveTouristPayoutBatchClaims(ctx context.Context, db store.DBTX, refs []string) (map[string]bool, error) {
+	return livePayoutBatchClaimColumn(ctx, db, "tourist_claim_reference", refs)
+}
+
+func livePayoutBatchClaimColumn(ctx context.Context, db store.DBTX,
+	column string, refs []string,
+) (map[string]bool, error) {
+	rows, err := db.Query(ctx, `SELECT `+column+` FROM `+payoutInstructionTable+`
+		WHERE `+column+` = ANY($1::text[]) AND state <> $2`,
 		refs, PayoutInstructionStateWithdrawn)
 	if err != nil {
 		return nil, err
@@ -60,11 +71,18 @@ func insertPayoutBatch(ctx context.Context, db store.DBTX, row storedPayoutBatch
 }
 
 func insertPayoutInstruction(ctx context.Context, db store.DBTX, row storedPayoutInstruction) error {
+	var refund, tourist any
+	if row.ClaimReference != "" {
+		refund = row.ClaimReference
+	}
+	if row.TouristClaimReference != "" {
+		tourist = row.TouristClaimReference
+	}
 	_, err := db.Exec(ctx, `INSERT INTO `+payoutInstructionTable+`
-		(batch_reference,line_number,claim_reference,payout_account_reference,
-		 end_to_end_id,amount_minor,state,created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		row.BatchReference, row.LineNumber, row.ClaimReference,
+		(batch_reference,line_number,claim_reference,tourist_claim_reference,
+		 payout_account_reference,end_to_end_id,amount_minor,state,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		row.BatchReference, row.LineNumber, refund, tourist,
 		row.PayoutAccountReference, row.EndToEndID, row.AmountMinor, row.State, row.CreatedAt)
 	return err
 }
@@ -116,8 +134,8 @@ func listPayoutInstructions(ctx context.Context, db store.DBTX,
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedPayoutInstruction, error) {
 		var item storedPayoutInstruction
 		err := row.Scan(&item.BatchReference, &item.LineNumber, &item.ClaimReference,
-			&item.PayoutAccountReference, &item.EndToEndID, &item.AmountMinor,
-			&item.State, &item.CreatedAt)
+			&item.TouristClaimReference, &item.PayoutAccountReference, &item.EndToEndID,
+			&item.AmountMinor, &item.State, &item.CreatedAt)
 		item.CreatedAt = item.CreatedAt.UTC()
 		return item, err
 	})

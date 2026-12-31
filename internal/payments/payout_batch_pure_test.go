@@ -10,10 +10,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func payoutBatchPointerInt(value int64) *int64 {
-	return &value
-}
-
 func TestParsePayoutBatchRequestNormalizesClaims(t *testing.T) {
 	t.Parallel()
 	claims, err := parsePayoutBatchRequest(PayoutBatchRequest{
@@ -82,28 +78,27 @@ func TestPayoutBatchClaimReadiness(t *testing.T) {
 func TestPayoutBatchTotalRejectsInvalidClaims(t *testing.T) {
 	t.Parallel()
 	pack := refundReadPack(t)
-	first := RefundClaim{Reference: "RFC-1", State: RefundClaimStateQueued,
-		Currency: pack.Currency, fractionalDigits: pack.FractionalDigits,
-		residualMinor: payoutBatchPointerInt(1250000)}
+	first := batchClaim{kind: batchClaimRefund, reference: "RFC-1",
+		payoutAccountRef: "payout-1", amountMinor: 1250000}
 	second := first
-	second.Reference = "RFC-2"
-	second.residualMinor = payoutBatchPointerInt(250000)
-	if total, err := payoutBatchTotal(pack, []RefundClaim{first, second}); err != nil || total != 1500000 {
+	second.reference = "RFC-2"
+	second.amountMinor = 250000
+	if total, err := payoutBatchTotal(pack, []batchClaim{first, second}); err != nil || total != 1500000 {
 		t.Fatalf("total = %d, err %v; want 1500000", total, err)
 	}
 	for _, tc := range []struct {
 		name   string
 		pack   bool
-		claims []RefundClaim
+		claims []batchClaim
 	}{
-		{"missing pack", false, []RefundClaim{first}},
+		{"missing pack", false, []batchClaim{first}},
 		{"empty claims", true, nil},
-		{"not ready", true, []RefundClaim{{Reference: "RFC-1"}}},
-		{"overflow", true, []RefundClaim{
-			{Reference: "RFC-1", State: RefundClaimStateQueued, Currency: pack.Currency,
-				fractionalDigits: pack.FractionalDigits, residualMinor: payoutBatchPointerInt(math.MaxInt64)},
-			{Reference: "RFC-2", State: RefundClaimStateQueued, Currency: pack.Currency,
-				fractionalDigits: pack.FractionalDigits, residualMinor: payoutBatchPointerInt(1)},
+		{"not ready", true, []batchClaim{{kind: batchClaimRefund, reference: "RFC-1"}}},
+		{"unknown kind", true, []batchClaim{{kind: "other", reference: "RFC-1",
+			payoutAccountRef: "payout-1", amountMinor: 1}}},
+		{"overflow", true, []batchClaim{
+			{kind: batchClaimRefund, reference: "RFC-1", payoutAccountRef: "payout-1", amountMinor: math.MaxInt64},
+			{kind: batchClaimRefund, reference: "RFC-2", payoutAccountRef: "payout-2", amountMinor: 1},
 		}},
 	} {
 		gotPack := pack

@@ -17,6 +17,8 @@ x-catalogue:
     - '#/channels/payments/messages/payment_cleared'
   tourist_claim_issued:
     - '#/channels/payments/messages/tourist_claim_issued'
+  tourist_claim_paid:
+    - '#/channels/payments/messages/tourist_claim_paid'
   payout_account_changed:
     - '#/channels/payments/messages/payout_account_changed'
   payout_account_required:
@@ -127,6 +129,10 @@ channels:
         summary: Payments issued a tourist claim. The subject is the claim reference.
         x-actions: [tourist_claim_issued]
         payload: {$ref: '#/components/schemas/TouristClaimIssued'}
+      tourist_claim_paid:
+        summary: Payments confirmed a tourist claim payout. The subject is the claim reference.
+        x-actions: [tourist_claim_paid]
+        payload: {$ref: '#/components/schemas/TouristClaimPaid'}
       payout_account_changed:
         summary: A replacement entered cooling. The registry resolves the earlier contacts at registered_at.
         x-actions: [payout_account_changed]
@@ -366,6 +372,7 @@ components:
           oneOf:
             - {$ref: '#/components/schemas/PaymentCleared'}
             - {$ref: '#/components/schemas/TouristClaimIssued'}
+            - {$ref: '#/components/schemas/TouristClaimPaid'}
             - {$ref: '#/components/schemas/PaymentReceipted'}
             - {$ref: '#/components/schemas/PaymentReturnNotified'}
             - {$ref: '#/components/schemas/ChequeDishonoured'}
@@ -748,6 +755,16 @@ components:
         planned_departure: {type: string, format: date}
         payout_mode: {type: string, minLength: 1}
         invoice_count: {type: integer, minimum: 1}
+    TouristClaimPaid:
+      type: object
+      required: [schema_id, schema_version, claim_reference, amount, payout_mode, paying_account]
+      properties:
+        schema_id: {type: string, const: TouristClaimPaid}
+        schema_version: {type: integer, const: 1}
+        claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+        payout_mode: {type: string, minLength: 1}
+        paying_account: {type: string, minLength: 1}
     PayoutAccountChanged:
       type: object
       required: [schema_id, schema_version, account_reference, taxpayer_reference, registered_at]
