@@ -17,17 +17,25 @@ const refundClaimPaidAction = "refund_claim_paid"
 // RefundSettlementConsumer marks a queued refund claim paid once Accounting
 // confirms the refund payable settled.
 type RefundSettlementConsumer struct {
-	db     *Store
-	clock  clock.Clock
-	writer *audit.Writer
+	db        *Store
+	clock     clock.Clock
+	writer    *audit.Writer
+	confirmer RefundSettlementConfirmer
 }
 
 // NewRefundSettlementConsumer builds the refund settlement consumer.
-func NewRefundSettlementConsumer(db *Store, c clock.Clock) *RefundSettlementConsumer {
+func NewRefundSettlementConsumer(db *Store, c clock.Clock,
+	confirmer ...RefundSettlementConfirmer,
+) *RefundSettlementConsumer {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	return &RefundSettlementConsumer{db: db, clock: c, writer: audit.NewWriter(c)}
+	var settlementConfirmer RefundSettlementConfirmer
+	if len(confirmer) > 0 {
+		settlementConfirmer = confirmer[0]
+	}
+	return &RefundSettlementConsumer{db: db, clock: c, writer: audit.NewWriter(c),
+		confirmer: settlementConfirmer}
 }
 
 func (c *RefundSettlementConsumer) ready() error {
@@ -63,7 +71,7 @@ func (c *RefundSettlementConsumer) apply(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	if before.State != RefundClaimStateQueued {
-		return nil
+		return confirmClosureRefund(ctx, c.confirmer, before)
 	}
 	after := before
 	after.State = RefundClaimStatePaid
@@ -80,7 +88,10 @@ func (c *RefundSettlementConsumer) apply(ctx context.Context, tx pgx.Tx,
 		ChangedFields:        []string{instructionStateField, refundFundingRevision},
 		CorrelationReference: eventID,
 	}
-	return WriteHistory(ctx, tx, c.writer, HistoryChange{
+	if err := WriteHistory(ctx, tx, c.writer, HistoryChange{
 		Record: record, Before: before, After: after,
-	})
+	}); err != nil {
+		return err
+	}
+	return confirmClosureRefund(ctx, c.confirmer, after)
 }

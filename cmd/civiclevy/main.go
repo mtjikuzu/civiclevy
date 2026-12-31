@@ -198,7 +198,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		dailyJobs = append(dailyJobs,
 			reportBuild,
 			payments.TouristExpiry{Store: stores.Payments, Pack: pack, Clock: c},
-			services.AssessmentRefunds, services.RefundRiskScoring)
+			services.AssessmentRefunds, services.RefundRiskScoring, services.ClosureRefundReadback)
 		dailyJobs = append(dailyJobs,
 			paymentsBackfillDailyJobs(stores.Payments, stores.Accounting, pack, c)...)
 		if services.Registration != nil {

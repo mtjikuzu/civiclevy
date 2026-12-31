@@ -84,6 +84,9 @@ type Services struct {
 	// RefundRiskScoring retries scoring for reserved claims whose filing facts
 	// were unavailable at reservation.
 	RefundRiskScoring paymentsmodule.RefundRiskScoring
+	// ClosureRefundReadback opens claims for registry closure refund requests
+	// whose task was acknowledged before the refund clearance split.
+	ClosureRefundReadback paymentsmodule.ClosureRefundReadback
 	// PaymentsStore is the Payments module's schema store when supplied.
 	PaymentsStore *store.Store
 }
@@ -424,6 +427,10 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 			Store: config.paymentsStore, Pack: pack, Clock: c,
 			Ledger: NewLedgerFacts(config.accountingStore, pack), Registry: registryFacts,
 			Filing: NewFilingFacts(config.filingStore),
+		},
+		ClosureRefundReadback: paymentsmodule.ClosureRefundReadback{
+			Store: config.paymentsStore, Pack: pack, Clock: c,
+			Ledger: NewLedgerFacts(config.accountingStore, pack), Registry: registryFacts,
 		},
 	}, nil
 }

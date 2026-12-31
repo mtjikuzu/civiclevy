@@ -62,6 +62,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobProviderSettlementWatch, Trigger: TriggerDaily},
 		{Kind: JobLedgerParity, Trigger: TriggerDaily},
 		{Kind: JobPayoutHandoff, Trigger: TriggerHourly},
+		{Kind: JobClosureRefundReadback, Trigger: TriggerDaily},
 	}
 }
 

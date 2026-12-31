@@ -18,6 +18,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/disputecontract"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
@@ -142,6 +143,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	if err != nil {
 		return nil, fmt.Errorf("configure accounting receiver: %w", err)
 	}
+	refundConsumer := closureRefundConsumer(moduleStores, pack, c)
 	if err := registerModuleDestinations(registry, st, c, pack, moduleStores, signer); err != nil {
 		return nil, err
 	}
@@ -175,6 +177,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 				EventType: outbox.RefundClearanceEventType, Destination: destination,
 			})
 			subscriptions, eventSender = accountingDestinationSetup(subscriptions, accountingReceiver)
+			sender = accountingTaskSender{router: router, refunds: refundConsumer}
 		case outbox.TaskDestinationEnforcement:
 			subscriptions, eventSender = enforcementDestinationSetup(subscriptions, enforcementReceiver)
 		case outbox.TaskDestinationFiling:
@@ -237,6 +240,7 @@ func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deli
 	ledger := NewLedgerFacts(moduleStores.accounting, pack)
 	receiptSigner := PaymentReceiptSigner(signer)
 	receiptTaxpayers := PaymentReceiptTaxpayers(paymentsRegistry)
+	confirmer := newRefundSettlementConfirmer(moduleStores.registrations)
 	if err := registry.Register(paymentsLedgerOutcomeDestination(
 		moduleStores.payments, pack, c, receiptSigner, receiptTaxpayers)); err != nil {
 		return fmt.Errorf("configure Payments ledger outcomes: %w", err)
@@ -248,14 +252,14 @@ func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deli
 	if err := registry.Register(paymentsInstructionDestination(paymentsInstructionDeps{
 		store: moduleStores.payments, clock: c, pack: pack, ledger: ledger,
 		registry: paymentsRegistry, filing: filingFacts, enrichment: moduleStores.enrichment,
-		signer: receiptSigner, taxpayers: receiptTaxpayers,
+		signer: receiptSigner, taxpayers: receiptTaxpayers, confirmer: confirmer,
 	})); err != nil {
 		return fmt.Errorf("configure Payments instructions: %w", err)
 	}
 	if err := registry.Register(paymentsRefundAuditDestination(moduleStores.payments, c, pack)); err != nil {
 		return fmt.Errorf("configure Payments refund audit: %w", err)
 	}
-	if err := registry.Register(paymentsRefundSettlementDestination(moduleStores.payments, c)); err != nil {
+	if err := registry.Register(paymentsRefundSettlementDestination(moduleStores.payments, c, confirmer)); err != nil {
 		return fmt.Errorf("configure Payments refund settlement: %w", err)
 	}
 	return nil
@@ -324,6 +328,69 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		return nil, err
 	}
 	return accountingMessages(moduleMessages, service, problems, holds, refunds, plans), nil
+}
+
+type closureRefundReceiver interface {
+	Consume(ctx context.Context, event outbox.Event) error
+}
+
+type accountingTaskSender struct {
+	router  delivery.Sender
+	refunds closureRefundReceiver
+}
+
+func (s accountingTaskSender) Send(ctx context.Context, destination string, event outbox.Event) error {
+	if event.Type == outbox.RefundClearanceEventType {
+		if s.refunds == nil {
+			return fmt.Errorf("closure refund consumer unavailable")
+		}
+		return s.refunds.Consume(ctx, event)
+	}
+	return s.router.Send(ctx, destination, event)
+}
+
+func closureRefundConsumer(moduleStores deliveryModuleStores, pack *countrypack.Pack,
+	c clock.Clock,
+) closureRefundReceiver {
+	if moduleStores.payments == nil {
+		return nil
+	}
+	registry := moduleStores.paymentsRegistry
+	if registry == nil {
+		if source, ok := moduleStores.registrations.(registryFactsService); ok {
+			registry = NewRegistryFacts(source)
+		}
+	}
+	return closureRefundTaskConsumer{consumer: &paymentsmodule.ClosureRefundConsumer{
+		Store: moduleStores.payments, Pack: pack, Clock: c,
+		Ledger: NewLedgerFacts(moduleStores.accounting, pack), Registry: registry,
+	}}
+}
+
+type closureTaskConsumer interface {
+	Consume(ctx context.Context, task paymentsmodule.ClosureRefundTask) error
+}
+
+type closureRefundTaskConsumer struct {
+	consumer closureTaskConsumer
+}
+
+func (c closureRefundTaskConsumer) Consume(ctx context.Context, event outbox.Event) error {
+	if event.Type != outbox.RefundClearanceEventType {
+		return fmt.Errorf("%w: unsupported closure refund event type %q",
+			domain.ErrMalformedPayload, event.Type)
+	}
+	task, err := outbox.ReadTaskEvent(event)
+	if err != nil {
+		return err
+	}
+	if task.Destination != outbox.TaskDestinationAccounting || task.Payload.Action != paymentsmodule.ClosureRefundTaskAction {
+		return fmt.Errorf("%w: unexpected closure refund task", domain.ErrMalformedPayload)
+	}
+	return c.consumer.Consume(ctx, paymentsmodule.ClosureRefundTask{
+		CaseReference: task.Payload.CaseReference, Registration: task.Payload.Registration,
+		RefundReference: task.Payload.RefundReference, TaxType: task.Payload.TaxType,
+	})
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,

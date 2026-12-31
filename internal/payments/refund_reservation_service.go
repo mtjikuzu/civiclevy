@@ -20,7 +20,7 @@ func (s refundClaims) startRefundReservation(ctx context.Context, tx pgx.Tx, c *
 	}
 	if c.State == refundVerifying {
 		change := verificationChange{job: jobRun}
-		if jobRun != "" {
+		if jobRun != "" || c.Intake == RefundIntakeDeregistration {
 			change.actor = Source
 		}
 		return s.waitForVerification(ctx, tx, c, c.CreatedAt, change)
@@ -61,10 +61,15 @@ func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.P
 // through the supplied provider port.
 func RefundAnswerHandlersWithEnrichment(ledger LedgerFacts, c clock.Clock,
 	pack *countrypack.Pack, registry RegistryFacts, filing FilingFacts,
-	enrichment Enrichment,
+	enrichment Enrichment, confirmer ...RefundSettlementConfirmer,
 ) map[string]InstructionAnswerHandler {
+	var settlementConfirmer RefundSettlementConfirmer
+	if len(confirmer) > 0 {
+		settlementConfirmer = confirmer[0]
+	}
 	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry,
-		filing: filing, writer: audit.NewWriter(c), enrichment: enrichment}
+		filing: filing, writer: audit.NewWriter(c), enrichment: enrichment,
+		confirmer: settlementConfirmer}
 	return map[string]InstructionAnswerHandler{
 		instructionRefundApproved:                s.answerApproval,
 		paymentcontract.RefundAgencyOffsetAction: s.answerAgencyOffset,
@@ -220,5 +225,8 @@ func (s refundClaims) saveClaimTransition(ctx context.Context, tx pgx.Tx, before
 	record.TaxpayerReference, record.Action = after.TaxpayerReference, refundClaimKind+"_"+after.State
 	record.PreviousRevision, record.PreviousState, record.NextState = before.Revision, before.State, after.State
 	record.ChangedFields = fields
-	return WriteHistory(ctx, tx, s.writer, HistoryChange{Record: record, Before: before, After: after})
+	if err := WriteHistory(ctx, tx, s.writer, HistoryChange{Record: record, Before: before, After: after}); err != nil {
+		return err
+	}
+	return confirmClosureRefund(ctx, s.confirmer, after)
 }
