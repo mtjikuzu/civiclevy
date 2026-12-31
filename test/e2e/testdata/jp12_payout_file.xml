@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr>
+      <MsgId>PBT-1</MsgId>
+      <CreDtTm>2027-01-05T09:00:00Z</CreDtTm>
+      <NbOfTxs>2</NbOfTxs>
+      <CtrlSum>12800.50</CtrlSum>
+      <InitgPty></InitgPty>
+    </GrpHdr>
+    <PmtInf>
+      <PmtInfId>PBT-1</PmtInfId>
+      <PmtMtd>TRF</PmtMtd>
+      <NbOfTxs>2</NbOfTxs>
+      <CtrlSum>12800.50</CtrlSum>
+      <ReqdExctnDt>
+        <Dt>2027-01-05</Dt>
+      </ReqdExctnDt>
+      <Dbtr></Dbtr>
+      <DbtrAcct>
+        <Id>
+          <IBAN>XX00EXAMPLE0000000000</IBAN>
+        </Id>
+      </DbtrAcct>
+      <DbtrAgt>
+        <FinInstnId>
+          <Othr>
+            <Id>NOTPROVIDED</Id>
+          </Othr>
+        </FinInstnId>
+      </DbtrAgt>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>RFC-1</EndToEndId>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="XXX">12500.00</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Example Holdings Ltd</Nm>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <IBAN>PAYOUT000001</IBAN>
+          </Id>
+        </CdtrAcct>
+        <RmtInf>
+          <Ustrd>Refund claim RFC-1</Ustrd>
+        </RmtInf>
+      </CdtTrfTxInf>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>RFC-2</EndToEndId>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="XXX">300.50</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Grace Hopper</Nm>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <IBAN>PAYOUT000002</IBAN>
+          </Id>
+        </CdtrAcct>
+        <RmtInf>
+          <Ustrd>Refund claim RFC-2</Ustrd>
+        </RmtInf>
+      </CdtTrfTxInf>
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>

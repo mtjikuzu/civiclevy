@@ -39,10 +39,11 @@ const (
 )
 
 type castMember struct {
-	Token    string
-	Role     string
-	Office   string
-	Mandates []string
+	Token      string
+	Role       string
+	ExtraRoles []string
+	Office     string
+	Mandates   []string
 }
 
 type paymentsCast struct {
@@ -91,9 +92,10 @@ var cast = paymentsCast{
 		Mandates: []string{paymentsmodule.PermissionMakeRefundDecision},
 	},
 	RefundApprover: castMember{
-		Token:    castRefundApproverToken,
-		Role:     paymentsmodule.RoleRefundApprover,
-		Mandates: []string{paymentsmodule.PermissionApproveRefund},
+		Token:      castRefundApproverToken,
+		Role:       paymentsmodule.RoleRefundApprover,
+		ExtraRoles: []string{castRoleTreasuryOfficer},
+		Mandates:   []string{paymentsmodule.PermissionApproveRefund},
 	},
 	TreasuryOfficer: castMember{
 		Token:    castTreasuryOfficerToken,
@@ -173,9 +175,13 @@ func paymentsCastPrincipals() map[string]auth.Principal {
 		if member.Office != "" {
 			scoped = auth.Office(member.Office)
 		}
+		roles := []auth.Role{auth.Role(member.Role)}
+		for _, role := range member.ExtraRoles {
+			roles = append(roles, auth.Role(role))
+		}
 		principals[member.Token] = auth.Principal{
 			ID:      domain.PrincipalID("principal-" + member.Token),
-			Roles:   []auth.Role{auth.Role(member.Role)},
+			Roles:   roles,
 			Office:  scoped,
 			Offices: []auth.Office{scoped},
 		}
