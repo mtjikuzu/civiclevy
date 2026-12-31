@@ -71,7 +71,9 @@ func auditedSnapshot[T any](ctx context.Context, s *Service, actor auth.Principa
 	// Another writer can advance the chain head after our repeatable-read
 	// snapshot. Only retry a serialization abort, which rolls back the audit
 	// too. Recheck scope and rebuild the projection from the original cutoff.
-	const maxAttempts = 10
+	// Concurrent event destinations can commit many audit rows during a burst
+	// before this transaction gets its turn at the head.
+	const maxAttempts = 100
 	for attempt := 1; ; attempt++ {
 		h, err := snapshotAttempt(ctx, s, actor, event, validation, read)
 		var pgErr *pgconn.PgError
