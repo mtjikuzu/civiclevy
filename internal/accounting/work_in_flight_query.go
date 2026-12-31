@@ -18,11 +18,13 @@ type WorkInFlightQuery struct {
 
 // Kinds of work in flight the ledger holds for a source.
 const (
-	WorkKindRefund = refundKind
-	WorkKindPlan   = planKind
+	WorkKindRefund  = refundKind
+	WorkKindPlan    = planKind
+	WorkKindProblem = "problem"
 )
 
-// WorkInFlightItem is one open refund reference or active plan marker.
+// WorkInFlightItem is one open refund reference, active plan marker or
+// outstanding problem report.
 type WorkInFlightItem struct {
 	Source    string `json:"source"`
 	Kind      string `json:"kind"`
@@ -45,10 +47,17 @@ const workInFlightSQL = `SELECT $1::text AS source, kind, reference FROM (
 	JOIN instruction i ON i.reference=m.plan_reference
 	  AND i.message='` + planActivated + `' AND i.source=$1
 	WHERE m.state='` + planStateActive + `'
+	UNION ALL
+	SELECT '` + WorkKindProblem + `'::text, p.problem_reference
+	FROM problem_payment p
+	JOIN receipt r ON r.id=p.receipt_id
+	WHERE r.source=$1 AND p.state<>'` + problemClosed + `'
 ) work ORDER BY reference COLLATE "C", kind`
 
 // WorkInFlight lists the open refund references that hold a reservation or a
-// payable, and the active plan markers, opened by the given source.
+// payable, the active plan markers opened through the source's instructions,
+// and the problem reports opened against the source's receipts that are not
+// closed.
 func (q WorkInFlightQuery) WorkInFlight(ctx context.Context, source string) ([]WorkInFlightItem, error) {
 	if q.Store == nil || q.Pack == nil || strings.TrimSpace(source) == "" {
 		return nil, ErrBalanceUnavailable

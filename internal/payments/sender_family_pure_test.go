@@ -33,7 +33,9 @@ func TestSenderFamilyPureHelpers(t *testing.T) {
 		{"refund", "plan", false},
 		{"plan", "plan", false},
 		{"plan", "refund", false},
+		{"clearing", "problem", true},
 		{"clearing", "refund", false},
+		{"clearing", "plan", false},
 		{"tourist_refund", "plan", false},
 		{"other", "refund", false},
 	} {

@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -141,6 +144,39 @@ func TestRefundLedgerQueryReadsSetOffsAndInterest(t *testing.T) {
 	if err != nil || got.Payable == nil || got.Payable.Amount != "1255.00" || got.Payable.Interest != "5.00" {
 		t.Fatalf("refund interest ledger = %+v, %v", got, err)
 	}
+}
+
+func TestWorkInFlightListsOpenProblemPaymentsBySource(t *testing.T) {
+	t.Parallel()
+	r := newReceiptFixture(t, nil)
+	if err := r.deliver(t, "cleared-problem", r.ClearedPayment("PAY-WORK-PROBLEM", 10000)); err != nil {
+		t.Fatal(err)
+	}
+	receiver := ProblemReceiver{Store: r.st, Clock: r.Clock,
+		PublishApplied: func(context.Context, pgx.Tx, time.Time, InstructionApplied) error {
+			return nil
+		}}
+	report := &paymentcontract.PaymentProblemReported{
+		PaymentReference: "PAY-WORK-PROBLEM",
+		Problem:          paymentcontract.Problem{Class: "unclaimed", SourceParty: "authority"},
+	}
+	if err := receiver.Receive(t.Context(), "problem-event", report); err != nil {
+		t.Fatal(err)
+	}
+	var problemRef string
+	if err := r.st.QueryRow(t.Context(), `SELECT problem_reference FROM problem_payment`).Scan(&problemRef); err != nil {
+		t.Fatal(err)
+	}
+	work := WorkInFlightQuery{Store: r.st, Pack: r.Pack}
+	assertWorkInFlight(t, work, paymentcontract.Source,
+		WorkInFlightItem{Source: paymentcontract.Source, Kind: WorkKindProblem, Reference: problemRef})
+	assertWorkInFlight(t, work, "urn:civiclevy:other")
+	if _, err := r.st.Exec(t.Context(), `UPDATE problem_payment SET state='closed', revision=2,
+		decided_by='reviewer', reason='resolved', evidence='DOC-1'
+		WHERE problem_reference=$1`, problemRef); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkInFlight(t, work, paymentcontract.Source)
 }
 
 func assertWorkInFlight(t *testing.T, q WorkInFlightQuery, source string, want ...WorkInFlightItem) {
