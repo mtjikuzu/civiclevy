@@ -316,9 +316,11 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		PublishApplied: publishInstructionApplied, PublishRefusal: publishRefusal}
 	plans := ledger.PlanActivations{Store: st, Pack: pack, Clock: c, PublishBooked: publishBooked,
 		PublishUnwound: publishUnwound, PublishRefusal: publishRefusal}
-	return accountingMessages(moduleMessages, service,
-		ledger.ProblemReceiver{Store: st, Clock: c, PublishApplied: publishInstructionApplied},
-		holds, refunds, plans), nil
+	problems, err := ledger.NewProblemReceiver(st, pack, c, publishInstructionApplied)
+	if err != nil {
+		return nil, err
+	}
+	return accountingMessages(moduleMessages, service, problems, holds, refunds, plans), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,

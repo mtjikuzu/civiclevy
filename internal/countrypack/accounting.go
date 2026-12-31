@@ -276,11 +276,13 @@ func (s StatementPolicy) validate() error {
 }
 
 // BankReconciliationPolicy sets the automatic matching date tolerance, the
-// unexplained difference tolerance and how often a reconciliation is due.
+// unexplained difference tolerance, how often a reconciliation is due and
+// whether a bank-evidenced return verifies its problem report.
 type BankReconciliationPolicy struct {
-	DateToleranceDays int            `json:"dateToleranceDays"`
-	AmountTolerance   domain.Decimal `json:"amountTolerance"`
-	Frequency         string         `json:"frequency"`
+	DateToleranceDays  int            `json:"dateToleranceDays"`
+	AmountTolerance    domain.Decimal `json:"amountTolerance"`
+	Frequency          string         `json:"frequency"`
+	BankReturnVerifies bool           `json:"bankReturnVerifies"`
 }
 
 func (b BankReconciliationPolicy) validate(p *Pack) error {

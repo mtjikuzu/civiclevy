@@ -52,7 +52,7 @@ func Instructions() map[string]Definition {
 		RefundInterestAction:           {RefundInterestSchema, func() Instruction { return &RefundInterestDue{} }},
 		"tourist_refund_paid":          {"TouristRefundPaid", func() Instruction { return &TouristRefundPaid{} }},
 		VerificationDepositAction:      {VerificationDepositSchema, func() Instruction { return &VerificationDepositPaid{} }},
-		"payment_problem_reported":     {"PaymentProblemReported", func() Instruction { return &PaymentProblemReported{} }},
+		ActionPaymentProblemReported:   {SchemaPaymentProblemReported, func() Instruction { return &PaymentProblemReported{} }},
 		"plan_activated":               {"PlanActivated", func() Instruction { return &PlanActivated{} }},
 		"plan_terminated":              {"PlanTerminated", func() Instruction { return &PlanTerminated{} }},
 	}

@@ -517,13 +517,15 @@ components:
           items: {$ref: '#/components/schemas/RefundInterestInterval'}
     PaymentProblemReported:
       type: object
+      description: A problem with a cleared payment. Version 2 adds the bank statement line reference that evidences the return.
       required: [schema_id, schema_version, payment_reference, class, source_party]
       properties:
         schema_id: {type: string, const: PaymentProblemReported}
-        schema_version: {type: integer, const: 1}
+        schema_version: {type: integer, enum: [1, 2]}
         payment_reference: {type: string, minLength: 1}
         class: {type: string, enum: [dishonoured, unclaimed, written_back, fraudulent]}
         source_party: {type: string, enum: [authority, taxpayer]}
+        statement_line_reference: {type: string, minLength: 1, description: Required on version 2. Reference of the bank statement line evidencing the return.}
     TouristRefundPaid:
       type: object
       required: [schema_id, schema_version, claim_reference, amount, bank_account]

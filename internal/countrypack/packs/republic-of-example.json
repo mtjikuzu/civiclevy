@@ -170,7 +170,7 @@
       {"code": "refunds", "chartAccount": "1020", "purpose": "refund", "statementFormat": "mt940"},
       {"code": "cash", "chartAccount": "1030", "purpose": "cash_on_hand", "statementFormat": "csv"}
     ],
-    "bankReconciliation": {"dateToleranceDays": 3, "amountTolerance": "0.01", "frequency": "weekly"},
+    "bankReconciliation": {"dateToleranceDays": 3, "amountTolerance": "0.01", "frequency": "weekly", "bankReturnVerifies": true},
     "refunds": {
       "ageLimitDays": 30,
       "interestFloor": "0.00",

@@ -383,6 +383,27 @@ func TestRefundInterestDatedMessageMatchesCatalogue(t *testing.T) {
 	}
 }
 
+func TestPaymentProblemReportedV2MessageMatchesCatalogue(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "payments", "payment_problem_reported_v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := accounting.ReadPaymentInstruction(payments.Source, paymentcontract.ActionPaymentProblemReported, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, ok := parsed.(*paymentcontract.PaymentProblemReported)
+	if !ok || report.Subject() != "PAY-12" || report.SchemaVersion != 2 || report.StatementLineReference != "41" {
+		t.Fatalf("version 2 report = %T %+v", parsed, parsed)
+	}
+	spec := readEventCatalogue(t, paymentsCatalogue)
+	schema := schemaMap(t, spec, paymentcontract.SchemaPaymentProblemReported)
+	for _, failure := range validateValueAgainstSchema(spec, schema, normalizeJSON(t, json.RawMessage(raw)), "payment_problem_reported", 0) {
+		t.Error(failure)
+	}
+}
+
 func TestPaymentsEvidenceAndRefusalFixtures(t *testing.T) {
 	t.Parallel()
 	payment, issues := payments.BuildPaymentCleared(payments.Message{Message: payments.ActionPaymentCleared, Evidence: payments.Evidence{
