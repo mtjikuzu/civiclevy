@@ -90,7 +90,8 @@ func refundClosable(state string) bool {
 
 func refundClosed(state string) bool {
 	return state == RefundClaimStateWithdrawn || state == RefundClaimStateRejected ||
-		state == RefundClaimStateSettledBySetOff || state == RefundClaimStatePaid
+		state == RefundClaimStateSettledBySetOff || state == RefundClaimStatePaid ||
+		state == RefundClaimStateReturned
 }
 
 func invalidRefundState() error {

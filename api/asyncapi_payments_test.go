@@ -85,6 +85,7 @@ func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[st
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaRefundClaimDecided, paymentsmodule.RefundClaimDecided{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaRefundSetOffNotified, paymentsmodule.RefundSetOffNotified{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaRefundSettledNotified, paymentsmodule.RefundSettledNotified{})
+	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaRefundReturnedNotified, paymentsmodule.RefundReturnedNotified{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPaymentReturnNotified, paymentsmodule.PaymentReturnNotified{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaChequeDishonoured, paymentsmodule.ChequeDishonoured{})
 	assertSchema(t, paymentSpec, paymentcontract.SchemaPaymentCleared, reflect.TypeFor[paymentcontract.PaymentCleared](), nil, true)
@@ -119,6 +120,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundSetOffNotifiedAction, paymentsmodule.SchemaRefundSetOffNotified},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundSettledNotifiedAction, paymentsmodule.SchemaRefundSettledNotified},
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundReturnedNotifiedAction, paymentsmodule.SchemaRefundReturnedNotified},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentReturnNotifiedAction, paymentsmodule.SchemaPaymentReturnNotified},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.ChequeDishonouredAction, paymentsmodule.SchemaChequeDishonoured},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},
@@ -170,6 +172,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundClaimDecided)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundSetOffNotified)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundSettledNotified)
+	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundReturnedNotified)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPaymentReturnNotified)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaChequeDishonoured)
 	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {

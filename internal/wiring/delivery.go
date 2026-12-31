@@ -262,6 +262,9 @@ func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deli
 	if err := registry.Register(paymentsRefundSettlementDestination(moduleStores.payments, c, confirmer)); err != nil {
 		return fmt.Errorf("configure Payments refund settlement: %w", err)
 	}
+	if err := registry.Register(paymentsRefundReturnDestination(moduleStores.payments, c)); err != nil {
+		return fmt.Errorf("configure Payments refund return: %w", err)
+	}
 	return nil
 }
 

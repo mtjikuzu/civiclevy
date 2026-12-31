@@ -38,6 +38,7 @@ const (
 	payoutStatusGroupAcceptedWithChange          = "ACWC"
 	payoutStatusGroupPartiallyAccepted           = "PART"
 	payoutStatusSettledCode                      = "ACSC"
+	payoutStatusRejectedCode                     = "RJCT"
 )
 
 // PayoutStatusFile is one loaded bank pain.002 status report for a batch.
@@ -114,6 +115,10 @@ func payoutStatusGroupAccepted(status string) bool {
 
 func payoutStatusTransactionSettled(status string) bool {
 	return strings.ToUpper(strings.TrimSpace(status)) == payoutStatusSettledCode
+}
+
+func payoutStatusTransactionRejected(status string) bool {
+	return strings.ToUpper(strings.TrimSpace(status)) == payoutStatusRejectedCode
 }
 
 func payoutBatchStatusRank(state string) int {

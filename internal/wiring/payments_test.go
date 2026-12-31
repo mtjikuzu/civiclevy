@@ -101,6 +101,8 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	drainPaymentAnswers(t, svc.Dispatcher)
 	assertWiringStatusSettlementPaid(t, st, accounting)
 	assertRefundRecalled(t, enabled, svc.Dispatcher, accounting)
+	drainPaymentAnswers(t, svc.Dispatcher)
+	assertWiringReturnSettled(t, st)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -572,6 +574,24 @@ func assertRefundRecalled(t *testing.T, h http.Handler, dispatcher *delivery.Dis
 	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-41'
 		AND data->>'message'='refund_recalled' AND data->>'reason'='refund_already_returned'`) != 1 {
 		t.Fatal("second recall was not refused")
+	}
+}
+
+func assertWiringReturnSettled(t *testing.T, st *store.Store) {
+	t.Helper()
+	var claimState, accountState string
+	err := st.QueryRow(t.Context(), `SELECT c.state,
+		(SELECT a.state FROM payments.payout_account a WHERE a.reference=c.payout_account_reference)
+		FROM payments.refund_claim c WHERE c.reference='REF-41'`).Scan(&claimState, &accountState)
+	if err != nil || claimState != "returned" || accountState != "suspended" {
+		t.Fatalf("returned claim = %s account %s, err %v", claimState, accountState, err)
+	}
+	var schemaID, reason string
+	err = st.QueryRow(t.Context(), `SELECT data->>'schema_id',data->>'reason' FROM payments.outbox
+		WHERE event_type=$1 AND subject='REF-41'`, paymentsmodule.RefundReturnedNotifiedType).
+		Scan(&schemaID, &reason)
+	if err != nil || schemaID != paymentsmodule.SchemaRefundReturnedNotified || reason == "" {
+		t.Fatalf("return notice schema = %q reason = %q, err %v", schemaID, reason, err)
 	}
 }
 
