@@ -128,7 +128,7 @@ func (s *CounterPaymentService) openSessionForPayment(ctx context.Context, tx pg
 			counterPaymentSessionPointer, counterPaymentTillNotOpenMsg)
 	}
 	if cmd.value.Mode == countrypack.CashOfficeModeCheque {
-		blocked, err := s.chequeBlocked(ctx, tx, string(cmd.actor.ID), cmd.value.Day)
+		blocked, err := s.chequeBlocked(ctx, tx, cmd.value, string(cmd.actor.ID))
 		if err != nil {
 			return storedTillSession{}, err
 		}
@@ -175,13 +175,14 @@ func (s *CounterPaymentService) raiseExpectedCash(ctx context.Context, tx pgx.Tx
 }
 
 func (s *CounterPaymentService) chequeBlocked(ctx context.Context, tx pgx.Tx,
-	cashier, day string,
+	value counterPaymentValue, cashier string,
 ) (bool, error) {
 	policy := s.pack.Payments.CashOffice
-	if policy.StrikeLimit < 1 || policy.StrikeWindowDays < 1 {
+	if policy.StrikeLimit < 1 || policy.StrikeWindowDays < 1 ||
+		!chequeIsPersonal(value.Cheque.Kind) {
 		return false, nil
 	}
-	since, err := chequeStrikeWindowStart(day, policy.StrikeWindowDays)
+	since, err := chequeStrikeWindowStart(value.Day, policy.StrikeWindowDays)
 	if err != nil {
 		return false, err
 	}
@@ -189,7 +190,17 @@ func (s *CounterPaymentService) chequeBlocked(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return false, err
 	}
-	return chequeStrikesBlock(strikes, policy.StrikeLimit), nil
+	if chequeStrikesBlock(strikes, policy.StrikeLimit) {
+		return true, nil
+	}
+	if !value.ChequePresent || value.Cheque.Drawer == "" {
+		return false, nil
+	}
+	drawerStrikes, err := countDrawerDishonours(ctx, tx, value.Cheque.Drawer, since)
+	if err != nil {
+		return false, err
+	}
+	return chequeStrikesBlock(drawerStrikes, policy.StrikeLimit), nil
 }
 
 func (s *CounterPaymentService) writeReceivedHistory(ctx context.Context, tx pgx.Tx,

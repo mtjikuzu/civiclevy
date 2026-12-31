@@ -27,6 +27,9 @@ const (
 	PaymentReturnNotifiedAction = "payment_return_notified"
 	PaymentReturnNotifiedType   = paymentcontract.TypePrefix + PaymentReturnNotifiedAction
 	SchemaPaymentReturnNotified = "PaymentReturnNotified"
+	ChequeDishonouredAction     = "cheque_dishonoured"
+	ChequeDishonouredType       = paymentcontract.TypePrefix + ChequeDishonouredAction
+	SchemaChequeDishonoured     = "ChequeDishonoured"
 )
 
 // PayoutAccountRequired asks the owner to register a verified refund destination.
@@ -77,6 +80,18 @@ type PaymentReturnNotified struct {
 
 // Subject orders return notices by payment reference.
 func (p PaymentReturnNotified) Subject() string { return p.PaymentReference }
+
+// ChequeDishonoured announces that a bank returned a cheque unpaid with a pack reason.
+type ChequeDishonoured struct {
+	SchemaID         string `json:"schema_id"`
+	SchemaVersion    int    `json:"schema_version"`
+	ChequeReference  string `json:"cheque_reference"`
+	PaymentReference string `json:"payment_reference"`
+	Reason           string `json:"reason"`
+}
+
+// Subject orders dishonour notices by cheque reference.
+func (p ChequeDishonoured) Subject() string { return p.ChequeReference }
 
 // Target identifies an account or gives more specific allocation instructions.
 type Target = paymentcontract.Target

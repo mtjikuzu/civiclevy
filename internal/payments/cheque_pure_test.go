@@ -22,9 +22,13 @@ func TestChequeStateTransitions(t *testing.T) {
 	}{
 		{"received deposits", ChequeStateReceived, ChequeStateDeposited, chequeDepositedAction, true},
 		{"deposited clears", ChequeStateDeposited, ChequeStateCleared, chequeClearedAction, true},
+		{"deposited dishonours", ChequeStateDeposited, ChequeStateDishonoured, chequeDishonouredAction, true},
+		{"cleared dishonours", ChequeStateCleared, ChequeStateDishonoured, chequeDishonouredAction, true},
 		{"received cannot clear", ChequeStateReceived, ChequeStateCleared, "", false},
+		{"received cannot dishonour", ChequeStateReceived, ChequeStateDishonoured, "", false},
 		{"deposited cannot deposit again", ChequeStateDeposited, ChequeStateDeposited, "", false},
 		{"cleared cannot move", ChequeStateCleared, ChequeStateReceived, "", false},
+		{"dishonoured cannot move", ChequeStateDishonoured, ChequeStateCleared, "", false},
 		{"unknown state refuses", ChequeState("unknown"), ChequeStateDeposited, "", false},
 	}
 	for _, tc := range tests {
@@ -46,6 +50,52 @@ func assertChequeTransition(t *testing.T, from, next ChequeState,
 	}
 	if err != nil || action != wantAction {
 		t.Fatalf("transition %s -> %s = %q, %v; want %q", from, next, action, err, wantAction)
+	}
+}
+
+func TestChequeDishonourReasonValidation(t *testing.T) {
+	t.Parallel()
+	pack, _ := paymentTestPack(t)
+	for _, tc := range []struct {
+		name      string
+		reason    string
+		wantIssue bool
+	}{
+		{"configured reason", chequeTestReason, false},
+		{"configured trimmed", " payment_stopped ", false},
+		{"blank reason", " ", true},
+		{"unknown reason", "not_a_reason", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			issues := chequeDishonourIssues(pack, ChequeDishonourRequest{Reason: tc.reason})
+			if !tc.wantIssue {
+				if len(issues) != 0 {
+					t.Fatalf("issues = %+v", issues)
+				}
+				return
+			}
+			if len(issues) != 1 || issues[0].Pointer != chequeReasonPointer ||
+				issues[0].Reason != string(domain.ReasonDishonourReasonUnknown) {
+				t.Fatalf("issues = %+v", issues)
+			}
+		})
+	}
+}
+
+func TestChequeIsPersonal(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind string
+		want bool
+	}{
+		{"personal", true}, {"crossed", true}, {"", true},
+		{"bank", false}, {"bank_cheque", false}, {"bank_draft", false},
+		{"cashiers_cheque", false}, {"certified_cheque", false}, {"bank draft", false},
+	} {
+		if got := chequeIsPersonal(tc.kind); got != tc.want {
+			t.Fatalf("chequeIsPersonal(%q) = %t, want %t", tc.kind, got, tc.want)
+		}
 	}
 }
 
@@ -217,6 +267,8 @@ func TestChequeHandlerRefusesMethodsAndMissingPrincipal(t *testing.T) {
 		{"get principal", handler.handleGet, t.Context(), http.MethodGet, one, http.StatusUnauthorized},
 		{"list unavailable", handler.handleList, actorCtx, http.MethodGet, ChequesPath, http.StatusServiceUnavailable},
 		{"get unavailable", handler.handleGet, actorCtx, http.MethodGet, one, http.StatusServiceUnavailable},
+		{"dishonour method", handler.handleDishonour, t.Context(), http.MethodGet, one + "/dishonour", http.StatusMethodNotAllowed},
+		{"dishonour principal", handler.handleDishonour, t.Context(), http.MethodPost, one + "/dishonour", http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

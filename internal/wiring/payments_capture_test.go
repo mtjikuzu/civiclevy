@@ -39,7 +39,9 @@ func TestPaymentRoutesWiring(t *testing.T) {
 		t.Fatalf("payment problem report path = %q", paymentsmodule.PaymentProblemReportPath)
 	}
 	if paymentsmodule.ChequesPath != "/api/v1/cheques" ||
-		paymentsmodule.ChequePath != "/api/v1/cheques/{cheque}" {
-		t.Fatalf("cheque paths = %q %q", paymentsmodule.ChequesPath, paymentsmodule.ChequePath)
+		paymentsmodule.ChequePath != "/api/v1/cheques/{cheque}" ||
+		paymentsmodule.ChequeDishonourPath != "/api/v1/cheques/{cheque}/dishonour" {
+		t.Fatalf("cheque paths = %q %q %q", paymentsmodule.ChequesPath,
+			paymentsmodule.ChequePath, paymentsmodule.ChequeDishonourPath)
 	}
 }

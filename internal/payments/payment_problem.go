@@ -269,7 +269,7 @@ func writePaymentReturnHistory(ctx context.Context, tx pgx.Tx, writer *audit.Wri
 // reportPaymentProblemTx creates one report per cleared part, sends one
 // payment_problem_reported for each part and moves the payment to
 // return_reported. The caller holds the payment row lock.
-func (s *PaymentService) reportPaymentProblemTx(ctx context.Context, tx pgx.Tx,
+func reportPaymentProblemTx(ctx context.Context, tx pgx.Tx, writer *audit.Writer,
 	command problemReportCommand, row storedPayment,
 ) (Payment, error) {
 	if row.State != PaymentStateCleared {
@@ -286,7 +286,7 @@ func (s *PaymentService) reportPaymentProblemTx(ctx context.Context, tx pgx.Tx,
 			return Payment{}, err
 		}
 		if created {
-			if err := writeProblemReportHistory(ctx, tx, s.writer, command,
+			if err := writeProblemReportHistory(ctx, tx, writer, command,
 				paymentProblemReportedAction, "", report); err != nil {
 				return Payment{}, err
 			}
@@ -310,7 +310,7 @@ func (s *PaymentService) reportPaymentProblemTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return Payment{}, err
 	}
-	err = writePaymentReturnHistory(ctx, tx, s.writer, paymentReturnHistory{
+	err = writePaymentReturnHistory(ctx, tx, writer, paymentReturnHistory{
 		command: command, action: paymentReturnReportedAction,
 		row: row, before: before, after: after,
 	})
@@ -350,7 +350,7 @@ func (s *PaymentService) ReportProblem(ctx context.Context, actor auth.Principal
 		if !found {
 			return domain.ErrNotFound
 		}
-		result, err = s.reportPaymentProblemTx(ctx, tx, command, row)
+		result, err = reportPaymentProblemTx(ctx, tx, s.writer, command, row)
 		return err
 	})
 	if err != nil {
@@ -367,7 +367,7 @@ func (s *PaymentService) reportReturnedPayment(ctx context.Context, tx pgx.Tx,
 	if row.State != PaymentStateCleared {
 		return nil
 	}
-	_, err := s.reportPaymentProblemTx(ctx, tx, command, row)
+	_, err := reportPaymentProblemTx(ctx, tx, s.writer, command, row)
 	return err
 }
 

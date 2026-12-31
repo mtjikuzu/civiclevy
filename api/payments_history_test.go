@@ -112,6 +112,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                              cashOfficePaymentHistoryScenario,
 		"POST /api/v1/counter-payments":                                  observeCounterPaymentHistory,
+		"POST /api/v1/cheques/{}/dishonour":                              observeChequeDishonourHistory,
 		"POST /api/v1/tourist-claims":                                    observeTouristClaimHistory,
 		"POST /api/v1/tourist-claim-batches":                             observeTouristClaimBatchHistory,
 		"POST /api/v1/tourist-claims/{}/exit-checks":                     observeTouristExitCheckHistory,
@@ -252,6 +253,31 @@ func cashOfficePaymentHistoryScenario(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return rows == 1
+}
+
+func observeChequeDishonourHistory(t *testing.T) bool {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	pack, err := testpack.Default(clock.NewFixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.CashOffice.Enabled = true
+	env := newTestEnvWithPack(t, chequeTokens(), pack)
+	session := openChequeTillSession(t, env)
+	reference := chequePaymentReference(t, pack)
+	payment := postChequeCounterPayment(t, env, session, reference)
+	var chequeRef string
+	if err := env.payments.QueryRow(t.Context(), `SELECT reference FROM payments.cheque
+		WHERE payment = $1`, payment.Reference).Scan(&chequeRef); err != nil {
+		t.Fatal(err)
+	}
+	path := strings.Replace(paymentsmodule.ChequeDishonourPath, "{cheque}", chequeRef, 1)
+	rec := tillHistoryCall(t, env, chequeOfficerToken, path, `{"reason":"insufficient_funds"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cheque dishonour = %d %s", rec.Code, rec.Body)
+	}
+	return tillHistoryCount(t, env, "cheque", "cheque_dishonoured") == 1
 }
 
 func observeCounterPaymentHistory(t *testing.T) bool {

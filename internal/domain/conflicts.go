@@ -16,6 +16,9 @@ const ReasonChequeNumberInvalid Code = "cheque_number_invalid"
 // the pack's file limits.
 const ReasonBatchTooLarge Code = "batch_too_large"
 
+// ReasonDishonourReasonUnknown is a field validation reason (HTTP 422).
+const ReasonDishonourReasonUnknown Code = "dishonour_reason_unknown"
+
 // Stable machine reasons for 409 conflicts returned on the registry and party
 // HTTP surfaces. Each value names the rule that refused the request so a
 // client can react without parsing free text.

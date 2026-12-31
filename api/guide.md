@@ -874,6 +874,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/counter-payments` | `post_api_v1_counter_payments` |
 | GET | `/api/v1/cheques` | `get_api_v1_cheques` |
 | GET | `/api/v1/cheques/{cheque}` | `get_api_v1_cheques_cheque` |
+| POST | `/api/v1/cheques/{cheque}/dishonour` | `post_api_v1_cheques_cheque_dishonour` |
 | POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
@@ -2731,8 +2732,9 @@ cheque payments do not.
 
 A session that is not open answers `409` with `till_not_open` at `/session`, a
 mode at or past its sunset day answers `409` with `mode_sunset` at `/mode`, and
-a cashier who has reached the pack's cheque strike limit answers `409` with
-`cheque_blocked` at `/mode` when recording a cheque. An unknown mode answers
+a personal cheque from a drawer who has reached the pack's cheque dishonour
+limit inside its window answers `409` with `cheque_blocked` at `/mode`; a bank
+cheque is still accepted. An unknown mode answers
 `422` with `mode_unknown` at `/mode`, a non-positive or malformed amount
 answers `422` with `invalid_amount` at `/amount`, and a missing or malformed
 reference answers `422` with `payment_reference_invalid` at `/reference`. A
@@ -2786,6 +2788,18 @@ job finds the bank line presenting it. Until then the cheque's payment stays
 `received` and the ledger holds no receipt for it. Clearing the cheque clears
 its payment and sends the cleared-payment evidence with the bank line's value
 day.
+
+`POST /api/v1/cheques/{cheque}/dishonour` records a bank return with a
+`reason` from the pack's cash office dishonour reasons. The cheque moves from
+`deposited` or `cleared` to `dishonoured`, stores the reason, records a
+dishonour history action and publishes `cheque_dishonoured`. A cleared cheque
+is also reported to the ledger as a dishonoured payment so the receipt is
+reversed and the pack penalty added; a deposited cheque sends no ledger
+report and no reversal is needed. An unknown or blank reason answers `422`
+with `dishonour_reason_unknown` at `/reason`, a cheque that cannot move to
+`dishonoured` answers `409` with `invalid_state` at `/state`, an unknown
+cheque answers `404`, and a caller without a role granting `manage_payments`
+receives `403` with `role_missing`.
 
 ## Deposit slips and office day close
 

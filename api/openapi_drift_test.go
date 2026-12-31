@@ -938,6 +938,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CreditSweepRequest":                    {reflect.TypeOf(accounting.CreditSweepRequest{}), nil},
 		"CashOfficePaymentRequest":              {reflect.TypeOf(paymentsmodule.CashOfficePaymentRequest{}), []string{"mode", "amount"}},
 		"CounterPaymentRequest":                 {reflect.TypeOf(paymentsmodule.CounterPaymentRequest{}), []string{"session", "mode", "amount", "reference"}},
+		"ChequeDishonourRequest":                {reflect.TypeOf(paymentsmodule.ChequeDishonourRequest{}), []string{"reason"}},
 		"PayoutAccountVerificationRequest":      {reflect.TypeOf(paymentsmodule.PayoutAccountVerificationRequest{}), []string{"method"}},
 		"CreatePayoutAccountLinkRequest":        {reflect.TypeOf(paymentsmodule.CreatePayoutAccountLinkRequest{}), []string{"account_reference", "taxpayers"}},
 		"CreateAgencyClaimRequest":              {reflect.TypeOf(paymentsmodule.CreateAgencyClaimRequest{}), []string{"agency", "taxpayer_reference", "amount_outstanding", "basis", "evidence_sha256"}},
@@ -1346,7 +1347,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "CounterPayment", "state", []string{paymentsmodule.PaymentStateReceived})
 	assertEnum(t, spec, "Cheque", "state", []string{
 		string(paymentsmodule.ChequeStateReceived), string(paymentsmodule.ChequeStateDeposited),
-		string(paymentsmodule.ChequeStateCleared),
+		string(paymentsmodule.ChequeStateCleared), string(paymentsmodule.ChequeStateDishonoured),
 	})
 	assertEnum(t, spec, "PaymentPart", "state", []string{
 		paymentsmodule.PaymentPartStatePending, paymentsmodule.PaymentPartStateAllocated,
