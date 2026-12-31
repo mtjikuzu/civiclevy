@@ -7568,7 +7568,7 @@ paths:
       operationId: post_api_v1_payout_batches
       tags: [Payments]
       summary: Prepare a payout batch
-      description: A treasury officer with release_payout prepares a batch from queued refund claims. Each claim gets one queued instruction for its ledger payable with an end_to_end_id taken from the claim reference. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout prepares a batch from queued refund claims. Each claim gets one queued instruction for its ledger payable with an end_to_end_id taken from the claim reference. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -7593,6 +7593,9 @@ paths:
                 state: prepared
                 currency: example
                 total: '12500.00'
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                instruction_count: 1
+                control_sum: '12500.00'
                 prepared_by: principal-treasury-officer
                 prepared_at: '2026-12-15T12:00:00Z'
                 revision: 1
@@ -7637,6 +7640,9 @@ paths:
                 state: prepared
                 currency: example
                 total: '12500.00'
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                instruction_count: 1
+                control_sum: '12500.00'
                 prepared_by: principal-treasury-officer
                 prepared_at: '2026-12-15T12:00:00Z'
                 revision: 1
@@ -7679,6 +7685,9 @@ paths:
                 state: withdrawn
                 currency: example
                 total: '12500.00'
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                instruction_count: 1
+                control_sum: '12500.00'
                 prepared_by: principal-treasury-officer
                 prepared_at: '2026-12-15T12:00:00Z'
                 withdrawn_by: principal-treasury-officer
@@ -7695,6 +7704,49 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-batches/{batch}/file:
+    get:
+      operationId: get_api_v1_payout_batches_batch_file
+      tags: [Payments]
+      summary: Read the stored payment file of a payout batch
+      description: Returns the payment file built and stored when the batch was prepared, unchanged. The response body is the stored bytes and the headers carry the stored SHA-256 digest, instruction count and control sum. Reading the file again returns the same bytes and digest. A caller without the release payout role receives 403 role_missing and an unknown batch receives 404.
+      parameters:
+        - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+      responses:
+        '200':
+          description: Stored payout payment file
+          headers:
+            X-Content-SHA256:
+              description: Lowercase hexadecimal SHA-256 digest of the stored file bytes.
+              required: true
+              schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+              example: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+            X-Instruction-Count:
+              description: Number of instructions in the stored file.
+              required: true
+              schema: {type: integer, minimum: 1}
+              example: 2
+            X-Control-Sum:
+              description: Control sum of the instruction amounts at the pack currency scale.
+              required: true
+              schema: {type: string}
+              example: '12800.50'
+          content:
+            application/xml:
+              schema: {type: string, format: binary}
+              example: '<?xml version="1.0" encoding="UTF-8"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09"></Document>'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/refund-circuit-breakers:
@@ -20572,12 +20624,15 @@ components:
     PayoutBatch:
       type: object
       additionalProperties: false
-      required: [reference, state, currency, total, prepared_by, prepared_at, revision, instructions]
+      required: [reference, state, currency, total, file_sha256, instruction_count, control_sum, prepared_by, prepared_at, revision, instructions]
       properties:
         reference: {type: string}
         state: {type: string, enum: [prepared, withdrawn]}
         currency: {type: string}
         total: {type: string, description: Sum of the instruction amounts.}
+        file_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 digest of the stored payment file.}
+        instruction_count: {type: integer, minimum: 1, description: Number of instructions in the stored payment file.}
+        control_sum: {type: string, description: Control sum of the stored payment file.}
         prepared_by: {type: string}
         prepared_at: {type: string, format: date-time}
         withdrawn_by: {type: string}

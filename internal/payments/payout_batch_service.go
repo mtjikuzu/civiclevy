@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 const payoutBatchUniqueLiveClaim = "payout_instruction_live_claim_idx"
@@ -118,29 +119,43 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 	if err := guardPayoutBatchClaims(ctx, tx, refs); err != nil {
 		return PayoutBatch{}, err
 	}
-	for _, claim := range ordered {
-		if _, err := LockRefundDestination(ctx, tx, claim.TaxpayerReference,
-			claim.PayoutAccountReference); err != nil {
-			return PayoutBatch{}, err
-		}
+	accounts, err := s.lockPayoutAccounts(ctx, tx, ordered)
+	if err != nil {
+		return PayoutBatch{}, err
 	}
 	totalMinor, err := payoutBatchTotal(s.pack, ordered)
 	if err != nil {
 		return PayoutBatch{}, err
 	}
-	now := s.clock.Now().UTC().Truncate(time.Microsecond)
-	row := storedPayoutBatch{
-		State: PayoutBatchStatePrepared, Currency: s.pack.Currency,
-		FractionalDigits: s.pack.FractionalDigits, TotalMinor: totalMinor,
-		PreparedBy: string(actor.ID), PreparedAt: now, Revision: 1,
-	}
-	reference, err := insertPayoutBatch(ctx, tx, row)
+	tooLarge, err := payoutBatchExceedsLimits(s.pack, len(ordered), totalMinor)
 	if err != nil {
 		return PayoutBatch{}, err
 	}
-	row.Reference = reference
-	instructions, err := s.insertPayoutInstructions(ctx, tx, row, ordered, now)
+	if tooLarge {
+		return PayoutBatch{}, payoutBatchTooLargeError()
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	reference, err := nextPayoutBatchReference(ctx, tx)
 	if err != nil {
+		return PayoutBatch{}, err
+	}
+	row := storedPayoutBatch{
+		Reference: reference, State: PayoutBatchStatePrepared, Currency: s.pack.Currency,
+		FractionalDigits: s.pack.FractionalDigits, TotalMinor: totalMinor,
+		PreparedBy: string(actor.ID), PreparedAt: now, Revision: 1,
+	}
+	instructions, err := buildPayoutInstructions(row, ordered, now)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	row, err = s.freezePayoutFile(tx, row, instructions, accounts)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := insertPayoutBatch(ctx, tx, row); err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := insertPayoutInstructions(ctx, tx, instructions); err != nil {
 		return PayoutBatch{}, err
 	}
 	view, err := payoutBatchView(row, instructions)
@@ -151,6 +166,48 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 		return PayoutBatch{}, err
 	}
 	return view, nil
+}
+
+func (s *PayoutBatchService) lockPayoutAccounts(ctx context.Context, tx pgx.Tx,
+	claims []RefundClaim,
+) ([]storedPayoutAccount, error) {
+	accounts := make([]storedPayoutAccount, 0, len(claims))
+	for _, claim := range claims {
+		row, _, err := lockRefundDestinationAccount(ctx, tx, claim.TaxpayerReference,
+			claim.PayoutAccountReference)
+		if err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, row)
+	}
+	return accounts, nil
+}
+
+func (s *PayoutBatchService) freezePayoutFile(tx pgx.Tx,
+	row storedPayoutBatch, instructions []storedPayoutInstruction, accounts []storedPayoutAccount,
+) (storedPayoutBatch, error) {
+	key := store.ProfileKey(tx)
+	files := make([]payoutAccountFile, len(accounts))
+	for i, account := range accounts {
+		opened, err := key.Open(account.AccountIdentifierCipher)
+		if err != nil {
+			return storedPayoutBatch{}, err
+		}
+		files[i] = payoutAccountFile{HolderName: account.HolderName, Identifier: string(opened)}
+	}
+	spec, err := payoutFileSpecForBatch(s.pack.Payments.Payouts, row, instructions, files)
+	if err != nil {
+		return storedPayoutBatch{}, err
+	}
+	file, err := buildPayoutFile(spec)
+	if err != nil {
+		return storedPayoutBatch{}, err
+	}
+	row.FileBytes = file.Bytes
+	row.FileSHA256 = file.SHA256
+	row.InstructionCount = file.InstructionCount
+	row.ControlSumMinor = row.TotalMinor
+	return row, nil
 }
 
 func (s *PayoutBatchService) loadPreparedClaims(ctx context.Context, tx pgx.Tx,
@@ -186,8 +243,8 @@ func claimPointer(index int) string {
 
 const payoutBatchClaimsPointer = "/claims"
 
-func (s *PayoutBatchService) insertPayoutInstructions(ctx context.Context, tx pgx.Tx,
-	row storedPayoutBatch, claims []RefundClaim, now time.Time,
+func buildPayoutInstructions(row storedPayoutBatch, claims []RefundClaim,
+	now time.Time,
 ) ([]storedPayoutInstruction, error) {
 	out := make([]storedPayoutInstruction, 0, len(claims))
 	for i, claim := range claims {
@@ -195,22 +252,29 @@ func (s *PayoutBatchService) insertPayoutInstructions(ctx context.Context, tx pg
 		if err != nil {
 			return nil, err
 		}
-		instruction := storedPayoutInstruction{
+		out = append(out, storedPayoutInstruction{
 			BatchReference: row.Reference, LineNumber: i + 1,
 			ClaimReference: claim.Reference, PayoutAccountReference: claim.PayoutAccountReference,
 			EndToEndID: endToEndID, AmountMinor: *claim.residualMinor,
 			State: PayoutInstructionStateQueued, CreatedAt: now,
-		}
-		if err := insertPayoutInstruction(ctx, tx, instruction); err != nil {
-			if isUniqueViolation(err, payoutBatchUniqueLiveClaim) {
-				return nil, newFieldValidationError(payoutBatchIssue(
-					claimPointer(i), payoutBatchBatchedDetail))
-			}
-			return nil, err
-		}
-		out = append(out, instruction)
+		})
 	}
 	return out, nil
+}
+
+func insertPayoutInstructions(ctx context.Context, tx pgx.Tx,
+	instructions []storedPayoutInstruction,
+) error {
+	for i, instruction := range instructions {
+		if err := insertPayoutInstruction(ctx, tx, instruction); err != nil {
+			if isUniqueViolation(err, payoutBatchUniqueLiveClaim) {
+				return newFieldValidationError(payoutBatchIssue(
+					claimPointer(i), payoutBatchBatchedDetail))
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *PayoutBatchService) writePreparedHistory(ctx context.Context, tx pgx.Tx,
@@ -219,7 +283,9 @@ func (s *PayoutBatchService) writePreparedHistory(ctx context.Context, tx pgx.Tx
 	prepared := payoutHistoryInput{
 		action: payoutBatchPreparedAction, actor: actor, requestID: requestID,
 		fields: []string{payoutBatchStateField, payoutBatchTotalField,
-			payoutBatchInstructionsField, payoutBatchRevisionField},
+			payoutBatchInstructionsField, payoutBatchFileSHA256Field,
+			payoutBatchInstructionCountField, payoutBatchControlSumField,
+			payoutBatchRevisionField},
 	}
 	if err := WriteHistory(ctx, tx, s.writer,
 		payoutBatchRecord(prepared, s.pack, nil, view)); err != nil {
@@ -262,6 +328,27 @@ func (s *PayoutBatchService) Get(ctx context.Context, actor auth.Principal,
 		return PayoutBatch{}, err
 	}
 	return payoutBatchView(row, instructions)
+}
+
+// File returns the frozen payment file bytes and metadata of one batch.
+func (s *PayoutBatchService) File(ctx context.Context, actor auth.Principal,
+	reference string,
+) (PayoutFile, error) {
+	if err := s.available(); err != nil {
+		return PayoutFile{}, err
+	}
+	if err := s.authorize(actor); err != nil {
+		return PayoutFile{}, err
+	}
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return PayoutFile{}, domain.ErrNotFound
+	}
+	row, err := loadPayoutBatch(ctx, s.store, reference, false)
+	if err != nil {
+		return PayoutFile{}, err
+	}
+	return payoutFileView(row)
 }
 
 // Withdraw withdraws a prepared batch and releases its claims for queuing.

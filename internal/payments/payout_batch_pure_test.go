@@ -166,8 +166,10 @@ func payoutBatchRowForTest() storedPayoutBatch {
 	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	return storedPayoutBatch{
 		Reference: "PBT-1", State: PayoutBatchStatePrepared, Currency: "example",
-		FractionalDigits: 2, TotalMinor: 1250000, PreparedBy: "treasury",
-		PreparedAt: at, Revision: 1,
+		FractionalDigits: 2, TotalMinor: 1250000,
+		FileBytes: []byte("<Document/>"), FileSHA256: strings.Repeat("a", 64),
+		InstructionCount: 1, ControlSumMinor: 1250000,
+		PreparedBy: "treasury", PreparedAt: at, Revision: 1,
 	}
 }
 
@@ -181,6 +183,8 @@ func TestPayoutBatchViewSortsInstructionsAndValidates(t *testing.T) {
 	second.EndToEndID = "RFC-2"
 	second.AmountMinor = 250000
 	row.TotalMinor = 1500000
+	row.ControlSumMinor = 1500000
+	row.InstructionCount = 2
 	view, err := payoutBatchView(row, []storedPayoutInstruction{second, first})
 	if err != nil || len(view.Instructions) != 2 || view.Instructions[0].LineNumber != 1 ||
 		view.Instructions[1].LineNumber != 2 || view.Total != "15000.00" {
@@ -192,6 +196,8 @@ func TestPayoutBatchViewSortsInstructionsAndValidates(t *testing.T) {
 	row.WithdrawnAt = &withdrawnAt
 	row.Revision = 2
 	row.TotalMinor = first.AmountMinor
+	row.ControlSumMinor = first.AmountMinor
+	row.InstructionCount = 1
 	closed, err := payoutBatchView(row, []storedPayoutInstruction{first})
 	if err != nil || closed.State != PayoutBatchStateWithdrawn ||
 		closed.WithdrawnBy != "treasury" || closed.WithdrawnAt == nil {
@@ -221,6 +227,16 @@ func TestPayoutBatchViewSortsInstructionsAndValidates(t *testing.T) {
 	if _, err := payoutBatchView(badState, []storedPayoutInstruction{first}); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("unknown state err = %v", err)
 	}
+	badFile := payoutBatchRowForTest()
+	badFile.FileSHA256 = ""
+	if _, err := payoutBatchView(badFile, []storedPayoutInstruction{first}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("missing file err = %v", err)
+	}
+	badCount := payoutBatchRowForTest()
+	badCount.InstructionCount = 2
+	if _, err := payoutBatchView(badCount, []storedPayoutInstruction{first}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("instruction count mismatch err = %v", err)
+	}
 	badAmount := first
 	badAmount.AmountMinor = 0
 	if _, err := payoutBatchView(payoutBatchRowForTest(),
@@ -229,6 +245,8 @@ func TestPayoutBatchViewSortsInstructionsAndValidates(t *testing.T) {
 	}
 	overflow := payoutBatchRowForTest()
 	overflow.TotalMinor = math.MaxInt64
+	overflow.ControlSumMinor = math.MaxInt64
+	overflow.InstructionCount = 2
 	bigOne := first
 	bigOne.AmountMinor = math.MaxInt64
 	bigTwo := first

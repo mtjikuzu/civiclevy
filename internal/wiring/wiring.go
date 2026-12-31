@@ -451,6 +451,7 @@ func payoutBatchRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) [
 		server.WithRoute(paymentsmodule.PayoutBatchesPath, handler),
 		server.WithRoute(paymentsmodule.PayoutBatchPath, handler),
 		server.WithRoute(paymentsmodule.PayoutBatchWithdrawalPath, handler),
+		server.WithRoute(paymentsmodule.PayoutBatchFilePath, handler),
 	}
 }
 

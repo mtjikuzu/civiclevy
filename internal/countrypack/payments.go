@@ -167,9 +167,65 @@ func (p PayoutAccountsPolicy) MatchesIdentifier(value string) bool {
 	return p.resolvedFormat().Matches(value)
 }
 
-// PayoutsPolicy configures payout batches. The reference pack carries an
-// empty section; later payout policies add their settings here.
-type PayoutsPolicy struct{}
+// PayoutsPolicy configures payout batches and the payment file built for
+// each prepared batch. PayingAccount is the debtor account, FileCurrency is
+// the three-letter ISO 4217 code written in the file, and MaxInstructions and
+// MaxAmount bound one file's instruction count and control sum.
+type PayoutsPolicy struct {
+	PayingAccount   string `json:"payingAccount"`
+	FileCurrency    string `json:"fileCurrency"`
+	MaxInstructions int    `json:"maxInstructions"`
+	MaxAmount       string `json:"maxAmount"`
+}
+
+const (
+	settingPaymentsPayouts = "payments.payouts"
+	maxPayoutInstructions  = 10000
+)
+
+func (p *Pack) checkPayouts() error {
+	policy := p.Payments.Payouts
+	if !validPayoutFileAccount(policy.PayingAccount) {
+		return invalid(settingPaymentsPayouts+".payingAccount", "invalid paying account")
+	}
+	if !validPayoutFileCurrency(policy.FileCurrency) {
+		return invalid(settingPaymentsPayouts+".fileCurrency", "currency must be a three-letter ISO 4217 code")
+	}
+	if policy.MaxInstructions < 1 || policy.MaxInstructions > maxPayoutInstructions {
+		return invalid(settingPaymentsPayouts+".maxInstructions", reasonImpossibleRange)
+	}
+	minor, err := p.MoneyMinor(policy.MaxAmount)
+	if err != nil || minor <= 0 {
+		return invalid(settingPaymentsPayouts+".maxAmount", reasonInvalidThreshold)
+	}
+	return nil
+}
+
+func validPayoutFileAccount(value string) bool {
+	if len(value) == 0 || len(value) > 34 {
+		return false
+	}
+	for i := range len(value) {
+		if value[i] < 'A' || value[i] > 'Z' {
+			if value[i] < '0' || value[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validPayoutFileCurrency(value string) bool {
+	if len(value) != 3 {
+		return false
+	}
+	for i := range len(value) {
+		if value[i] < 'A' || value[i] > 'Z' {
+			return false
+		}
+	}
+	return true
+}
 
 // VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
 type VerificationDepositPolicy struct {
@@ -240,7 +296,7 @@ func (p *Pack) checkPayments() error {
 		p.checkPaymentReferences, p.checkPaymentOrders, p.checkMatching, p.checkPaymentsRisk,
 		p.checkPaymentsPlans, p.checkPaymentsApprovals, p.checkPaymentReports,
 		p.checkPaymentsCashOffice, p.checkPaymentChannels, p.checkPaymentsTouristRefunds,
-		p.checkPaymentRefunds, p.checkPayoutAccounts, p.checkSurgeWatch,
+		p.checkPaymentRefunds, p.checkPayoutAccounts, p.checkPayouts, p.checkSurgeWatch,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {

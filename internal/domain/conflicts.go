@@ -12,6 +12,10 @@ const ReasonCountRequired Code = "count_required"
 // ReasonChequeNumberInvalid is a field validation reason (HTTP 422).
 const ReasonChequeNumberInvalid Code = "cheque_number_invalid"
 
+// ReasonBatchTooLarge is a field validation reason (HTTP 422) for a batch over
+// the pack's file limits.
+const ReasonBatchTooLarge Code = "batch_too_large"
+
 // Stable machine reasons for 409 conflicts returned on the registry and party
 // HTTP surfaces. Each value names the rule that refused the request so a
 // client can react without parsing free text.

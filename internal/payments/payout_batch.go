@@ -20,6 +20,8 @@ const (
 	PayoutBatchPath = PayoutBatchesPath + "/{batch}"
 	// PayoutBatchWithdrawalPath withdraws one prepared payout batch.
 	PayoutBatchWithdrawalPath = PayoutBatchPath + "/withdrawal"
+	// PayoutBatchFilePath reads the frozen payment file of one payout batch.
+	PayoutBatchFilePath = PayoutBatchPath + "/file"
 
 	// PayoutBatchStatePrepared marks a batch whose instructions are queued.
 	PayoutBatchStatePrepared = "prepared"
@@ -31,27 +33,30 @@ const (
 	// PayoutInstructionStateWithdrawn marks an instruction of a withdrawn batch.
 	PayoutInstructionStateWithdrawn = "withdrawn"
 
-	payoutBatchTargetKind         = "payout_batch"
-	payoutInstructionTargetKind   = "payout_instruction"
-	payoutBatchPurpose            = "payout_batch"
-	payoutBatchPreparedAction     = "payout_batch_prepared"
-	payoutBatchWithdrawnAction    = "payout_batch_withdrawn"
-	payoutInstructionQueuedAction = "payout_instruction_queued"
-	payoutInstructionGoneAction   = "payout_instruction_withdrawn"
-	payoutBatchRolesPointer       = "/roles"
-	payoutBatchStatePointer       = "/state"
-	payoutBatchWithdrawPointer    = "/prepared_by"
-	payoutBatchRoleDetail         = "A treasury officer role is required."
-	payoutBatchClaimDetail        = "The claim is not queued for payout."
-	payoutBatchBatchedDetail      = "The claim is already in a live payout batch."
-	payoutBatchWithdrawDetail     = "Only a prepared payout batch can be withdrawn."
-	payoutBatchPreparerDetail     = "Only the officer who prepared the batch may withdraw it."
-	payoutBatchStateField         = "state"
-	payoutBatchRevisionField      = "revision"
-	payoutBatchInstructionsField  = "instructions"
-	payoutBatchClaimField         = "claim_reference"
-	payoutBatchAmountField        = "amount"
-	payoutBatchEndToEndField      = "end_to_end_id"
+	payoutBatchTargetKind            = "payout_batch"
+	payoutInstructionTargetKind      = "payout_instruction"
+	payoutBatchPurpose               = "payout_batch"
+	payoutBatchPreparedAction        = "payout_batch_prepared"
+	payoutBatchWithdrawnAction       = "payout_batch_withdrawn"
+	payoutInstructionQueuedAction    = "payout_instruction_queued"
+	payoutInstructionGoneAction      = "payout_instruction_withdrawn"
+	payoutBatchRolesPointer          = "/roles"
+	payoutBatchStatePointer          = "/state"
+	payoutBatchWithdrawPointer       = "/prepared_by"
+	payoutBatchRoleDetail            = "A treasury officer role is required."
+	payoutBatchClaimDetail           = "The claim is not queued for payout."
+	payoutBatchBatchedDetail         = "The claim is already in a live payout batch."
+	payoutBatchWithdrawDetail        = "Only a prepared payout batch can be withdrawn."
+	payoutBatchPreparerDetail        = "Only the officer who prepared the batch may withdraw it."
+	payoutBatchStateField            = "state"
+	payoutBatchRevisionField         = "revision"
+	payoutBatchInstructionsField     = "instructions"
+	payoutBatchFileSHA256Field       = "file_sha256"
+	payoutBatchInstructionCountField = "instruction_count"
+	payoutBatchControlSumField       = "control_sum"
+	payoutBatchClaimField            = "claim_reference"
+	payoutBatchAmountField           = "amount"
+	payoutBatchEndToEndField         = "end_to_end_id"
 )
 
 // PayoutBatchRequest lists queued refund claims to place in a payout batch.
@@ -71,16 +76,19 @@ type PayoutInstruction struct {
 
 // PayoutBatch is a prepared or withdrawn batch with one instruction per claim.
 type PayoutBatch struct {
-	Reference    string              `json:"reference"`
-	State        string              `json:"state"`
-	Currency     string              `json:"currency"`
-	Total        string              `json:"total"`
-	PreparedBy   domain.PrincipalID  `json:"prepared_by"`
-	PreparedAt   time.Time           `json:"prepared_at"`
-	WithdrawnBy  domain.PrincipalID  `json:"withdrawn_by,omitempty"`
-	WithdrawnAt  *time.Time          `json:"withdrawn_at,omitempty"`
-	Revision     int                 `json:"revision"`
-	Instructions []PayoutInstruction `json:"instructions"`
+	Reference        string              `json:"reference"`
+	State            string              `json:"state"`
+	Currency         string              `json:"currency"`
+	Total            string              `json:"total"`
+	FileSHA256       string              `json:"file_sha256"`
+	InstructionCount int                 `json:"instruction_count"`
+	ControlSum       string              `json:"control_sum"`
+	PreparedBy       domain.PrincipalID  `json:"prepared_by"`
+	PreparedAt       time.Time           `json:"prepared_at"`
+	WithdrawnBy      domain.PrincipalID  `json:"withdrawn_by,omitempty"`
+	WithdrawnAt      *time.Time          `json:"withdrawn_at,omitempty"`
+	Revision         int                 `json:"revision"`
+	Instructions     []PayoutInstruction `json:"instructions"`
 }
 
 type storedPayoutBatch struct {
@@ -89,6 +97,10 @@ type storedPayoutBatch struct {
 	Currency         string
 	FractionalDigits int
 	TotalMinor       int64
+	FileBytes        []byte
+	FileSHA256       string
+	InstructionCount int
+	ControlSumMinor  int64
 	PreparedBy       string
 	PreparedAt       time.Time
 	WithdrawnBy      string
@@ -165,6 +177,9 @@ func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
 		(row.State != PayoutBatchStatePrepared && row.State != PayoutBatchStateWithdrawn) {
 		return domain.ErrUnavailable
 	}
+	if err := payoutBatchFileValid(row); err != nil {
+		return err
+	}
 	withdrawn := strings.TrimSpace(row.WithdrawnBy) != "" && row.WithdrawnAt != nil
 	if (row.State == PayoutBatchStateWithdrawn) != withdrawn {
 		return domain.ErrUnavailable
@@ -202,12 +217,13 @@ func payoutBatchView(row storedPayoutBatch, instructions []storedPayoutInstructi
 		return PayoutBatch{}, domain.ErrUnavailable
 	}
 	items, sum, err := payoutInstructionViews(row, instructions)
-	if err != nil || sum != row.TotalMinor {
+	if err != nil || sum != row.TotalMinor || len(items) != row.InstructionCount {
 		return PayoutBatch{}, domain.ErrUnavailable
 	}
 	view := PayoutBatch{
 		Reference: row.Reference, State: row.State, Currency: row.Currency, Total: total.String(),
-		PreparedBy: domain.PrincipalID(row.PreparedBy),
+		FileSHA256: row.FileSHA256, InstructionCount: row.InstructionCount,
+		ControlSum: total.String(), PreparedBy: domain.PrincipalID(row.PreparedBy),
 		PreparedAt: row.PreparedAt.UTC().Truncate(time.Microsecond),
 		Revision:   row.Revision, Instructions: items,
 	}

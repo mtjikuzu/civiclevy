@@ -88,6 +88,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00103_payment_problem_report.sql",
 		"00104_plan_down_payment.sql",
 		"00105_cheque.sql",
+		"00107_payout_batch_file.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -123,8 +124,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 105 {
-			t.Fatalf("payments version = %d, want 105", version)
+		if version := schemaVersion(t, st); version != 107 {
+			t.Fatalf("payments version = %d, want 107", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -491,6 +492,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.payout_batch", "revision", true},
 		{"payments.payout_batch", "prepared_by", false},
 		{"payments.payout_batch", "total_minor", false},
+		{"payments.payout_batch", "file_bytes", false},
+		{"payments.payout_batch", "file_sha256", false},
+		{"payments.payout_batch", "instruction_count", false},
+		{"payments.payout_batch", "control_sum_minor", false},
 		{"payments.payout_instruction", "state", true},
 		{"payments.payout_instruction", "amount_minor", false},
 		{"payments.payout_instruction", "claim_reference", false},
@@ -581,8 +586,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 105 {
-		t.Fatalf("module version = %d, want 105", version)
+	if version := schemaVersion(t, module); version != 107 {
+		t.Fatalf("module version = %d, want 107", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

@@ -408,7 +408,12 @@
       "thirdPartyBases": ["estate", "trust", "court_appointed_liquidator"],
       "sharedAccountLimits": { "individual": 1, "organisation": 1 }
     },
-    "payouts": {},
+    "payouts": {
+      "payingAccount": "XX00EXAMPLE0000000000",
+      "fileCurrency": "XXX",
+      "maxInstructions": 50,
+      "maxAmount": "100000.00"
+    },
     "risk": {
       "thresholds": {
         "amber": 40,

@@ -14,7 +14,8 @@ const (
 	payoutBatchTable       = "payments.payout_batch"
 	payoutInstructionTable = "payments.payout_instruction"
 	payoutBatchColumns     = `reference,state,currency,fractional_digits,total_minor,
-	prepared_by,prepared_at,withdrawn_by,withdrawn_at,revision`
+	prepared_by,prepared_at,withdrawn_by,withdrawn_at,revision,
+	file_bytes,COALESCE(file_sha256,''),COALESCE(instruction_count,0),COALESCE(control_sum_minor,0)`
 	payoutInstructionColumns = `batch_reference,line_number,claim_reference,
 	payout_account_reference,end_to_end_id,amount_minor,state,created_at`
 )
@@ -38,15 +39,22 @@ func livePayoutBatchClaims(ctx context.Context, db store.DBTX, refs []string) (m
 	return out, rows.Err()
 }
 
-func insertPayoutBatch(ctx context.Context, db store.DBTX, row storedPayoutBatch) (string, error) {
+func nextPayoutBatchReference(ctx context.Context, db store.DBTX) (string, error) {
 	var reference string
-	err := db.QueryRow(ctx, `INSERT INTO `+payoutBatchTable+`
-		(state,currency,fractional_digits,total_minor,prepared_by,prepared_at,revision)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
-		RETURNING reference`,
-		row.State, row.Currency, row.FractionalDigits, row.TotalMinor,
-		row.PreparedBy, row.PreparedAt, row.Revision).Scan(&reference)
+	err := db.QueryRow(ctx, `SELECT 'PBT-' || nextval('payments.payout_batch_reference_seq')`).
+		Scan(&reference)
 	return reference, err
+}
+
+func insertPayoutBatch(ctx context.Context, db store.DBTX, row storedPayoutBatch) error {
+	_, err := db.Exec(ctx, `INSERT INTO `+payoutBatchTable+`
+		(reference,state,currency,fractional_digits,total_minor,prepared_by,prepared_at,revision,
+		 file_bytes,file_sha256,instruction_count,control_sum_minor)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		row.Reference, row.State, row.Currency, row.FractionalDigits, row.TotalMinor,
+		row.PreparedBy, row.PreparedAt, row.Revision,
+		row.FileBytes, row.FileSHA256, row.InstructionCount, row.ControlSumMinor)
+	return err
 }
 
 func insertPayoutInstruction(ctx context.Context, db store.DBTX, row storedPayoutInstruction) error {
@@ -77,7 +85,8 @@ func scanPayoutBatch(row pgx.Row) (storedPayoutBatch, error) {
 	var out storedPayoutBatch
 	err := row.Scan(&out.Reference, &out.State, &out.Currency, &out.FractionalDigits,
 		&out.TotalMinor, &out.PreparedBy, &out.PreparedAt, &out.WithdrawnBy,
-		&out.WithdrawnAt, &out.Revision)
+		&out.WithdrawnAt, &out.Revision,
+		&out.FileBytes, &out.FileSHA256, &out.InstructionCount, &out.ControlSumMinor)
 	out.PreparedAt = out.PreparedAt.UTC()
 	if out.WithdrawnAt != nil {
 		at := out.WithdrawnAt.UTC()

@@ -2,6 +2,7 @@ package payments
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -28,6 +29,7 @@ func NewPayoutBatchHandler(svc *PayoutBatchService) http.Handler {
 	mux.Handle(PayoutBatchPath, h.guard(http.MethodGet, h.get), httproute.GET(access))
 	mux.Handle(PayoutBatchWithdrawalPath, h.guard(http.MethodPost, h.withdraw),
 		httproute.POST(access))
+	mux.Handle(PayoutBatchFilePath, h.guard(http.MethodGet, h.file), httproute.GET(access))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 	})
@@ -102,4 +104,21 @@ func (h payoutBatchHandler) withdraw(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	writePaymentJSON(w, http.StatusOK, batch)
+}
+
+func (h payoutBatchHandler) file(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal,
+) {
+	file, err := h.svc.File(r.Context(), actor, r.PathValue("batch"))
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", payoutFileContentType)
+	w.Header().Set("Content-Disposition",
+		`attachment; filename="`+file.Reference+`.xml"`)
+	w.Header().Set(payoutFileDigestHeader, file.SHA256)
+	w.Header().Set(payoutFileCountHeader, strconv.Itoa(file.InstructionCount))
+	w.Header().Set(payoutFileControlSumHeader, file.ControlSum)
+	_, _ = w.Write(file.Bytes)
 }

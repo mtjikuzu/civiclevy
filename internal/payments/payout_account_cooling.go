@@ -33,15 +33,25 @@ func (d RefundDestination) PauseReason() domain.Code {
 // the caller commits its claim, batch selection or clock update. On conflict
 // the destination also supplies the pause reason for an open clock.
 func LockRefundDestination(ctx context.Context, tx pgx.Tx, taxpayer, account string) (RefundDestination, error) {
+	_, destination, err := lockRefundDestinationAccount(ctx, tx, taxpayer, account)
+	return destination, err
+}
+
+func lockRefundDestinationAccount(ctx context.Context, tx pgx.Tx,
+	taxpayer, account string,
+) (storedPayoutAccount, RefundDestination, error) {
 	row, err := lockPayoutAccount(ctx, tx, account)
 	if err != nil {
-		return RefundDestination{}, err
+		return storedPayoutAccount{}, RefundDestination{}, err
 	}
 	if taxpayer != row.Taxpayer {
-		return RefundDestination{}, domain.ErrNotFound
+		return storedPayoutAccount{}, RefundDestination{}, domain.ErrNotFound
 	}
 	destination := RefundDestination{State: row.State}
-	return destination, destination.RequireVerified()
+	if err := destination.RequireVerified(); err != nil {
+		return row, destination, err
+	}
+	return row, destination, nil
 }
 
 type payoutTransition struct {
