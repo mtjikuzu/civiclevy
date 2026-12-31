@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	accountReferenceField    = "account_reference"
 	refundClaimAdoptedAction = "refund_claim_adopted"
 	refundLedgerActive       = "active"
 	refundLedgerConsumed     = "consumed"
@@ -67,7 +68,7 @@ func (s *SenderFamilyService) adoptRefundInTx(ctx context.Context, tx pgx.Tx,
 			Action: refundClaimAdoptedAction, TaxpayerReference: record.claim.TaxpayerReference,
 			NextState: record.claim.State, Actor: actor.ID, Office: string(actor.Office),
 			Outcome: audit.OutcomeSuccess, BasisReference: s.pack.Edition,
-			ChangedFields: []string{fieldState, "account_reference", "amount",
+			ChangedFields: []string{fieldState, accountReferenceField, "amount",
 				"payout_account_reference", "refund_reference"},
 			Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
 		},

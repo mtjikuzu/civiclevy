@@ -46,12 +46,12 @@ func refundAdoptionOfficer() auth.Principal {
 	}
 }
 
-func adoptedRefundFacts(state, amount string) RefundLedger {
+func adoptedRefundFacts(state string) RefundLedger {
 	return RefundLedger{
 		RefundReference: refundAdoptionReference, TaxpayerReference: payoutTestTaxpayer,
 		AccountReference: "ACC-1", RegistrationReference: "REG-1",
 		TaxType: "vat", Currency: "example",
-		Reservation: &RefundLedgerReservation{Amount: amount, State: state},
+		Reservation: &RefundLedgerReservation{Amount: "200.00", State: state},
 	}
 }
 
@@ -94,7 +94,7 @@ func loadAdoptedRefundClaim(t *testing.T, st *Store, reference string) RefundCla
 func TestRefundFamilyTakeoverAdoptsReservedRefundAsClaim(t *testing.T) {
 	t.Parallel()
 	facts := map[string]RefundLedger{
-		refundAdoptionReference: adoptedRefundFacts(refundLedgerActive, "200.00"),
+		refundAdoptionReference: adoptedRefundFacts(refundLedgerActive),
 	}
 	svc, st, stub, account, instant := newRefundAdoptionFixture(t, facts)
 	if _, err := svc.Takeover(t.Context(), refundAdoptionOfficer(), "req-takeover", "refund"); err != nil {
@@ -132,7 +132,7 @@ func TestRefundFamilyTakeoverAdoptsReservedRefundAsClaim(t *testing.T) {
 
 func TestRefundFamilyAdoptionImportsRaisedPayableAndSetOffs(t *testing.T) {
 	t.Parallel()
-	facts := adoptedRefundFacts(refundLedgerConsumed, "200.00")
+	facts := adoptedRefundFacts(refundLedgerConsumed)
 	facts.VoucherNumber = refundAdoptionVoucher
 	facts.SetOffs = []RefundLedgerSetOff{{
 		LiabilityReference: "LIA-1", TaxType: "paye", Amount: "80.00",
@@ -176,7 +176,7 @@ func loadRefundSetOffsFromStore(t *testing.T, st *Store,
 func TestRefundFamilyAdoptionErrorsAndExistingClaim(t *testing.T) {
 	t.Parallel()
 	facts := map[string]RefundLedger{
-		refundAdoptionReference: adoptedRefundFacts(refundLedgerActive, "200.00"),
+		refundAdoptionReference: adoptedRefundFacts(refundLedgerActive),
 	}
 	svc, st, stub, _, _ := newRefundAdoptionFixture(t, facts)
 	if _, err := svc.Takeover(t.Context(), refundAdoptionOfficer(), "req-takeover", "refund"); err != nil {
@@ -216,7 +216,7 @@ func TestRefundFamilyAdoptionRequiresVerifiedPayoutAccountAndLedger(t *testing.T
 	pack, c := planTestPack(t)
 	st := openHistoryStore(t)
 	facts := map[string]RefundLedger{
-		refundAdoptionReference: adoptedRefundFacts(refundLedgerActive, "200.00"),
+		refundAdoptionReference: adoptedRefundFacts(refundLedgerActive),
 	}
 	stub := &senderFamilyRefundStub{facts: facts}
 	svc := NewSenderFamilyService(SenderFamilyDeps{
@@ -264,10 +264,10 @@ func TestBuildAdoptedRefundRecordRejectsBadFacts(t *testing.T) {
 	pack, _ := planTestPack(t)
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	validActive := func() RefundLedger {
-		return adoptedRefundFacts(refundLedgerActive, "200.00")
+		return adoptedRefundFacts(refundLedgerActive)
 	}
 	validRaised := func() RefundLedger {
-		facts := adoptedRefundFacts(refundLedgerConsumed, "200.00")
+		facts := adoptedRefundFacts(refundLedgerConsumed)
 		facts.VoucherNumber = refundAdoptionVoucher
 		facts.SetOffs = []RefundLedgerSetOff{{
 			LiabilityReference: "LIA-1", TaxType: "paye", Amount: "80.00",
