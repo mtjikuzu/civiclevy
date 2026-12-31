@@ -46,12 +46,14 @@ const (
 	senderFamilyWorkProblem        = "problem"
 )
 
-// SenderFamily is one message family and its current sender state.
+// SenderFamily is one message family, its current sender state and any
+// ledger work still open for it.
 type SenderFamily struct {
-	Family     string     `json:"family"`
-	State      string     `json:"state"`
-	SwitchedAt *time.Time `json:"switched_at,omitempty"`
-	Revision   int        `json:"revision"`
+	Family       string             `json:"family"`
+	State        string             `json:"state"`
+	SwitchedAt   *time.Time         `json:"switched_at,omitempty"`
+	Revision     int                `json:"revision"`
+	WorkInFlight []WorkInFlightItem `json:"work_in_flight,omitempty"`
 }
 
 // SenderFamilyAdoptionRequest names the existing reference to adopt.
@@ -177,20 +179,27 @@ func FamilyKnown(family string) bool {
 	return false
 }
 
-// List returns every sender family in the stable family order.
+// List returns every sender family in the stable family order with the
+// ledger work still open for it.
 func (s *SenderFamilyService) List(ctx context.Context) ([]SenderFamily, error) {
-	if err := s.available(false); err != nil {
+	if err := s.available(true); err != nil {
+		return nil, err
+	}
+	work, err := s.ledger.WorkInFlight(ctx, Source)
+	if err != nil {
 		return nil, err
 	}
 	var families []SenderFamily
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := listSenderFamilies(ctx, tx)
 		if err != nil {
 			return err
 		}
 		families = make([]SenderFamily, 0, len(rows))
 		for _, row := range rows {
-			families = append(families, row.view())
+			view := row.view()
+			view.WorkInFlight = workInFlightForView(work, row.Family)
+			families = append(families, view)
 		}
 		return nil
 	})
@@ -237,6 +246,15 @@ func (s *SenderFamilyService) takeover(ctx context.Context, tx pgx.Tx,
 		return SenderFamily{}, domain.NewConflict(domain.ReasonFamilyAlreadyReal, "/state",
 			"The sender family is already real.")
 	}
+	items, err := s.ledger.WorkInFlight(ctx, Source)
+	if err != nil {
+		return SenderFamily{}, err
+	}
+	pending := workInFlightForFamily(items, family)
+	if len(pending) > 0 {
+		return SenderFamily{}, domain.NewConflict(domain.ReasonWorkInFlight, "/",
+			workInFlightDetail(pending))
+	}
 	if familyNeedsLiabilityBackfill(family) {
 		complete, err := liabilityBackfillCompleted(ctx, tx)
 		if err != nil {
@@ -246,15 +264,6 @@ func (s *SenderFamilyService) takeover(ctx context.Context, tx pgx.Tx,
 			return SenderFamily{}, domain.NewConflict(domain.ReasonBackfillIncomplete, "/",
 				"Liability backfill has not completed.")
 		}
-	}
-	items, err := s.ledger.WorkInFlight(ctx, Source)
-	if err != nil {
-		return SenderFamily{}, err
-	}
-	pending := workInFlightForFamily(items, family)
-	if len(pending) > 0 {
-		return SenderFamily{}, domain.NewConflict(domain.ReasonWorkInFlight, "/",
-			workInFlightDetail(pending))
 	}
 	return s.switchFamily(ctx, tx, actor, requestID, row)
 }
@@ -424,6 +433,18 @@ func workInFlightForFamily(items []WorkInFlightItem, family string) []WorkInFlig
 	var matching []WorkInFlightItem
 	for _, item := range items {
 		if workInFlightBelongsToFamily(family, item.Kind) {
+			matching = append(matching, item)
+		}
+	}
+	return matching
+}
+
+func workInFlightForView(items []WorkInFlightItem, family string) []WorkInFlightItem {
+	var matching []WorkInFlightItem
+	for _, item := range items {
+		if (family == paymentcontract.FamilyClearing && item.Kind == senderFamilyWorkProblem) ||
+			(family == paymentcontract.FamilyRefund && item.Kind == paymentcontract.FamilyRefund) ||
+			(family == paymentcontract.FamilyPlan && item.Kind == paymentcontract.FamilyPlan) {
 			matching = append(matching, item)
 		}
 	}
