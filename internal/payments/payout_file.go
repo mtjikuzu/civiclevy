@@ -94,7 +94,9 @@ func payoutFileSpecForBatch(policy countrypack.PayoutsPolicy, row storedPayoutBa
 	items := make([]payoutFileInstruction, 0, len(instructions))
 	for i, instruction := range instructions {
 		account := accounts[i]
-		if account.HolderName == "" || account.Identifier == "" {
+		if account.HolderName == "" || account.Identifier == "" ||
+			(instruction.VerificationDepositReference != "" &&
+				strings.TrimSpace(instruction.RemittanceText) == "") {
 			return payoutFileSpec{}, domain.ErrUnavailable
 		}
 		items = append(items, payoutFileInstruction{
@@ -111,6 +113,9 @@ func payoutFileSpecForBatch(policy countrypack.PayoutsPolicy, row storedPayoutBa
 }
 
 func payoutFileRemittanceText(instruction storedPayoutInstruction) string {
+	if strings.TrimSpace(instruction.VerificationDepositReference) != "" {
+		return instruction.RemittanceText
+	}
 	if strings.TrimSpace(instruction.OperatorReimbursementReference) != "" {
 		return "Operator reimbursement " + instruction.OperatorReimbursementReference
 	}

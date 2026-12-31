@@ -536,6 +536,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `payout_account_cooling_off`
 - `third_party_not_allowed`
 - `verification_attempts_exhausted`
+- `verification_expired`
 - `one_time_code_invalid`
 - `tier_route_missing`
 - `tier_route_mismatch`
@@ -2180,9 +2181,12 @@ A treasury officer with `release_payout` prepares a payout batch from
 `queued` claims with `POST /api/v1/payout-batches`. The body lists the claim
 references in `claims`. Each claim produces one `queued` instruction for its
 ledger residual payable, not the originally claimed amount, and the
-instruction's `end_to_end_id` is the claim reference. The batch records its
-total, currency, preparer and preparation instant, and every instruction
-carries its payout account reference and amount.
+instruction's `end_to_end_id` is the claim reference. Pending micro-deposit
+verification challenges add one `queued` instruction each, with the one-time
+code in the instruction's remittance text, identified by
+`verification_deposit_reference`. The batch records its total, currency,
+preparer and preparation instant, and every instruction carries its payout
+account reference and amount.
 
 For a late claim, preparation first sends the final `refund_interest_due`
 counted to the preparation day. While the `refund_interest_credited` answer is
@@ -2351,6 +2355,21 @@ an officer to decide, and no match moves it to `rejected`. The check row
 records the provider outcome. An officer decides a pending close match by
 sending the same method with `decision` set to `verified` or `rejected`. If
 the provider is unavailable the answer is `503` and no attempt is counted.
+
+To verify a payout account by micro deposit, the taxpayer owner or a payments
+officer sends `method` set to `micro_deposit` without a code. Payments draws an
+amount below the pack's `payments.verificationDeposit.maxAmount`, generates a
+one-time code, stores only the code's keyed hash with the check, and queues one
+instruction with the code in its remittance text for the next prepared payout
+batch. A matching code verifies the account. A wrong code returns
+`422 code_invalid` at `/code` and counts one verification attempt. After the
+pack's `payments.verificationDeposit.expiryDays` days the code is refused with
+`409 verification_expired`, after which a new challenge may start. Exhausting
+the attempt limit rejects the account and a further code or challenge returns
+`409 verification_attempts_exhausted`. Entering the matching code does not post
+the deposit itself: when the bank settles the batch instruction, Payments sends
+`verification_deposit_paid` so Accounting books one verification deposit
+journal.
 
 Only an answered check consumes an attempt. The reference pack allows three
 attempts per account. A further attempt after the

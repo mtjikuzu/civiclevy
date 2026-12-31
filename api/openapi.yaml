@@ -144,6 +144,7 @@ info:
     - `payout_account_cooling_off`
     - `third_party_not_allowed`
     - `verification_attempts_exhausted`
+    - `verification_expired`
     - `one_time_code_invalid`
     - `tier_route_missing`
     - `tier_route_mismatch`
@@ -7869,7 +7870,7 @@ paths:
       operationId: post_api_v1_payout_batches
       tags: [Payments]
       summary: Prepare a payout batch
-      description: A treasury officer with release_payout prepares a batch from queued refund claims. Before storing the batch, each late claim receives its final refund_interest_due counted to the preparation day; while that answer is outstanding the request answers 409 interest_pending at /claims and stores no batch. Once credited, the claim instruction carries the payable from refund_interest_credited, and settling the bank payout sends refund_disbursed for that same amount. Each claim gets one queued instruction with an end_to_end_id taken from the claim reference. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout prepares a batch from queued refund claims. Before storing the batch, each late claim receives its final refund_interest_due counted to the preparation day; while that answer is outstanding the request answers 409 interest_pending at /claims and stores no batch. Once credited, the claim instruction carries the payable from refund_interest_credited, and settling the bank payout sends refund_disbursed for that same amount. Each claim gets one queued instruction with an end_to_end_id taken from the claim reference. Pending micro-deposit verification challenges add one queued instruction with the one-time code in its remittance text to the next prepared batch. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -8958,6 +8959,17 @@ paths:
         until an officer sends decision verified or rejected with method provider_check,
         and no match rejects the account. Every answered provider check counts one attempt;
         an unavailable provider answers 503 and counts no attempt.
+        To check with a micro deposit, send method micro_deposit without a code to start a
+        challenge. Payments draws an amount under the pack's verification deposit limit and
+        a one-time code, stores only the keyed hash of the code, and adds one instruction
+        with the code in its remittance text when the next payout batch is prepared. The
+        taxpayer owner or a payments officer sends method micro_deposit and code to answer
+        the challenge. A matching code verifies the account; a wrong code answers 422
+        code_invalid at /code and counts one verification attempt. The code is refused with
+        409 verification_expired after the pack's verification deposit days, after which a
+        new challenge may start. Exhausting the pack's verification attempt limit rejects
+        the account and a further challenge or code answers 409
+        verification_attempts_exhausted.
         A verified replacement enters cooling_off for the configured period.
         A competing replacement returns 409 payout_account_cooling_off.
         A different digest returns 409 evidence_conflict. Recording another check
@@ -8968,12 +8980,12 @@ paths:
         - { name: account, in: path, required: true, schema: { type: string }, example: payout-example1234 }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [payments_officer]
-        ownership: none
+        roles: [applicant, payments_officer]
+        ownership: owner_or_staff
         office: none
         separation_of_duties: true
         requires_principal: true
-        description: A payments officer records a bank letter and a different payments officer confirms it, or starts and decides a provider check. A caller without the role receives 403 role_missing.
+        description: A payments officer records a bank letter and a different payments officer confirms it, or starts and decides a provider check. The taxpayer owner or a payments officer starts a micro-deposit challenge and enters its code. A caller without an allowed role or ownership receives 403 role_missing or owner_only.
       requestBody:
         required: true
         content:
@@ -21287,6 +21299,7 @@ components:
         claim_reference: {type: string, description: Refund claim reference for a refund instruction.}
         tourist_claim_reference: {type: string, description: Tourist claim reference for a tourist payout instruction.}
         operator_reimbursement_reference: {type: string, description: Operator reimbursement reference for a combined operator payout instruction.}
+        verification_deposit_reference: {type: string, description: Verification deposit reference for a payout account micro-deposit instruction.}
         payout_account_reference: {type: string}
         end_to_end_id: {type: string, description: End to end identifier derived from the claim reference.}
         amount: {type: string, description: Payable residual amount in the batch currency.}
@@ -21542,9 +21555,10 @@ components:
       required: [method]
       additionalProperties: false
       properties:
-        method: { type: string, enum: [bank_letter, provider_check] }
-        evidence_sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the same bank letter for both steps. Required for bank_letter and omitted for provider_check. }
+        method: { type: string, enum: [bank_letter, provider_check, micro_deposit] }
+        evidence_sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the same bank letter for both steps. Required for bank_letter and omitted for provider_check and micro_deposit. }
         decision: { type: string, enum: [verified, rejected], description: Confirming officer's decision for a recorded letter or a close provider match. }
+        code: { type: string, description: One-time code drawn with a micro-deposit challenge. Omit to start a challenge and supply it to answer one. }
     PayoutAccount:
       type: object
       required: [reference, account_reference, taxpayer_reference, account_identifier, account_identifier_last_four, holder_name, state, revision, created_at, updated_at]
@@ -22714,6 +22728,7 @@ components:
         - payout_account_cooling_off
         - third_party_not_allowed
         - verification_attempts_exhausted
+        - verification_expired
         - one_time_code_invalid
         - tier_route_missing
         - tier_route_mismatch

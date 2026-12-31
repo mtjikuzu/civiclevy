@@ -229,9 +229,24 @@ func validPayoutFileCurrency(value string) bool {
 	return true
 }
 
-// VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
+// DefaultVerificationDepositExpiryDays is how long a micro-deposit code
+// remains usable when the pack does not configure a shorter period.
+const DefaultVerificationDepositExpiryDays = 7
+
+// VerificationDepositPolicy bounds the small deposits paid to verify a payout
+// account and how long their one-time codes remain usable.
 type VerificationDepositPolicy struct {
-	MaxAmount string `json:"maxAmount"`
+	MaxAmount  string `json:"maxAmount"`
+	ExpiryDays int    `json:"expiryDays,omitempty"`
+}
+
+// VerificationDepositExpiryDays returns how many statutory days a
+// micro-deposit code may be entered after its challenge starts.
+func (p VerificationDepositPolicy) VerificationDepositExpiryDays() int {
+	if p.ExpiryDays > 0 {
+		return p.ExpiryDays
+	}
+	return DefaultVerificationDepositExpiryDays
 }
 
 // Refund intake modes and day kinds accepted by the pack.
@@ -292,6 +307,9 @@ type RefundTaxPolicy struct {
 func (p *Pack) checkPayments() error {
 	if _, err := p.VerificationDepositMaxMinor(); err != nil {
 		return invalid("payments.verificationDeposit.maxAmount", reasonInvalidThreshold)
+	}
+	if days := p.Payments.VerificationDeposit.ExpiryDays; days < 0 || days > 366 {
+		return invalid("payments.verificationDeposit.expiryDays", reasonImpossibleRange)
 	}
 	checks := []func() error{
 		p.checkInstructionAnswerMinutes, p.checkCallbackWindowMinutes, p.checkRevenueCodes,

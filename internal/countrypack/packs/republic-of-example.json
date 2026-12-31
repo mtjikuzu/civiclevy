@@ -301,7 +301,8 @@
   },
   "payments": {
     "verificationDeposit": {
-      "maxAmount": "1.00"
+      "maxAmount": "1.00",
+      "expiryDays": 7
     },
     "instructionAnswerMinutes": 60,
     "callbackWindowMinutes": 5,
