@@ -154,6 +154,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payment-orders/{}/payment":                         observeNonTaxOrderPaymentHistory,
 		"POST /api/v1/payment-orders/{}/cancellation":                    observePaymentOrderCancellationHistory,
 		"POST /api/v1/payments/{}/cancellation":                          observePaymentCancellationHistory,
+		"POST /api/v1/payments/{}/problem-reports":                       observePaymentProblemReportHistory,
 		"POST /api/v1/taxpayer-accounts/{}/plans":                        observePlanRequestHistory,
 		"POST /api/v1/plans/{}/submission":                               observePlanSubmissionHistory,
 		"POST /api/v1/plans/{}/decision":                                 observePlanDecisionHistory,
@@ -1028,6 +1029,49 @@ func providerCallbackHistoryScenario(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return events == 1 && payments == 1
+}
+
+func observePaymentProblemReportHistory(t *testing.T) bool {
+	t.Helper()
+	const token = "payments-problem-officer"
+	env := newTestEnv(t, map[string]auth.Principal{
+		token: {
+			ID: "principal-payments-problem", Roles: []auth.Role{"payments_officer"},
+			Office: "A", Offices: []auth.Office{"A"},
+		},
+	})
+	svc := paymentsmodule.NewPaymentService(paymentsmodule.PaymentDeps{
+		Store: env.payments, Pack: env.pack, Clock: env.clock,
+	})
+	actor := auth.Principal{
+		ID: "principal-payments-problem", Roles: []auth.Role{auth.Role("payments_officer")}, Office: "A",
+	}
+	created, err := svc.Record(t.Context(), actor, "payment-problem-history",
+		paymentsmodule.RecordPaymentRequest{
+			Channel: "bank_transfer", BankAccount: "collections", ValueOn: "2026-12-15",
+			Amount: "125.25", PayerReference: "History payer", EntryReference: "E-PROBLEM-HISTORY",
+		})
+	if err != nil {
+		t.Fatalf("record payment: %v", err)
+	}
+	if _, err := svc.Clear(t.Context(), actor, "payment-problem-clear", created.Reference); err != nil {
+		t.Fatalf("clear payment: %v", err)
+	}
+	path := strings.Replace(paymentsmodule.PaymentProblemReportPath, "{payment}", created.Reference, 1)
+	response := payoutHistoryRequest(t, env, token, path,
+		`{"class":"dishonoured","source_party":"taxpayer"}`, http.StatusOK)
+	var view paymentsmodule.Payment
+	if err := json.Unmarshal([]byte(response), &view); err != nil ||
+		view.State != paymentsmodule.PaymentStateReturnReported {
+		t.Fatalf("problem report = %s, %v", response, err)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment' AND target = $1 AND action = 'payment_return_reported'`,
+		created.Reference).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
 
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {

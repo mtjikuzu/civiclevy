@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/payments/remittance"
 )
 
@@ -112,13 +114,18 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 	now := j.worker.clock.Now().UTC().Truncate(time.Microsecond)
 	line.Kind = line.reportKind()
 	result := line.classify()
-	if result.outcome == "" {
-		runID := strconv.FormatInt(run.ID, 10)
-		cmd := paymentCommand{
-			actor:     auth.Principal{ID: domain.PrincipalID(Source), Roles: []auth.Role{auth.RoleService}},
-			requestID: "payments-job-" + runID, jobRun: runID, now: now,
-			cleared: j.service.pack.Payments.Matching.Clears(line.Kind),
+	runID := strconv.FormatInt(run.ID, 10)
+	cmd := paymentCommand{
+		actor:     auth.Principal{ID: domain.PrincipalID(Source), Roles: []auth.Role{auth.RoleService}},
+		requestID: "payments-job-" + runID, jobRun: runID, now: now,
+		cleared: j.service.pack.Payments.Matching.Clears(line.Kind),
+	}
+	switch result.outcome {
+	case bankReturnOutcome:
+		if err := j.reportReturn(ctx, tx, cmd, account, line); err != nil {
+			return "", err
 		}
+	case "":
 		var err error
 		result, err = j.matchCredit(ctx, tx, cmd, account, line)
 		if err != nil {
@@ -134,6 +141,47 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 		result.reason, result.payment, j.service.pack.Edition, run.ID, now, line.Kind,
 		line.ReferenceText, line.CreditorReference)
 	return key, err
+}
+
+func (j *BankLineMatching) reportReturn(ctx context.Context, tx pgx.Tx,
+	cmd paymentCommand, account string, line StatementLine,
+) error {
+	entry := strings.TrimSpace(line.OriginalEntryReference)
+	if entry == "" {
+		return nil
+	}
+	row, found, err := lockPaymentByBankEntry(ctx, tx, account, entry)
+	if err != nil || !found {
+		return err
+	}
+	command := problemReportCommand{
+		actor: cmd.actor, requestID: cmd.requestID, jobRun: cmd.jobRun, now: cmd.now,
+		problem: paymentcontract.Problem{
+			Class: PaymentProblemClassDishonoured, SourceParty: PaymentProblemSourceTaxpayer,
+		},
+	}
+	return j.service.reportReturnedPayment(ctx, tx, command, row)
+}
+
+func lockPaymentByBankEntry(ctx context.Context, tx pgx.Tx,
+	bankAccount, entryReference string,
+) (storedPayment, bool, error) {
+	row, err := scanStoredPayment(tx.QueryRow(ctx,
+		paymentSelectFrom+` WHERE p.bank_account = $1 AND
+			((pt.identity_kind = 'bank_account' AND pt.bank_account = $1
+				AND pt.entry_reference = $2)
+			OR (pt.identity_kind = 'provider' AND pt.provider_reference = $2))`+
+			paymentPartOrder+` FOR UPDATE OF p`, bankAccount, entryReference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedPayment{}, false, nil
+	}
+	if err != nil {
+		return storedPayment{}, false, err
+	}
+	if err := attachPaymentOutcomes(ctx, tx, &row); err != nil {
+		return storedPayment{}, false, err
+	}
+	return row, true, nil
 }
 
 func (j *BankLineMatching) matchCredit(ctx context.Context, tx pgx.Tx, cmd paymentCommand,

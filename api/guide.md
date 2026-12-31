@@ -488,6 +488,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `family_not_switched`
 - `payment_reference_conflict`
 - `payment_already_cleared`
+- `payment_not_cleared`
 - `receipt_not_ready`
 - `backfill_incomplete`
 - `journal_lock_active`
@@ -930,6 +931,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-parity-checks/{day}` | `get_api_v1_payment_parity_checks_day` |
 | GET | `/api/v1/payments/{payment}` | `get_api_v1_payments_payment` |
 | POST | `/api/v1/payments/{payment}/cancellation` | `post_api_v1_payments_payment_cancellation` |
+| POST | `/api/v1/payments/{payment}/problem-reports` | `post_api_v1_payments_payment_problem_reports` |
 | GET | `/api/v1/payment-receipts/{receipt}` | `get_api_v1_payment_receipts_receipt` |
 | GET | `/api/v1/payment-receipts/{receipt}/verification` | `get_api_v1_payment_receipts_receipt_verification` |
 | GET | `/api/v1/unmatched-bank-lines` | `get_api_v1_unmatched_bank_lines` |
@@ -2597,6 +2599,37 @@ references and an ordered `suggestions` list: orders whose reference is equal
 or one character away from the remittance text first, then taxpayers whose TIN
 or reference appears in the text, then open orders of the same amount. A line
 leaves the queue once the ledger answers the payment with an account.
+
+A debit statement line carrying a return reason and the reference of an
+earlier entry is handled by the matching job. When the earlier entry belongs
+to a cleared payment, the payment moves to `return_reported` and Payments
+records one `payment_problem_reported` for each cleared part, with class
+`dishonoured` and the taxpayer as source party. Processing the same return line
+again creates no second report. A returned entry that names no known payment
+stays on the statement as an unmatched return for an officer to review and
+creates no report.
+
+An officer whose role grants `manage_payments` may also report a problem by
+hand with `POST /api/v1/payments/{payment}/problem-reports` and a body naming a
+`class` and `source_party`, using the same choices the ledger accepts for a
+problem payment. The payment moves to `return_reported` and one report is
+recorded per cleared part. A payment in any other state answers `409` with
+`payment_not_cleared` at `/state`, an unknown class answers `422` with
+`class_unknown` at `/class`, an absent or invalid source party answers `422`
+with `source_party_required` at `/source_party`, an unknown reference answers
+`404` with `not_found`, and a caller without a role granting `manage_payments`
+receives `403` with `role_missing`. The ledger opens one problem payment in
+state `reported` for each report. A ledger officer in a different role verifies
+or closes it; the pack refuses to load when one role holds both
+`manage_payments` and a ledger request permission.
+
+When the ledger publishes `payment_reversed` for a cleared part, that part's
+report becomes `reversed`. The payment moves to `reversed` only after every
+cleared part has been reversed; its payment order reopens to `issued` and one
+`payment_return_notified` is published. When the ledger instead publishes
+`payment_problem_closed` with outcome `no_reversal` and no part was reversed,
+the payment returns to `cleared` and its order is unchanged. A closure after a
+reversal leaves the payment `reversed`.
 
 ## Cashier sessions
 

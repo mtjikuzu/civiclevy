@@ -83,6 +83,7 @@ info:
     - `mode_sunset`
     - `payment_reference_conflict`
     - `payment_already_cleared`
+    - `payment_not_cleared`
     - `receipt_not_ready`
     - `till_already_open`
     - `cashier_has_open_till`
@@ -9616,7 +9617,7 @@ paths:
       operationId: get_api_v1_payments_payment
       tags: [Payments]
       summary: Read one recorded payment
-      description: Returns one payment recorded as received, cleared or cancelled with its payment reference number, channel, bank account, value day, amount, payer reference and arrival identity. Payments staff roles may read it; an unknown reference answers 404 with not_found and other authenticated callers receive 403 with role_missing.
+      description: Returns one payment recorded as received, cleared, cancelled, return_reported or reversed with its payment reference number, channel, bank account, value day, amount, payer reference and arrival identity. Payments staff roles may read it; an unknown reference answers 404 with not_found and other authenticated callers receive 403 with role_missing.
       parameters:
         - { name: payment, in: path, required: true, schema: { type: string }, example: payment-example-1 }
       x-access-policy:
@@ -9871,6 +9872,58 @@ paths:
                       state: issued
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payments/{payment}/problem-reports:
+    post:
+      operationId: post_api_v1_payments_payment_problem_reports
+      tags: [Payments]
+      summary: Report a problem with a cleared payment
+      description: An officer whose role grants manage_payments reports a cleared payment as dishonoured, unclaimed, written back or fraudulent with a source party. The payment moves to return_reported and one payment_problem_reported is recorded for each cleared part, which the ledger opens as a problem payment for a different ledger officer to verify. A payment in any other state answers 409 payment_not_cleared at /state, an unknown reference answers 404 not_found, an invalid class answers 422 class_unknown at /class, an absent or invalid source party answers 422 source_party_required at /source_party, and a caller without a role granting manage_payments receives 403 role_missing.
+      parameters:
+        - { name: payment, in: path, required: true, schema: { type: string }, example: payment-example-1 }
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer whose role grants manage_payments reports a cleared payment as a problem.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentProblemReportRequest' }
+            example: { class: dishonoured, source_party: taxpayer }
+      responses:
+        '200':
+          description: Reported payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+              example:
+                reference: payment-example-1
+                payment_reference: ''
+                state: return_reported
+                channel: bank_transfer
+                bank_account: collections
+                value_on: '2026-12-15'
+                amount: '125.25'
+                currency: example
+                payer_reference: Example payer
+                provider: ''
+                provider_reference: ''
+                entry_reference: E-001
+                parts: []
+                revision: 3
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-orders:
     post:
@@ -21275,7 +21328,7 @@ components:
       properties:
         reference: { type: string, description: 'Stable reference of the recorded payment, also the base of its evidence part references.' }
         payment_reference: { type: string, description: 'Payment reference number of the order the payment settles, empty when it matches no order.' }
-        state: { type: string, enum: [received, cleared, cancelled, reversed] }
+        state: { type: string, enum: [received, cleared, cancelled, return_reported, reversed] }
         channel: { type: string, description: Payment channel that received the money. }
         bank_account: { type: string, description: Bank account that settles the payment. }
         value_on: { type: string, format: date, description: Bank value day of the payment. }
@@ -21425,6 +21478,13 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, maxLength: 500, description: Why the received payment is cancelled. }
+    PaymentProblemReportRequest:
+      type: object
+      required: [class, source_party]
+      additionalProperties: false
+      properties:
+        class: { $ref: '#/components/schemas/PaymentProblemClass' }
+        source_party: { $ref: '#/components/schemas/PaymentProblemSource' }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]
@@ -21580,6 +21640,7 @@ components:
         - mode_sunset
         - payment_reference_conflict
         - payment_already_cleared
+        - payment_not_cleared
         - receipt_not_ready
         - till_already_open
         - cashier_has_open_till
