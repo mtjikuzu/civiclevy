@@ -412,7 +412,7 @@ func jp13StepOne(t *testing.T, f *jp13Fixture) {
 	jp13AssertClaimState(t, f, f.t2.claimRef, paymentsmodule.RefundClaimStatePaid)
 	jp13AssertSuspended(t, f, f.t1, jp13BankReason)
 	jp13AssertReturnedNotice(t, f, f.t1, f.t1.claimRef, jp13C1Amount, jp13BankReason)
-	jp13AssertInstructionCount(t, f, jp13RefundFailed, f.t1.claimRef, 1)
+	jp13AssertInstructionCount(t, f, jp13RefundFailed, f.t1.claimRef)
 	jp13AssertReturnedLedger(t, f, f.t1, jp13C1Amount, jp13C1Amount)
 	jp13ReplayRejection(t, f)
 	jp13AssertStepOneRefusals(t, f)
@@ -486,13 +486,13 @@ func jp13AssertReturnedNotice(t *testing.T, f *jp13Fixture, who jp13Taxpayer,
 	}
 }
 
-func jp13AssertInstructionCount(t *testing.T, f *jp13Fixture, message, reference string, want int64) {
+func jp13AssertInstructionCount(t *testing.T, f *jp13Fixture, message, reference string) {
 	t.Helper()
 	got := readJSONCount(t, f.a.services.PaymentsStore,
 		`SELECT count(*) FROM payments.instruction WHERE message=$1 AND reference=$2`,
 		message, reference)
-	if got != want {
-		t.Fatalf("%s instructions for %s = %d, want %d", message, reference, got, want)
+	if got != 1 {
+		t.Fatalf("%s instructions for %s = %d, want 1", message, reference, got)
 	}
 }
 
@@ -546,7 +546,7 @@ func jp13ReplayRejection(t *testing.T, f *jp13Fixture) {
 	redeliverOutboxEvent(t, f.a, f.a.services.PaymentsStore,
 		"payments.event_delivery", eventID)
 	drainPaymentsDelivery(t, f.a)
-	jp13AssertInstructionCount(t, f, jp13RefundFailed, f.t1.claimRef, 1)
+	jp13AssertInstructionCount(t, f, jp13RefundFailed, f.t1.claimRef)
 	jp13AssertReturnedNotice(t, f, f.t1, f.t1.claimRef, jp13C1Amount, jp13BankReason)
 }
 
@@ -600,7 +600,7 @@ func jp13StepTwo(t *testing.T, f *jp13Fixture) {
 	drainPaymentsDelivery(t, f.a)
 	jp13AssertInstruction(t, f, f.t2.claimRef, "recalled")
 	jp13AssertClaimState(t, f, f.t2.claimRef, paymentsmodule.RefundClaimStateReturned)
-	jp13AssertInstructionCount(t, f, jp13RefundRecalled, f.t2.claimRef, 1)
+	jp13AssertInstructionCount(t, f, jp13RefundRecalled, f.t2.claimRef)
 	jp13AssertReturnedNotice(t, f, f.t2, f.t2.claimRef, jp13C2Amount, jp13BankReason)
 	jp13AssertReturnedLedger(t, f, f.t2, jp13C2Amount, jp13C2Amount)
 }
@@ -639,7 +639,7 @@ func jp13StepThree(t *testing.T, f *jp13Fixture) {
 	}
 	drainPaymentsDelivery(t, f.a)
 	jp13AssertClaimState(t, f, f.t3.claimRef, paymentsmodule.RefundClaimStateReturned)
-	jp13AssertInstructionCount(t, f, jp13RefundRecalled, f.t3.claimRef, 1)
+	jp13AssertInstructionCount(t, f, jp13RefundRecalled, f.t3.claimRef)
 	jp13AssertReturnedNotice(t, f, f.t3, f.t3.claimRef, jp13C3Amount, "unclaimed")
 	jp13AssertReturnedLedger(t, f, f.t3, jp13C3Amount, jp13C3Amount)
 }
