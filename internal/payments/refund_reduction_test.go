@@ -149,7 +149,7 @@ func TestReductionRefusesHeldCredit(t *testing.T) {
 	assertPayoutHTTPProblem(t, rt.handler, refundApprover("first"), payoutHTTPProblemCase{
 		method: http.MethodPost, path: refundApprovalRoute(claim.Reference, "decision"),
 		body:   `{"decision":"reduce","amount":"10","rationale":"Held."}`,
-		status: http.StatusConflict, reason: string(domain.ReasonInvalidState),
+		status: http.StatusConflict, reason: string(domain.ReasonRefundHoldActive),
 	})
 }
 

@@ -27,8 +27,8 @@ func TestComputeExampleAndCalendarDueDay(t *testing.T) {
 		LimitDays:  30,
 		Pauses:     []Pause{{Reason: "information_request", OpenedAt: instant(5, 8), ClosedAt: &closed}},
 	})
-	if got.ElapsedDays != 20 || got.PausedDays != 11 || got.NetAge != 9 || !got.DueDay.Equal(date(2026, time.February, 10)) {
-		t.Fatalf("summary = %+v, want elapsed 20 paused 11 net 9 due 2026-02-10", got)
+	if got.ElapsedDays != 19 || got.PausedDays != 10 || got.NetAge != 9 || !got.DueDay.Equal(date(2026, time.February, 10)) {
+		t.Fatalf("summary = %+v, want elapsed 19 paused 10 net 9 due 2026-02-10", got)
 	}
 }
 
@@ -46,26 +46,26 @@ func TestComputeCases(t *testing.T) {
 		wantNet     int
 		wantDue     time.Time
 	}{
-		{"inclusive acceptance day", accepted, 30, nil, 1, 0, 1, date(2026, time.January, 30)},
+		{"acceptance day excluded", accepted, 30, nil, 0, 0, 0, date(2026, time.January, 31)},
 		{"open pause reaches evaluation day", date(2026, time.January, 10), 30,
-			[]Pause{{Reason: "verification", OpenedAt: instant(5, 23)}}, 10, 6, 4, date(2026, time.February, 5)},
+			[]Pause{{Reason: "verification", OpenedAt: instant(5, 23)}}, 9, 5, 4, date(2026, time.February, 5)},
 		{"closed pause past evaluation clamps", date(2026, time.January, 10), 30,
-			[]Pause{closedPause(date(2026, time.January, 5), closed)}, 10, 6, 4, date(2026, time.February, 5)},
+			[]Pause{closedPause(date(2026, time.January, 5), closed)}, 9, 5, 4, date(2026, time.February, 5)},
 		{"overlapping pauses count once", date(2026, time.January, 20), 30,
 			[]Pause{closedPause(date(2026, time.January, 5), date(2026, time.January, 12)),
-				closedPause(date(2026, time.January, 10), date(2026, time.January, 15))}, 20, 11, 9, date(2026, time.February, 10)},
+				closedPause(date(2026, time.January, 10), date(2026, time.January, 15))}, 19, 10, 9, date(2026, time.February, 10)},
 		{"pause before acceptance clamps", date(2026, time.January, 5), 30,
-			[]Pause{closedPause(date(2025, time.December, 20), date(2026, time.January, 2))}, 5, 2, 3, date(2026, time.February, 1)},
+			[]Pause{closedPause(date(2025, time.December, 20), date(2026, time.January, 2))}, 4, 0, 4, date(2026, time.January, 31)},
 		{"pause after evaluation ignored", date(2026, time.January, 5), 30,
-			[]Pause{closedPause(date(2026, time.February, 1), date(2026, time.February, 3))}, 5, 0, 5, date(2026, time.January, 30)},
+			[]Pause{closedPause(date(2026, time.February, 1), date(2026, time.February, 3))}, 4, 0, 4, date(2026, time.January, 31)},
 		{"reversed pause ignored", date(2026, time.January, 5), 30,
-			[]Pause{closedPause(date(2026, time.January, 4), date(2026, time.January, 2))}, 5, 0, 5, date(2026, time.January, 30)},
+			[]Pause{closedPause(date(2026, time.January, 4), date(2026, time.January, 2))}, 4, 0, 4, date(2026, time.January, 31)},
 		{"pause after due does not move past due", date(2026, time.January, 31), 10,
-			[]Pause{closedPause(date(2026, time.January, 12), date(2026, time.January, 15))}, 31, 4, 27, date(2026, time.January, 10)},
-		{"evaluation before acceptance", date(2025, time.December, 31), 5, nil, 0, 0, 0, date(2026, time.January, 5)},
-		{"invalid limit owns zero due day", accepted, 0, nil, 1, 0, 1, time.Time{}},
+			[]Pause{closedPause(date(2026, time.January, 12), date(2026, time.January, 15))}, 30, 3, 27, date(2026, time.January, 11)},
+		{"evaluation before acceptance", date(2025, time.December, 31), 5, nil, 0, 0, 0, date(2026, time.January, 6)},
+		{"invalid limit owns zero due day", accepted, 0, nil, 0, 0, 0, time.Time{}},
 		{"net clamps to zero when pauses cover elapsed", accepted, 5,
-			[]Pause{{Reason: "verification", OpenedAt: date(2025, time.December, 1)}}, 1, 1, 0, date(2026, time.January, 6)},
+			[]Pause{{Reason: "verification", OpenedAt: date(2025, time.December, 1)}}, 0, 0, 0, date(2026, time.January, 6)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,8 +109,8 @@ func TestComputeWorkingDays(t *testing.T) {
 		wantNet     int
 		wantDue     time.Time
 	}{
-		{"weekend excluded from elapsed", friday, date(2026, time.January, 6), nil, 3, 0, 3, date(2026, time.January, 6)},
-		{"weekend excluded from pause", friday, date(2026, time.January, 12), []Pause{closedPause(date(2026, time.January, 5), closed)}, 7, 3, 4, date(2026, time.January, 9)},
+		{"weekend excluded from elapsed", friday, date(2026, time.January, 6), nil, 2, 0, 2, date(2026, time.January, 7)},
+		{"weekend excluded from pause", friday, date(2026, time.January, 12), []Pause{closedPause(date(2026, time.January, 5), closed)}, 6, 2, 4, date(2026, time.January, 9)},
 		{"accepted on weekend starts next business day", date(2026, time.January, 3), date(2026, time.January, 5), nil, 1, 0, 1, date(2026, time.January, 7)},
 	}
 	for _, tc := range tests {
@@ -145,15 +145,15 @@ func TestComputeLateIntervals(t *testing.T) {
 		{"second pause splits runs", date(2026, time.April, 17), []Pause{first, second}, 30, nil,
 			[]Interval{
 				{date(2026, time.April, 11), date(2026, time.April, 12)},
-				{date(2026, time.April, 15), date(2026, time.April, 17)},
+				{date(2026, time.April, 14), date(2026, time.April, 17)},
 			}, date(2026, time.April, 10)},
-		{"below limit", date(2026, time.March, 25), nil, 30, nil, nil, date(2026, time.March, 30)},
+		{"below limit", date(2026, time.March, 25), nil, 30, nil, nil, date(2026, time.March, 31)},
 		{"due day only", date(2026, time.April, 10), []Pause{first}, 30, nil, nil, date(2026, time.April, 10)},
 		{"working days split at weekend", date(2026, time.January, 19), nil, 5, workingCount,
 			[]Interval{
-				{date(2026, time.January, 12), date(2026, time.January, 16)},
+				{date(2026, time.January, 13), date(2026, time.January, 16)},
 				{date(2026, time.January, 19), date(2026, time.January, 19)},
-			}, date(2026, time.January, 9)},
+			}, date(2026, time.January, 12)},
 		{"invalid limit has no late days", date(2026, time.March, 25), nil, 0, nil, nil, time.Time{}},
 	}
 	for _, tc := range tests {
@@ -239,7 +239,7 @@ func TestPauseSpansAreMergedInOrder(t *testing.T) {
 	spans := mergeSpans([]span{
 		{start: date(2026, time.January, 10), end: date(2026, time.January, 12)},
 		{start: date(2026, time.January, 5), end: date(2026, time.January, 8)},
-		{start: date(2026, time.January, 8), end: date(2026, time.January, 9)},
+		{start: date(2026, time.January, 8), end: date(2026, time.January, 10)},
 	})
 	want := []span{
 		{start: date(2026, time.January, 5), end: date(2026, time.January, 12)},

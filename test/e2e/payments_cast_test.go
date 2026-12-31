@@ -99,7 +99,7 @@ var cast = paymentsCast{
 	RefundApprover: castMember{
 		Token:      castRefundApproverToken,
 		Role:       paymentsmodule.RoleRefundApprover,
-		ExtraRoles: []string{castRoleTreasuryOfficer},
+		ExtraRoles: []string{castRoleTreasuryOfficer, paymentsmodule.RoleRefundOfficer},
 		Mandates:   []string{paymentsmodule.PermissionApproveRefund},
 	},
 	Commissioner: castMember{

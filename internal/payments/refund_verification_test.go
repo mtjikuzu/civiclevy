@@ -176,7 +176,7 @@ func TestDeclinedVerificationRefusesWithoutCancellation(t *testing.T) {
 	path := verificationRoute + claim.VerificationReference + decisionSuffix
 	f.officer(t, payoutMakerID, path, decisionBody(1, decisionDecline), 200, verificationPending)
 	f.officer(t, payoutCheckerID, path, approveBody, 200, verificationDeclined)
-	f.assertClaim(t, claim.Reference, refundRefused, 0, false)
+	f.assertClaim(t, claim.Reference, RefundClaimStateRejected, 0, false)
 	if got := loadInstructionCounts(t.Context(), t, f.store); got.outbox != 0 {
 		t.Fatalf("unexpected instruction: %+v", got)
 	}

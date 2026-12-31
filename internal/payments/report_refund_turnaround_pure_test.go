@@ -151,7 +151,7 @@ func TestRefundTurnaroundEvaluateBoundsAndPauses(t *testing.T) {
 			name: "paused days beside not subtracted", cutoff: cutoff,
 			claim: refundTurnaroundClaim{TaxType: refundTurnaroundVAT, CreatedAt: claimDay,
 				OutcomeAt: refundTurnaroundAt(claimDay.AddDate(0, 0, 35)), Pauses: paused},
-			period: refundTurnaroundTestPeriod, elapsed: 35, paused: 10, limit: 30,
+			period: refundTurnaroundTestPeriod, elapsed: 35, paused: 9, limit: 30,
 		},
 		{
 			name: "open pause counts to cutoff", cutoff: cutoff,
@@ -160,7 +160,7 @@ func TestRefundTurnaroundEvaluateBoundsAndPauses(t *testing.T) {
 					Reason:   refundTurnaroundPause,
 					OpenedAt: refundTurnaroundTime(time.February, 13),
 				}}},
-			period: refundTurnaroundTestPeriod, elapsed: 45, paused: 3, limit: 30,
+			period: refundTurnaroundTestPeriod, elapsed: 45, paused: 2, limit: 30,
 		},
 		{
 			name: "overlapping pauses count once", cutoff: cutoff,
@@ -172,7 +172,7 @@ func TestRefundTurnaroundEvaluateBoundsAndPauses(t *testing.T) {
 					{Reason: "verification", OpenedAt: refundTurnaroundTime(time.January, 8),
 						ClosedAt: refundTurnaroundAt(refundTurnaroundTime(time.January, 14))},
 				}},
-			period: refundTurnaroundTestPeriod, elapsed: 35, paused: 10, limit: 30,
+			period: refundTurnaroundTestPeriod, elapsed: 35, paused: 9, limit: 30,
 		},
 		{
 			name: "pause before claim is ignored", cutoff: cutoff,
@@ -275,7 +275,7 @@ func TestBuildRefundTurnaroundRowsGroupsAndOrdersRows(t *testing.T) {
 		OutsideCount: 1, OutsideValue: "60.00",
 		WithinShareCount: "0.666667", WithinShareValue: "0.4",
 		OutsideShareCount: "0.333333", OutsideShareValue: "0.6",
-		LimitDays: 30, PausedDays: 5,
+		LimitDays: 30, PausedDays: 4,
 	})
 	assertRefundTurnaroundRow(t, rows[2], refundTurnaroundRow{
 		Period: "2026-02", TaxType: refundTurnaroundIncome,

@@ -63,7 +63,7 @@ func Compute(in Input) Summary {
 		return Summary{DueDay: dueDay(accepted, in.LimitDays, nil, count)}
 	}
 	spans := mergeSpans(clampPauses(in.Pauses, accepted, asOf))
-	elapsed := count(accepted, asOf)
+	elapsed := elapsedDays(count, accepted, asOf)
 	paused := pausedDays(spans, count)
 	due := dueDay(accepted, in.LimitDays, spans, count)
 	return Summary{
@@ -93,12 +93,19 @@ func lateIntervals(asOf, due time.Time, spans []span, count func(time.Time, time
 	return intervals
 }
 
+func elapsedDays(count func(time.Time, time.Time) int, accepted, asOf time.Time) int {
+	if !asOf.After(accepted) {
+		return 0
+	}
+	return count(accepted.AddDate(0, 0, 1), asOf)
+}
+
 func pausedOn(spans []span, cursor time.Time) bool {
 	for _, current := range spans {
 		if current.start.After(cursor) {
 			return false
 		}
-		if !current.end.Before(cursor) {
+		if !cursor.Before(current.start) && cursor.Before(current.end) {
 			return true
 		}
 	}
@@ -121,15 +128,16 @@ func calendarDays(start, end time.Time) int {
 
 func clampPauses(pauses []Pause, accepted, asOf time.Time) []span {
 	spans := make([]span, 0, len(pauses))
+	first := accepted.AddDate(0, 0, 1)
 	for _, pause := range pauses {
 		end := asOf
 		if pause.ClosedAt != nil {
 			end = day(*pause.ClosedAt)
 		}
 		start := day(pause.OpenedAt)
-		start = maxTime(start, accepted)
+		start = maxTime(start, first)
 		end = minTime(end, asOf)
-		if end.Before(start) {
+		if !end.After(start) {
 			continue
 		}
 		spans = append(spans, span{start: start, end: end})
@@ -160,7 +168,7 @@ func mergeSpans(spans []span) []span {
 	})
 	merged := spans[:0]
 	for _, next := range spans {
-		if len(merged) == 0 || next.start.After(merged[len(merged)-1].end.AddDate(0, 0, 1)) {
+		if len(merged) == 0 || next.start.After(merged[len(merged)-1].end) {
 			merged = append(merged, next)
 			continue
 		}
@@ -174,7 +182,7 @@ func mergeSpans(spans []span) []span {
 func pausedDays(spans []span, count func(start, end time.Time) int) int {
 	total := 0
 	for _, current := range spans {
-		total += count(current.start, current.end)
+		total += count(current.start, current.end.AddDate(0, 0, -1))
 	}
 	return total
 }
@@ -185,11 +193,12 @@ func dueDay(accepted time.Time, limit int, spans []span, count func(start, end t
 	}
 	remaining := limit
 	nextPause := 0
-	for cursor := accepted; ; cursor = cursor.AddDate(0, 0, 1) {
+	for cursor := accepted.AddDate(0, 0, 1); ; cursor = cursor.AddDate(0, 0, 1) {
 		for nextPause < len(spans) && spans[nextPause].end.Before(cursor) {
 			nextPause++
 		}
-		paused := nextPause < len(spans) && !cursor.Before(spans[nextPause].start)
+		paused := nextPause < len(spans) && !cursor.Before(spans[nextPause].start) &&
+			cursor.Before(spans[nextPause].end)
 		if paused || count(cursor, cursor) <= 0 {
 			continue
 		}

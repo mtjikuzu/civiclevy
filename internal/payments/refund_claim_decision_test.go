@@ -477,7 +477,7 @@ func TestRefundReturnForInformationReopensReviewAndKeepsVotesUnique(t *testing.T
 	}
 }
 
-func TestRefundHeldVerifyingClaimCannotBeRecommended(t *testing.T) {
+func TestRefundHeldVerifyingClaimCannotBeRecommendedOrDecided(t *testing.T) {
 	t.Parallel()
 	rt := newRefundApprovalRuntime(t, refundApprovalTestAmount, true)
 	claim := rt.open(t, payoutOwner(), refundApprovalTestAmount)
@@ -488,6 +488,11 @@ func TestRefundHeldVerifyingClaimCannotBeRecommended(t *testing.T) {
 		method: http.MethodPost, path: refundApprovalRoute(claim.Reference, "recommendation"),
 		body: `{"rationale":"` + refundRecommendationWhy + `"}`, status: http.StatusConflict,
 		reason: string(domain.ReasonInvalidState),
+	})
+	assertPayoutHTTPProblem(t, rt.handler, refundApprover("approver-1"), payoutHTTPProblemCase{
+		method: http.MethodPost, path: refundApprovalRoute(claim.Reference, "decision"),
+		body: `{"decision":"approve","rationale":"` + refundApprovalReason + `"}`, status: http.StatusConflict,
+		reason: string(domain.ReasonRefundHoldActive),
 	})
 }
 

@@ -26,6 +26,7 @@ const (
 	interestDaySecond = "2026-04-12"
 	interestDayThird  = "2026-04-15"
 	interestDayLast   = "2026-04-17"
+	interestDayResume = "2026-04-14"
 )
 
 type mutableClock struct{ at time.Time }
@@ -519,12 +520,12 @@ func TestRefundClockSendsSplitIntervalsAfterSecondPause(t *testing.T) {
 	due := readInterestInstructions(t, f.store)
 	want := []paymentcontract.RefundInterestInterval{
 		{From: interestDayFirst, To: interestDaySecond},
-		{From: interestDayThird, To: interestDayLast},
+		{From: interestDayResume, To: interestDayLast},
 	}
 	if len(due) != 1 || !slices.Equal(due[0].Intervals, want) {
 		t.Fatalf("interest instructions = %+v, want %+v", due, want)
 	}
-	assertInterestNotice(t, f.store, interestDayLast, 5)
+	assertInterestNotice(t, f.store, interestDayLast, 6)
 }
 
 func TestRefundClockSendsNothingBeforeLimit(t *testing.T) {
