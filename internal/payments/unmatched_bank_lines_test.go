@@ -383,22 +383,28 @@ func TestUnmatchedBankLinesRegistryErrorsPropagate(t *testing.T) {
 	}
 }
 
-func TestUnmatchedBankLinesAccessAndOfficeHelpers(t *testing.T) {
-	t.Parallel()
-	if access := unmatchedBankLinesAccess(nil); len(access.Roles) != 0 {
-		t.Fatalf("nil pack access roles = %v", access.Roles)
-	}
+func assertUnmatchedBankLinesAccessRoles(t *testing.T) {
+	t.Helper()
 	pack, _ := paymentTestPack(t)
 	access := unmatchedBankLinesAccess(pack)
 	if len(access.Roles) == 0 || access.Office != unmatchedBankLinesOfficeScope {
 		t.Fatalf("pack access = %+v", access)
 	}
-	for _, role := range append(slices.Clone(pack.Permissions[unmatchedBankLinesReadPermission]),
-		pack.Permissions[unmatchedBankLinesPayPermission]...) {
+	roles := slices.Concat(pack.Permissions[unmatchedBankLinesReadPermission],
+		pack.Permissions[unmatchedBankLinesPayPermission])
+	for _, role := range roles {
 		if !slices.Contains(access.Roles, role) {
 			t.Fatalf("pack access roles = %v, missing %q", access.Roles, role)
 		}
 	}
+}
+
+func TestUnmatchedBankLinesAccessAndOfficeHelpers(t *testing.T) {
+	t.Parallel()
+	if access := unmatchedBankLinesAccess(nil); len(access.Roles) != 0 {
+		t.Fatalf("nil pack access roles = %v", access.Roles)
+	}
+	assertUnmatchedBankLinesAccessRoles(t)
 	officer := queueOfficer("A")
 	if !officeVisible(nil, officer) || !officeVisible(map[string]bool{"A": true}, officer) {
 		t.Fatal("own or unowned line hidden")

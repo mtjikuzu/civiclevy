@@ -46,17 +46,21 @@ type jp04SuspenseItem struct {
 }
 
 type jp04Journal struct {
-	Reference     string `json:"journal_reference"`
-	PostingPeriod string `json:"posting_period"`
-	Entries       []struct {
-		Kind  string `json:"kind"`
-		Lines []struct {
-			LedgerAccount    string `json:"ledger_account"`
-			Side             string `json:"side"`
-			Amount           string `json:"amount"`
-			AccountReference string `json:"account_reference"`
-		} `json:"lines"`
-	} `json:"entries"`
+	Reference     string             `json:"journal_reference"`
+	PostingPeriod string             `json:"posting_period"`
+	Entries       []jp04JournalEntry `json:"entries"`
+}
+
+type jp04JournalEntry struct {
+	Kind  string            `json:"kind"`
+	Lines []jp04JournalLine `json:"lines"`
+}
+
+type jp04JournalLine struct {
+	LedgerAccount    string `json:"ledger_account"`
+	Side             string `json:"side"`
+	Amount           string `json:"amount"`
+	AccountReference string `json:"account_reference"`
 }
 
 type jp04Fixture struct {
@@ -415,25 +419,37 @@ func jp04AssertJournal(f *jp04Fixture, reference string) {
 		t.Fatalf("journal = %+v", journal)
 	}
 	f.period = journal.PostingPeriod
+	if !jp04HasSuspenseClearanceLines(f, journal.Entries) {
+		t.Fatalf("clearance journal entries = %+v", journal.Entries)
+	}
+}
+
+func jp04HasSuspenseClearanceLines(f *jp04Fixture, entries []jp04JournalEntry) bool {
 	debitSuspense, creditVAT := false, false
-	for _, entry := range journal.Entries {
+	for _, entry := range entries {
 		if entry.Kind != "suspense_clearance" {
 			continue
 		}
 		for _, line := range entry.Lines {
-			if line.LedgerAccount == jp04SuspenseAccount && line.Side == "debit" &&
-				line.Amount == jp04Amount && line.AccountReference == "" {
+			if jp04IsSuspenseDebit(line) {
 				debitSuspense = true
 			}
-			if line.LedgerAccount == jp04VATLedgerCode && line.Side == "credit" &&
-				line.Amount == jp04Amount && line.AccountReference == f.vatAccount {
+			if jp04IsVATCredit(f, line) {
 				creditVAT = true
 			}
 		}
 	}
-	if !debitSuspense || !creditVAT {
-		t.Fatalf("clearance journal entries = %+v", journal.Entries)
-	}
+	return debitSuspense && creditVAT
+}
+
+func jp04IsSuspenseDebit(line jp04JournalLine) bool {
+	return line.LedgerAccount == jp04SuspenseAccount && line.Side == "debit" &&
+		line.Amount == jp04Amount && line.AccountReference == ""
+}
+
+func jp04IsVATCredit(f *jp04Fixture, line jp04JournalLine) bool {
+	return line.LedgerAccount == jp04VATLedgerCode && line.Side == "credit" &&
+		line.Amount == jp04Amount && line.AccountReference == f.vatAccount
 }
 
 func jp04AssertLedgerZero(f *jp04Fixture) {
