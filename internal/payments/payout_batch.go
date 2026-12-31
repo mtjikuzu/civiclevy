@@ -27,8 +27,9 @@ const (
 	// PayoutBatchCancellationPath cancels one prepared payout batch.
 	PayoutBatchCancellationPath = PayoutBatchPath + "/cancellation"
 
-	batchClaimRefund  = "refund"
-	batchClaimTourist = "tourist"
+	batchClaimRefund                = "refund"
+	batchClaimTourist               = "tourist"
+	batchClaimOperatorReimbursement = "operator_reimbursement"
 
 	// PayoutBatchStatePrepared marks a batch whose instructions are queued.
 	PayoutBatchStatePrepared = "prepared"
@@ -105,13 +106,14 @@ type PayoutBatchRequest struct {
 
 // PayoutInstruction is one queued payout for a refund or tourist claim.
 type PayoutInstruction struct {
-	LineNumber             int    `json:"line_number"`
-	ClaimReference         string `json:"claim_reference,omitempty"`
-	TouristClaimReference  string `json:"tourist_claim_reference,omitempty"`
-	PayoutAccountReference string `json:"payout_account_reference"`
-	EndToEndID             string `json:"end_to_end_id"`
-	Amount                 string `json:"amount"`
-	State                  string `json:"state"`
+	LineNumber                     int    `json:"line_number"`
+	ClaimReference                 string `json:"claim_reference,omitempty"`
+	TouristClaimReference          string `json:"tourist_claim_reference,omitempty"`
+	OperatorReimbursementReference string `json:"operator_reimbursement_reference,omitempty"`
+	PayoutAccountReference         string `json:"payout_account_reference"`
+	EndToEndID                     string `json:"end_to_end_id"`
+	Amount                         string `json:"amount"`
+	State                          string `json:"state"`
 }
 
 // PayoutBatch is a prepared, withdrawn, released or cancelled batch with one
@@ -162,15 +164,16 @@ type storedPayoutBatch struct {
 }
 
 type storedPayoutInstruction struct {
-	BatchReference         string
-	LineNumber             int
-	ClaimReference         string
-	TouristClaimReference  string
-	PayoutAccountReference string
-	EndToEndID             string
-	AmountMinor            int64
-	State                  string
-	CreatedAt              time.Time
+	BatchReference                 string
+	LineNumber                     int
+	ClaimReference                 string
+	TouristClaimReference          string
+	OperatorReimbursementReference string
+	PayoutAccountReference         string
+	EndToEndID                     string
+	AmountMinor                    int64
+	State                          string
+	CreatedAt                      time.Time
 }
 
 type batchClaim struct {
@@ -186,7 +189,8 @@ func (c batchClaim) ready(pack *countrypack.Pack) bool {
 	if pack == nil || c.reference == "" || c.payoutAccountRef == "" || c.amountMinor <= 0 {
 		return false
 	}
-	return c.kind == batchClaimRefund || c.kind == batchClaimTourist
+	return c.kind == batchClaimRefund || c.kind == batchClaimTourist ||
+		c.kind == batchClaimOperatorReimbursement
 }
 
 func parsePayoutBatchRequest(req PayoutBatchRequest) ([]string, error) {
@@ -265,8 +269,16 @@ func payoutBatchInstructionView(currency string, digits int,
 	row storedPayoutInstruction,
 ) (PayoutInstruction, error) {
 	money, err := domain.NewMoney(currency, digits, row.AmountMinor)
-	refund, tourist := strings.TrimSpace(row.ClaimReference), strings.TrimSpace(row.TouristClaimReference)
-	if err != nil || row.AmountMinor <= 0 || row.LineNumber <= 0 || (refund == "") == (tourist == "") ||
+	refund := strings.TrimSpace(row.ClaimReference)
+	tourist := strings.TrimSpace(row.TouristClaimReference)
+	reimbursement := strings.TrimSpace(row.OperatorReimbursementReference)
+	references := 0
+	for _, ref := range []string{refund, tourist, reimbursement} {
+		if ref != "" {
+			references++
+		}
+	}
+	if err != nil || row.AmountMinor <= 0 || row.LineNumber <= 0 || references != 1 ||
 		strings.TrimSpace(row.PayoutAccountReference) == "" || strings.TrimSpace(row.EndToEndID) == "" ||
 		(row.State != PayoutInstructionStateQueued && row.State != PayoutInstructionStateWithdrawn &&
 			row.State != PayoutInstructionStateSent && row.State != PayoutInstructionStateSettled) {
@@ -274,8 +286,9 @@ func payoutBatchInstructionView(currency string, digits int,
 	}
 	return PayoutInstruction{
 		LineNumber: row.LineNumber, ClaimReference: row.ClaimReference,
-		TouristClaimReference:  row.TouristClaimReference,
-		PayoutAccountReference: row.PayoutAccountReference, EndToEndID: row.EndToEndID,
+		TouristClaimReference:          row.TouristClaimReference,
+		OperatorReimbursementReference: row.OperatorReimbursementReference,
+		PayoutAccountReference:         row.PayoutAccountReference, EndToEndID: row.EndToEndID,
 		Amount: money.String(), State: row.State,
 	}, nil
 }
@@ -455,6 +468,9 @@ func payoutInstructionTarget(batchReference, claimReference string) string {
 }
 
 func payoutInstructionReferenceForView(item PayoutInstruction) string {
+	if strings.TrimSpace(item.OperatorReimbursementReference) != "" {
+		return item.OperatorReimbursementReference
+	}
 	if strings.TrimSpace(item.TouristClaimReference) != "" {
 		return item.TouristClaimReference
 	}

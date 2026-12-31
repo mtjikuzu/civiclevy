@@ -723,6 +723,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `separation_of_duties`
 - `supervisor_is_cashier`
 - `operator_cannot_validate`
+- `not_claim_operator`
 - `preparer_is_approver`
 - `preparer_is_releaser`
 - `approver_is_releaser`
@@ -919,6 +920,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/tourist-claims/{claim}/payout` | `post_api_v1_tourist_claims_claim_payout` |
 | POST | `/api/v1/tourist-claim-batches` | `post_api_v1_tourist_claim_batches` |
 | GET | `/api/v1/tourist-claim-batches/{batch}` | `get_api_v1_tourist_claim_batches_batch` |
+| POST | `/api/v1/operator-reimbursements` | `post_api_v1_operator_reimbursements` |
+| GET | `/api/v1/operator-reimbursements/{reimbursement}` | `get_api_v1_operator_reimbursements_reimbursement` |
 | POST | `/api/v1/agency-claims` | `post_api_v1_agency_claims` |
 | GET | `/api/v1/agency-claims/{agency_claim}` | `get_api_v1_agency_claims_agency_claim` |
 | POST | `/api/v1/agency-claims/{agency_claim}/decision` | `post_api_v1_agency_claims_agency_claim_decision` |
@@ -1776,6 +1779,30 @@ prepared payout batch as an instruction when its reference is listed in
 `POST /api/v1/payout-batches`. Confirmation moves the claim to `paid`, sends
 `tourist_refund_paid` with the claim reference, amount and paying account to
 the ledger, and publishes `tourist_claim_paid`.
+
+
+### Operator reimbursements
+
+A refund operator claims one reimbursement for a list of its own
+exit-validated, unpaid tourist claims with
+`POST /api/v1/operator-reimbursements`. Send a verified
+`payout_account_reference` and at least one entry in `claims`. The operator is
+the authenticated principal's registered operator. A claim whose exit is not
+validated answers `409 exit_not_validated` at its claim pointer, a claim of
+another operator answers `403 not_claim_operator`, and a claim already paid
+answers `409 claim_already_paid`. A refused list creates no reimbursement or
+payout instruction.
+
+One prepared payout batch holds a single instruction for the total of the
+listed claims, paid to the operator's account. The refundable amount is each
+claim's VAT total, and the operator's disclosed commission is only checked
+against the pack cap. A treasury officer releases the batch through the payout
+batch routes. On channel confirmation the reimbursement becomes `confirmed`,
+each claim becomes `paid` with a `tourist_claim_paid` event, and one
+`tourist_refund_paid` instruction is sent to the ledger for each claim.
+`GET /api/v1/operator-reimbursements/{reimbursement}` returns the
+reimbursement, its claim lines, total, state and payout batch reference to
+payments staff roles.
 
 ### Bulk claim files
 

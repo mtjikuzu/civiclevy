@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -31,14 +32,18 @@ type touristClaimIssueMeta struct {
 	channel     string
 	correlation string
 	jobRun      string
+	owner       string
 }
 
-func (h touristClaimHandler) issue(ctx context.Context, input claimInput) (TouristClaim, error) {
+func (h touristClaimHandler) issue(ctx context.Context, input claimInput,
+	actor auth.Principal,
+) (TouristClaim, error) {
 	var claim TouristClaim
 	issuer := touristClaimIssuer{pack: h.pack, clock: h.clock, writer: h.writer}
 	err := h.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		claim, err = issueTouristClaim(ctx, tx, issuer, input, touristClaimIssueMeta{})
+		meta := touristClaimIssueMeta{owner: string(actor.ID)}
+		claim, err = issueTouristClaim(ctx, tx, issuer, input, meta)
 		return err
 	})
 	if err != nil {
@@ -56,7 +61,7 @@ func issueTouristClaim(ctx context.Context, tx pgx.Tx, issuer touristClaimIssuer
 		Currency: issuer.pack.Currency, VerificationCode: rand.Text(),
 		IssuedAt: issuer.clock.Now().UTC().Truncate(time.Microsecond),
 	}
-	if err := issuer.insertClaim(ctx, tx, claim, input.TravellerDocument); err != nil {
+	if err := issuer.insertClaim(ctx, tx, claim, input.TravellerDocument, meta.owner); err != nil {
 		return TouristClaim{}, err
 	}
 	if err := insertTouristInvoices(ctx, tx, claim, input.amounts); err != nil {
@@ -68,7 +73,9 @@ func issueTouristClaim(ctx context.Context, tx pgx.Tx, issuer touristClaimIssuer
 	return claim, nil
 }
 
-func (h touristClaimIssuer) insertClaim(ctx context.Context, tx pgx.Tx, claim TouristClaim, document string) error {
+func (h touristClaimIssuer) insertClaim(ctx context.Context, tx pgx.Tx, claim TouristClaim,
+	document, owner string,
+) error {
 	key := store.ProfileKey(tx)
 	cipher, err := key.Seal([]byte(document))
 	if err != nil {
@@ -76,11 +83,12 @@ func (h touristClaimIssuer) insertClaim(ctx context.Context, tx pgx.Tx, claim To
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO payments.tourist_claim
 		(reference,state,traveller_document_cipher,traveller_document_index,planned_departure,
-		 payout_mode,verification_code_hash,invoice_count,currency,fractional_digits,pack_version,issued_at)
-		VALUES ($1,$2,$3,$4,$5::text::date,$6,$7,$8,$9,$10,$11,$12)`,
+		 payout_mode,verification_code_hash,invoice_count,currency,fractional_digits,pack_version,issued_at,
+		 operator_principal)
+		VALUES ($1,$2,$3,$4,$5::text::date,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		claim.Reference, claim.State, cipher, key.BlindIndex(touristDocumentIndex, document), claim.PlannedDeparture,
 		claim.PayoutMode, key.BlindIndex(touristCodeIndex, claim.VerificationCode), len(claim.Invoices),
-		claim.Currency, h.pack.FractionalDigits, h.pack.Edition, claim.IssuedAt)
+		claim.Currency, h.pack.FractionalDigits, h.pack.Edition, claim.IssuedAt, owner)
 	return err
 }
 

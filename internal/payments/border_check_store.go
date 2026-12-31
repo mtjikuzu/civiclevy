@@ -19,23 +19,25 @@ const (
 	selectPrefix    = "SELECT "
 
 	touristClaimColumns = `reference, state, to_char(planned_departure,'YYYY-MM-DD'),
-		payout_mode, currency, fractional_digits, verification_code_hash, issued_at, revision, reason`
+		payout_mode, currency, fractional_digits, verification_code_hash, issued_at, revision, reason,
+		operator_principal`
 
 	borderCheckColumns = `reference, claim, officer, residency_rule, state, reason,
 		inspection_officer, opened_at, decided_at, revision`
 )
 
 type storedTouristClaim struct {
-	Reference        string
-	State            string
-	PlannedDeparture string
-	PayoutMode       string
-	Currency         string
-	FractionalDigits int
-	CodeHash         string
-	IssuedAt         time.Time
-	Revision         int
-	Reason           string
+	Reference         string
+	State             string
+	PlannedDeparture  string
+	PayoutMode        string
+	Currency          string
+	FractionalDigits  int
+	CodeHash          string
+	IssuedAt          time.Time
+	Revision          int
+	Reason            string
+	OperatorPrincipal string
 }
 
 type storedBorderCheck struct {
@@ -61,7 +63,7 @@ func scanStoredTouristClaim(row pgx.Row) (storedTouristClaim, error) {
 	var claim storedTouristClaim
 	err := row.Scan(&claim.Reference, &claim.State, &claim.PlannedDeparture,
 		&claim.PayoutMode, &claim.Currency, &claim.FractionalDigits, &claim.CodeHash,
-		&claim.IssuedAt, &claim.Revision, &claim.Reason)
+		&claim.IssuedAt, &claim.Revision, &claim.Reason, &claim.OperatorPrincipal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedTouristClaim{}, domain.ErrNotFound
 	}

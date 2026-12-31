@@ -229,6 +229,7 @@ func TestTouristClaimCanMove(t *testing.T) {
 		{TouristClaimStateInspectionRequired, TouristClaimStateRejectedBorder},
 		{TouristClaimStateInspectionRequired, TouristClaimStateExpired},
 		{TouristClaimStateExitValidated, TouristClaimStatePayoutQueued},
+		{TouristClaimStateExitValidated, TouristClaimStatePaid},
 		{TouristClaimStatePayoutQueued, TouristClaimStatePaid},
 	}
 	for _, tc := range allowed {
@@ -243,7 +244,6 @@ func TestTouristClaimCanMove(t *testing.T) {
 		{TouristClaimStateRejectedBorder, TouristClaimStateExpired},
 		{TouristClaimStateExpired, TouristClaimStateIssued},
 		{TouristClaimStateAtBorder, TouristClaimStateAtBorder},
-		{TouristClaimStateExitValidated, TouristClaimStatePaid},
 		{TouristClaimStatePaid, TouristClaimStatePayoutQueued},
 	}
 	for _, tc := range refused {

@@ -19,8 +19,8 @@ const (
 	cancelled_by,cancelled_at,withdrawn_by,withdrawn_at,revision,
 	file_bytes,COALESCE(file_sha256,''),COALESCE(instruction_count,0),COALESCE(control_sum_minor,0)`
 	payoutInstructionColumns = `batch_reference,line_number,COALESCE(claim_reference,''),
-	COALESCE(tourist_claim_reference,''),payout_account_reference,end_to_end_id,
-	amount_minor,state,created_at`
+	COALESCE(tourist_claim_reference,''),COALESCE(operator_reimbursement_reference,''),
+	payout_account_reference,end_to_end_id,amount_minor,state,created_at`
 )
 
 func livePayoutBatchClaims(ctx context.Context, db store.DBTX, refs []string) (map[string]bool, error) {
@@ -71,18 +71,22 @@ func insertPayoutBatch(ctx context.Context, db store.DBTX, row storedPayoutBatch
 }
 
 func insertPayoutInstruction(ctx context.Context, db store.DBTX, row storedPayoutInstruction) error {
-	var refund, tourist any
+	var refund, tourist, reimbursement any
 	if row.ClaimReference != "" {
 		refund = row.ClaimReference
 	}
 	if row.TouristClaimReference != "" {
 		tourist = row.TouristClaimReference
 	}
+	if row.OperatorReimbursementReference != "" {
+		reimbursement = row.OperatorReimbursementReference
+	}
 	_, err := db.Exec(ctx, `INSERT INTO `+payoutInstructionTable+`
 		(batch_reference,line_number,claim_reference,tourist_claim_reference,
-		 payout_account_reference,end_to_end_id,amount_minor,state,created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		row.BatchReference, row.LineNumber, refund, tourist,
+		 operator_reimbursement_reference,payout_account_reference,end_to_end_id,
+		 amount_minor,state,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		row.BatchReference, row.LineNumber, refund, tourist, reimbursement,
 		row.PayoutAccountReference, row.EndToEndID, row.AmountMinor, row.State, row.CreatedAt)
 	return err
 }
@@ -134,7 +138,8 @@ func listPayoutInstructions(ctx context.Context, db store.DBTX,
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedPayoutInstruction, error) {
 		var item storedPayoutInstruction
 		err := row.Scan(&item.BatchReference, &item.LineNumber, &item.ClaimReference,
-			&item.TouristClaimReference, &item.PayoutAccountReference, &item.EndToEndID,
+			&item.TouristClaimReference, &item.OperatorReimbursementReference,
+			&item.PayoutAccountReference, &item.EndToEndID,
 			&item.AmountMinor, &item.State, &item.CreatedAt)
 		item.CreatedAt = item.CreatedAt.UTC()
 		return item, err

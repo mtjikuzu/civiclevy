@@ -185,7 +185,7 @@ func (j BulkTouristClaims) processBatchRow(ctx context.Context, tx pgx.Tx, run J
 		return err
 	}
 	issuer := touristClaimIssuer{pack: j.Pack, clock: j.Clock, writer: audit.NewWriter(j.Clock)}
-	claim, issueErr := issueTouristClaim(ctx, nested, issuer, input, batchIssueMeta(run))
+	claim, issueErr := issueTouristClaim(ctx, nested, issuer, input, batchIssueMeta(run, row.Uploader))
 	if issueErr != nil {
 		if rollbackErr := nested.Rollback(ctx); rollbackErr != nil {
 			return errors.Join(issueErr, rollbackErr)
@@ -201,10 +201,10 @@ func (j BulkTouristClaims) processBatchRow(ctx context.Context, tx pgx.Tx, run J
 	return completeTouristClaimBatchRow(ctx, tx, row, true, claim.Reference, nil, at)
 }
 
-func batchIssueMeta(run JobRun) touristClaimIssueMeta {
+func batchIssueMeta(run JobRun, uploader string) touristClaimIssueMeta {
 	runID := strconv.FormatInt(run.ID, 10)
 	return touristClaimIssueMeta{
 		actor: domain.PrincipalID(Source), channel: audit.ChannelService,
-		correlation: "payments-job-" + runID, jobRun: runID,
+		correlation: "payments-job-" + runID, jobRun: runID, owner: uploader,
 	}
 }

@@ -171,6 +171,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 	touristBatches := paymentsmodule.NewTouristClaimBatchHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	borderChecks := paymentsmodule.NewBorderCheckHandler(paymentsStore, pack, c)
 	touristPayouts := paymentsmodule.NewTouristPayoutHandler(paymentsStore, pack, c)
+	operatorReimbursements := paymentsmodule.NewOperatorReimbursementHandler(paymentsStore, pack, c)
 	payoutAccountHandler := paymentsmodule.NewPayoutAccountHandler(payoutAccounts)
 	paymentOrderHandler := paymentsmodule.NewPaymentOrderHandler(paymentsStore, pack, c,
 		wiring.NewRegistryFacts(regSvc), paymentsmodule.WithPaymentInitiator(paymentsmodule.LocalPaymentInitiator{}))
@@ -312,6 +313,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.TouristClaimExitChecksPath, borderChecks),
 		server.WithRoute(paymentsmodule.TouristClaimInspectionPath, borderChecks),
 		server.WithRoute(paymentsmodule.TouristClaimPayoutPath, touristPayouts),
+		server.WithRoute(paymentsmodule.OperatorReimbursementsPath, operatorReimbursements),
+		server.WithRoute(paymentsmodule.OperatorReimbursementPath, operatorReimbursements),
 		server.WithRoute(paymentsmodule.PayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PayoutAccountPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PayoutAccountDisputePath, payoutAccountHandler),

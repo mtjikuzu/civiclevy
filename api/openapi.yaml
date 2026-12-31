@@ -8671,6 +8671,99 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/operator-reimbursements:
+    post:
+      operationId: post_api_v1_operator_reimbursements
+      tags: [Payments]
+      summary: Claim an operator reimbursement
+      description: An operator claims one reimbursement for a list of its exit-validated, unpaid tourist claims and names a verified payout account. One prepared payout instruction carries the total until a treasury officer releases it. On channel confirmation each claim is paid, tourist_refund_paid is sent for each claim, and tourist_claim_paid is published. A claim whose exit is not validated answers 409 exit_not_validated at its claim pointer, a claim of another operator answers 403 not_claim_operator, and a paid claim answers 409 claim_already_paid.
+      x-access-policy:
+        roles: [refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A refund operator claims one reimbursement for a list of its validated claims.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOperatorReimbursementRequest' }
+            example:
+              payout_account_reference: payout-example1234
+              claims: [touristclaim-example1, touristclaim-example2]
+      responses:
+        '201':
+          description: Operator reimbursement with its single prepared payout instruction
+          headers:
+            Location:
+              description: Read link for the operator reimbursement.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorReimbursement' }
+              example:
+                reference: ORR-1
+                state: pending
+                operator: operator-example
+                payout_account_reference: payout-example1234
+                payout_batch_reference: PBT-1
+                total: '600.00'
+                currency: example
+                claims:
+                  - {claim_reference: touristclaim-example1, amount: '100.00'}
+                  - {claim_reference: touristclaim-example2, amount: '200.00'}
+                  - {claim_reference: touristclaim-example3, amount: '300.00'}
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/operator-reimbursements/{reimbursement}:
+    get:
+      operationId: get_api_v1_operator_reimbursements_reimbursement
+      tags: [Payments]
+      summary: Read an operator reimbursement
+      description: Returns one operator reimbursement with its claim lines, total, state and payout batch reference. Payments staff roles may read it.
+      parameters:
+        - {name: reimbursement, in: path, required: true, schema: {type: string}, example: ORR-1}
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff roles read an operator reimbursement.
+      responses:
+        '200':
+          description: Operator reimbursement with its claim lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorReimbursement' }
+              example:
+                reference: ORR-1
+                state: confirmed
+                operator: operator-example
+                payout_account_reference: payout-example1234
+                payout_batch_reference: PBT-1
+                total: '600.00'
+                currency: example
+                claims:
+                  - {claim_reference: touristclaim-example1, amount: '100.00'}
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                confirmed_at: '2026-12-15T12:05:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/tourist-claim-batches:
     post:
       operationId: post_api_v1_tourist_claim_batches
@@ -21168,6 +21261,7 @@ components:
         line_number: {type: integer, minimum: 1}
         claim_reference: {type: string, description: Refund claim reference for a refund instruction.}
         tourist_claim_reference: {type: string, description: Tourist claim reference for a tourist payout instruction.}
+        operator_reimbursement_reference: {type: string, description: Operator reimbursement reference for a combined operator payout instruction.}
         payout_account_reference: {type: string}
         end_to_end_id: {type: string, description: End to end identifier derived from the claim reference.}
         amount: {type: string, description: Payable residual amount in the batch currency.}
@@ -21482,6 +21576,43 @@ components:
         bond_amount: { type: string, description: Positive bond amount at the pack scale. }
         bond_expires_on: { type: string, format: date, description: Last day the bond is valid (inclusive). }
         commission: { type: string, description: Disclosed commission share (for example 0.10 means ten percent). }
+    CreateOperatorReimbursementRequest:
+      type: object
+      additionalProperties: false
+      required: [payout_account_reference, claims]
+      properties:
+        payout_account_reference: {type: string, description: Verified payout account of the operator.}
+        claims:
+          type: array
+          minItems: 1
+          items: {type: string, minLength: 1}
+          description: References of the operator's exit-validated, unpaid tourist claims.
+    OperatorReimbursementClaim:
+      type: object
+      additionalProperties: false
+      required: [claim_reference, amount]
+      properties:
+        claim_reference: {type: string}
+        amount: {type: string, description: Refundable VAT amount of the claim at the pack scale.}
+    OperatorReimbursement:
+      type: object
+      additionalProperties: false
+      required: [reference, state, operator, payout_account_reference, payout_batch_reference, total, currency, claims, revision, created_at]
+      properties:
+        reference: {type: string}
+        state: {type: string, enum: [pending, confirmed]}
+        operator: {type: string, description: Registered refund operator reference.}
+        payout_account_reference: {type: string}
+        payout_batch_reference: {type: string, description: Payout batch holding the single instruction for the total.}
+        total: {type: string, description: Sum of the claim amounts at the pack scale.}
+        currency: {type: string}
+        claims:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/OperatorReimbursementClaim' }
+        revision: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        confirmed_at: {type: string, format: date-time}
     RefundOperator:
       type: object
       required: [reference, principal, licence_number, licence_valid_until, bond_amount, bond_expires_on, commission, commission_cap, exit_stamp_to_payout_days, pack_exit_window_days, within_pack_window, revision, created_at, updated_at]
@@ -22735,6 +22866,7 @@ components:
         - callback_replayed
         - supervisor_is_cashier
         - operator_cannot_validate
+        - not_claim_operator
         - preparer_is_approver
         - preparer_is_releaser
         - approver_is_releaser

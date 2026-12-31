@@ -85,6 +85,7 @@ type storedTouristClaimBatch struct {
 type pendingTouristClaimBatchRow struct {
 	ID        int64
 	Batch     string
+	Uploader  string
 	RowNumber int
 	Input     []byte
 }
@@ -267,11 +268,12 @@ func nextPendingTouristClaimBatchRow(ctx context.Context, tx pgx.Tx,
 	afterID int64,
 ) (pendingTouristClaimBatchRow, bool, error) {
 	var row pendingTouristClaimBatchRow
-	err := tx.QueryRow(ctx, `SELECT id, batch, row_number, input
-		FROM payments.tourist_claim_batch_row
-		WHERE outcome = 'pending' AND id > $1
-		ORDER BY id LIMIT 1 FOR UPDATE`, afterID).
-		Scan(&row.ID, &row.Batch, &row.RowNumber, &row.Input)
+	err := tx.QueryRow(ctx, `SELECT r.id, r.batch, b.uploader, r.row_number, r.input
+		FROM payments.tourist_claim_batch_row r
+		JOIN payments.tourist_claim_batch b ON b.reference = r.batch
+		WHERE r.outcome = 'pending' AND r.id > $1
+		ORDER BY r.id LIMIT 1 FOR UPDATE OF r`, afterID).
+		Scan(&row.ID, &row.Batch, &row.Uploader, &row.RowNumber, &row.Input)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pendingTouristClaimBatchRow{}, false, nil
 	}
