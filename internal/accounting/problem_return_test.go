@@ -98,7 +98,7 @@ func problemReportV2(paymentRef, lineRef string) *paymentcontract.PaymentProblem
 func TestBankReturnVerifiesMatchingLineWithoutOfficer(t *testing.T) {
 	t.Parallel()
 	f := newBankReturnFixture(t, true)
-	f.post(t, "PAY-RETURN", 150000, "E-RETURN")
+	f.post(t, "PAY-RETURN", 150000, "")
 	lineID := insertReturnLine(t, f.st, matchBank, "E-RETURN", 1, -150000, problemReturnReason)
 	lineRef := strconv.FormatInt(lineID, 10)
 	if err := f.receiver.Receive(t.Context(), "return-1", problemReportV2("PAY-RETURN", lineRef)); err != nil {
@@ -243,6 +243,22 @@ func TestBankReturnSwitchOffWaitsForOfficer(t *testing.T) {
 	if err != nil || state != problemReported || receiptState != "applied" ||
 		countReversalEntries(t, f.st) != 0 {
 		t.Fatalf("switch off problem = %s/%s/%s, %v", problemRef, state, receiptState, err)
+	}
+	broken := f.receiver
+	broken.Movements, _ = NewService(func(string) bool { return true }, MovementHandler{
+		Kind: paymentReversalKind, Handle: func(context.Context, MovementInstruction) error {
+			return errors.New("reversal stopped")
+		},
+	})
+	if err := f.st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		p, err := readProblem(ctx, tx, problemRef, "office")
+		if err != nil {
+			return err
+		}
+		_, err = broken.verifyAndReverse(ctx, tx, p, audit.Event{})
+		return err
+	}); err == nil {
+		t.Fatal("failed reversal was accepted")
 	}
 	reviewer := auth.Principal{ID: "reviewer", Roles: []auth.Role{officer}, Office: "office", Offices: []auth.Office{"office"}}
 	verified, err := f.requests.changeProblem(t.Context(), problemChange{
