@@ -17,6 +17,8 @@ const (
 	RefundFundingsPath = "/api/v1/refund-fundings"
 	// RefundClaimStateQueued marks a funded claim in the payout queue.
 	RefundClaimStateQueued = "queued"
+	// RefundClaimStatePaid marks a claim whose payout the ledger settled.
+	RefundClaimStatePaid = "paid"
 
 	refundFundingTargetKind  = "refund_funding"
 	refundFundingPurpose     = "refund_funding"

@@ -87,6 +87,7 @@ info:
     - `receipt_not_ready`
     - `batch_already_released`
     - `digest_mismatch`
+    - `status_file_already_loaded`
     - `till_already_open`
     - `cashier_has_open_till`
     - `till_not_open`
@@ -7868,7 +7869,7 @@ paths:
       operationId: post_api_v1_payout_batches
       tags: [Payments]
       summary: Prepare a payout batch
-      description: A treasury officer with release_payout prepares a batch from queued refund claims. Before storing the batch, each late claim receives its final refund_interest_due counted to the preparation day; while that answer is outstanding the request answers 409 interest_pending at /claims and stores no batch. Once credited, the claim instruction carries the payable from refund_interest_credited and the matching refund_disbursed instruction carries the same amount. Each claim gets one queued instruction with an end_to_end_id taken from the claim reference. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout prepares a batch from queued refund claims. Before storing the batch, each late claim receives its final refund_interest_due counted to the preparation day; while that answer is outstanding the request answers 409 interest_pending at /claims and stores no batch. Once credited, the claim instruction carries the payable from refund_interest_credited, and settling the bank payout sends refund_disbursed for that same amount. Each claim gets one queued instruction with an end_to_end_id taken from the claim reference. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -8145,6 +8146,57 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-status-files:
+    post:
+      operationId: post_api_v1_payout_status_files
+      tags: [Payments]
+      summary: Load a payout status file
+      description: A treasury officer with release_payout uploads a pain.002 payment status report for a released payout batch. The file is accepted as a multipart file part named file or as a raw XML body. Files are deduplicated by SHA-256 digest; loading the same file again answers 409 status_file_already_loaded and changes nothing. A malformed or unknown document answers 422 status_file_malformed at /file and a transaction naming an instruction the batch does not hold answers 422 end_to_end_unknown at /file. Statuses are applied in order of the bank creation instant. An accepted group moves a released batch to accepted. A settled transaction moves its sent instruction to settled and sends refund_disbursed for the instruction payable; a batch with some settled instructions is part_settled and one with all settled instructions is settled. A status file created before the latest applied status, or one that would move an instruction backwards, is stored with applied false and changes nothing. A caller without the release payout role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: 'pain.002.001.10 customer payment status report.' }
+            example:
+              file: |-
+                <?xml version="1.0" encoding="UTF-8"?>
+                <Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.002.001.10"><CstmrPmtStsRpt><GrpHdr><MsgId>PSF-EXAMPLE</MsgId><CreDtTm>2026-12-15T12:05:00Z</CreDtTm></GrpHdr><OrgnlGrpInfAndSts><OrgnlMsgId>PBT-1</OrgnlMsgId><OrgnlMsgNmId>pain.001.001.09</OrgnlMsgNmId><GrpSts>ACCP</GrpSts></OrgnlGrpInfAndSts><OrgnlPmtInfAndSts><OrgnlPmtInfId>PBT-1</OrgnlPmtInfId></OrgnlPmtInfAndSts></CstmrPmtStsRpt></Document>
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout loads bank payout status files.
+      responses:
+        '201':
+          description: Loaded payout status file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutStatusFile' }
+              example:
+                reference: PSF-1
+                message_id: PSF-EXAMPLE
+                original_message_id: PBT-1
+                batch_reference: PBT-1
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                created_at: '2026-12-15T12:05:00Z'
+                loaded_at: '2026-12-15T12:06:00Z'
+                loaded_by: principal-treasury-officer
+                applied: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/refund-circuit-breakers:
@@ -21061,7 +21113,7 @@ components:
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
         verification_reference: {type: string, description: Verification that pauses the claim.}
         pause_reason: {type: string, enum: [filing_hold]}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued, paid]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: 'Reason for refusing the claim, reservation or approval.'}
         net_residual: {type: string, description: Amount left after Accounting applied the set-offs.}
@@ -21119,14 +21171,28 @@ components:
         payout_account_reference: {type: string}
         end_to_end_id: {type: string, description: End to end identifier derived from the claim reference.}
         amount: {type: string, description: Payable residual amount in the batch currency.}
-        state: {type: string, enum: [queued, withdrawn, sent]}
+        state: {type: string, enum: [queued, withdrawn, sent, settled]}
+    PayoutStatusFile:
+      type: object
+      additionalProperties: false
+      required: [reference, message_id, original_message_id, batch_reference, file_sha256, created_at, loaded_at, loaded_by, applied]
+      properties:
+        reference: {type: string}
+        message_id: {type: string}
+        original_message_id: {type: string}
+        batch_reference: {type: string}
+        file_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        created_at: {type: string, format: date-time, description: Creation instant carried by the bank status report.}
+        loaded_at: {type: string, format: date-time}
+        loaded_by: {type: string}
+        applied: {type: boolean, description: Whether this report changed a batch or instruction.}
     PayoutBatch:
       type: object
       additionalProperties: false
       required: [reference, state, currency, total, file_sha256, instruction_count, control_sum, prepared_by, prepared_at, revision, instructions]
       properties:
         reference: {type: string}
-        state: {type: string, enum: [prepared, withdrawn, released, cancelled]}
+        state: {type: string, enum: [prepared, withdrawn, released, cancelled, accepted, part_settled, settled]}
         currency: {type: string}
         total: {type: string, description: Sum of the instruction amounts.}
         file_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 digest of the stored payment file.}
@@ -21203,7 +21269,7 @@ components:
         payout_account_reference: {type: string}
         amount: {type: string, description: Claimed amount.}
         currency: {type: string}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued, paid]}
         set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
         residual: {type: string, description: Claimed amount less the sum of set-offs.}
         interest: {type: string, description: Delay interest credited on the raised payable.}
@@ -22435,6 +22501,7 @@ components:
         - exit_not_validated
         - cash_cap_exceeded
         - claim_already_paid
+        - status_file_already_loaded
         - payment_reference_expired
         - order_closed
         - channel_not_in_effect

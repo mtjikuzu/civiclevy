@@ -16,6 +16,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/server"
@@ -93,7 +94,10 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertFXReceipts(t, enabled, svc.Dispatcher, accounting)
 	assertRefundReady(t, enabled, svc.Dispatcher, accounting)
 	assertRefundInterest(t, enabled, svc.Dispatcher, accounting)
+	seedWiringQueuedClaimForSettlement(t, st, pack)
 	assertRefundSettled(t, enabled, svc.Dispatcher, accounting)
+	drainPaymentAnswers(t, svc.Dispatcher)
+	assertWiringStatusSettlementPaid(t, st, accounting)
 	assertRefundRecalled(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
@@ -290,6 +294,51 @@ func assertRefundReady(t *testing.T, h http.Handler, dispatcher *delivery.Dispat
 	if err != nil || reply.Schema() != domain.VersionOne("RefundReady") || reply.RefundReference != "REF-41" ||
 		reply.NetResidual != "3000.00" || reply.SetOffs == nil || len(reply.SetOffs) != 0 || reply.VoucherNumber == "" {
 		t.Fatalf("refund ready = %+v, %v", reply, err)
+	}
+}
+
+func seedWiringQueuedClaimForSettlement(t *testing.T, st *store.Store, pack *countrypack.Pack) {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if _, err := st.Exec(t.Context(), `INSERT INTO payments.payout_account
+		(reference,taxpayer,holder_name,account_identifier_cipher,account_identifier_index,
+		 account_identifier_last_four,account_identifier_length,state,step_up_reference,
+		 pack_version,revision,created_at,updated_at)
+		VALUES ('PAYOUT-WIRING-STATUS','taxpayer-wiring-status','Wiring Taxpayer',$1,
+		 'wiring-status-index','0001',4,'verified','step-up-wiring',$2,1,$3,$3)`,
+		[]byte{1}, pack.Edition, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec(t.Context(), `INSERT INTO payments.refund_claim
+		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
+		 fractional_digits,intake,state,refund_reference,requested_by,created_at,pack_version,
+		 net_residual_minor,voucher_number)
+		VALUES ('REF-41','taxpayer-wiring-status','ACC-WIRING-STATUS','vat','PAYOUT-WIRING-STATUS',
+		 300000,$1,$2,'claim','queued','REF-41','principal-owner',$3,$4,300000,'VOUCHER-REF-41')`,
+		pack.Currency, pack.FractionalDigits, now, pack.Edition); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertWiringStatusSettlementPaid(t *testing.T, st, accounting *store.Store) {
+	t.Helper()
+	var state string
+	if err := st.QueryRow(t.Context(), `SELECT state FROM payments.refund_claim
+		WHERE reference='REF-41'`).Scan(&state); err != nil || state != "paid" {
+		t.Fatalf("claim state after refund_settled = %q, err %v", state, err)
+	}
+	var payableState string
+	var amount, cleared int64
+	err := accounting.QueryRow(t.Context(), `SELECT f.state,f.amount_minor,
+		COALESCE((SELECT sum(l.amount_minor) FROM ledger_line l
+			JOIN ledger_entry e ON e.id=l.entry_id
+			WHERE e.kind='refund' AND e.source=$1
+			  AND e.business_reference='refund_disbursed:REF-41'
+			  AND l.ledger_account='2300' AND l.side='debit'),0)
+		FROM refund_payable f WHERE f.refund_reference='REF-41'`, payments.Source).
+		Scan(&payableState, &amount, &cleared)
+	if err != nil || payableState != "settled" || amount != 302466 || cleared != amount {
+		t.Fatalf("settled payable = %s %d cleared %d, err %v", payableState, amount, cleared, err)
 	}
 }
 

@@ -497,6 +497,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `receipt_not_ready`
 - `batch_already_released`
 - `digest_mismatch`
+- `status_file_already_loaded`
 - `backfill_incomplete`
 - `journal_lock_active`
 - `statement_already_loaded`
@@ -904,6 +905,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payout-batches/{batch}/withdrawal` | `post_api_v1_payout_batches_batch_withdrawal` |
 | POST | `/api/v1/payout-batches/{batch}/signature` | `post_api_v1_payout_batches_batch_signature` |
 | POST | `/api/v1/payout-batches/{batch}/cancellation` | `post_api_v1_payout_batches_batch_cancellation` |
+| POST | `/api/v1/payout-status-files` | `post_api_v1_payout_status_files` |
 | POST | `/api/v1/refund-circuit-breakers` | `post_api_v1_refund_circuit_breakers` |
 | GET | `/api/v1/refund-circuit-breakers` | `get_api_v1_refund_circuit_breakers` |
 | POST | `/api/v1/refund-circuit-breakers/{breaker}/lift` | `post_api_v1_refund_circuit_breakers_breaker_lift` |
@@ -2158,8 +2160,8 @@ For a late claim, preparation first sends the final `refund_interest_due`
 counted to the preparation day. While the `refund_interest_credited` answer is
 outstanding, the request answers `409` with `interest_pending` at `/claims`
 and stores no batch. Once answered, the claim instruction carries the payable
-the ledger answered and the matching `refund_disbursed` instruction carries
-the same amount.
+the ledger answered, and settling the bank payout sends `refund_disbursed`
+for that same amount.
 
 Preparing a batch also builds its `pain.001.001.09` payment file once and
 stores the bytes with their SHA-256 digest, instruction count and control sum.
@@ -2213,6 +2215,25 @@ header carries the stored SHA-256 digest, `X-Instruction-Count` the stored
 instruction count and `X-Control-Sum` the stored control sum. Reading the file
 twice returns the same bytes and digest. A caller without the release payout
 role receives `403` with `role_missing`; an unknown batch receives `404`.
+
+A treasury officer with `release_payout` loads a bank `pain.002` status report
+with `POST /api/v1/payout-status-files`. Send it either as a multipart `file`
+part or as a raw XML body. A malformed or unknown document returns `422` with
+`status_file_malformed` at `/file`, and a transaction naming an instruction the
+batch does not hold returns `422` with `end_to_end_unknown` at `/file`. Status
+files are deduplicated by SHA-256 digest: loading the same file again returns
+`409` with `status_file_already_loaded` and changes nothing.
+
+Statuses are applied in the order of the report's bank creation instant. An
+accepted group moves a released batch to `accepted`. A settled transaction
+moves its `sent` instruction to `settled` and publishes `refund_disbursed` for
+the instruction payable amount; a batch with some instructions settled reads
+`part_settled` and one with every instruction settled reads `settled`. Once
+Accounting confirms the payout with `refund_settled`, the claim moves from
+`queued` to `paid`. A status report created before the latest applied report
+for the batch, or one that would move an instruction backwards, is stored with
+`applied` false and changes nothing. A caller without the release payout role
+receives `403` with `role_missing`.
 
 ## Payout accounts
 

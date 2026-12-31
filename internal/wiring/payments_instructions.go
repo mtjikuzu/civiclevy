@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	paymentsInstructionDestinationID   = "payments"
-	paymentsRefundAuditDestinationID   = "payments-refund-audit"
-	paymentsLedgerOutcomeDestinationID = "payments-ledger-outcomes"
+	paymentsInstructionDestinationID      = "payments"
+	paymentsRefundAuditDestinationID      = "payments-refund-audit"
+	paymentsRefundSettlementDestinationID = "payments-refund-settlement"
+	paymentsLedgerOutcomeDestinationID    = "payments-ledger-outcomes"
 )
 
 type paymentsInstructionDeps struct {
@@ -147,6 +148,23 @@ func paymentsRefundAuditDestination(st *store.Store, c clock.Clock,
 		Grant: auth.Principal{Fields: []string{"*"}},
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {
 			return audit.Consume(ctx, event)
+		}),
+	}
+}
+
+// paymentsRefundSettlementDestination marks a claim paid once Accounting
+// confirms the refund payable settled.
+func paymentsRefundSettlementDestination(st *store.Store, c clock.Clock) delivery.Destination {
+	consumer := paymentsmodule.NewRefundSettlementConsumer(st, c)
+	return delivery.Destination{
+		ID: paymentsRefundSettlementDestinationID,
+		Subscriptions: []delivery.Subscription{{
+			Source:    accountingcontract.SourceName,
+			EventType: accountingcontract.EventType(paymentsmodule.RefundSettledAction),
+		}},
+		Grant: auth.Principal{Fields: []string{"*"}},
+		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {
+			return consumer.Consume(ctx, event)
 		}),
 	}
 }

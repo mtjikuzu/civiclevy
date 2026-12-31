@@ -19,6 +19,14 @@ const ReasonBatchTooLarge Code = "batch_too_large"
 // ReasonDishonourReasonUnknown is a field validation reason (HTTP 422).
 const ReasonDishonourReasonUnknown Code = "dishonour_reason_unknown"
 
+// ReasonStatusFileMalformed is a field validation reason (HTTP 422) for a
+// payout status file that cannot be read.
+const ReasonStatusFileMalformed Code = "status_file_malformed"
+
+// ReasonEndToEndUnknown is a field validation reason (HTTP 422) for a status
+// file naming an instruction the batch does not hold.
+const ReasonEndToEndUnknown Code = "end_to_end_unknown"
+
 // Stable machine reasons for 409 conflicts returned on the registry and party
 // HTTP surfaces. Each value names the rule that refused the request so a
 // client can react without parsing free text.
@@ -273,6 +281,7 @@ const (
 	ReasonExitNotValidated          Code = "exit_not_validated"
 	ReasonCashCapExceeded           Code = "cash_cap_exceeded"
 	ReasonClaimAlreadyPaid          Code = "claim_already_paid"
+	ReasonStatusFileAlreadyLoaded   Code = "status_file_already_loaded"
 	ReasonWorkInFlight              Code = "work_in_flight"
 	ReasonFamilyAlreadyReal         Code = "family_already_real"
 	ReasonFamilyNotSwitched         Code = "family_not_switched"
@@ -397,7 +406,7 @@ func AllConflictReasons() []Code {
 		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonReceiptNotReady,
 		ReasonPaymentNotCleared, ReasonBackfillIncomplete,
 		ReasonPaymentReferenceExpired, ReasonOrderClosed, ReasonChannelNotInEffect,
-		ReasonBatchAlreadyReleased, ReasonDigestMismatch,
+		ReasonBatchAlreadyReleased, ReasonDigestMismatch, ReasonStatusFileAlreadyLoaded,
 	}
 }
 

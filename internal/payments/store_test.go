@@ -95,6 +95,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00111_cheque_dishonour.sql",
 		"00112_payout_release.sql",
 		"00113_tourist_payout.sql",
+		"00114_payout_status_file.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -130,8 +131,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 113 {
-			t.Fatalf("payments version = %d, want 113", version)
+		if version := schemaVersion(t, st); version != 114 {
+			t.Fatalf("payments version = %d, want 114", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -449,6 +450,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.payout_instruction", "INSERT", true},
 		{"payments.payout_instruction", "UPDATE", false},
 		{"payments.payout_instruction", "DELETE", false},
+		{"payments.payout_status_file", "SELECT", true},
+		{"payments.payout_status_file", "INSERT", true},
+		{"payments.payout_status_file", "UPDATE", false},
+		{"payments.payout_status_file", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -514,6 +519,8 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.payout_instruction", "state", true},
 		{"payments.payout_instruction", "amount_minor", false},
 		{"payments.payout_instruction", "claim_reference", false},
+		{"payments.payout_status_file", "applied", false},
+		{"payments.payout_status_file", "file_sha256", false},
 	} {
 		if got := queryBool(t, admin,
 			`SELECT has_column_privilege($1, $2, $3, 'UPDATE')`,
@@ -601,8 +608,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 113 {
-		t.Fatalf("module version = %d, want 113", version)
+	if version := schemaVersion(t, module); version != 114 {
+		t.Fatalf("module version = %d, want 114", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

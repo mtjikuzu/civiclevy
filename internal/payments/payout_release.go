@@ -68,7 +68,8 @@ func payoutBatchReleaseStateError(row storedPayoutBatch) error {
 	switch row.State {
 	case PayoutBatchStatePrepared:
 		return nil
-	case PayoutBatchStateReleased:
+	case PayoutBatchStateReleased, PayoutBatchStateAccepted,
+		PayoutBatchStatePartSettled, PayoutBatchStateSettled:
 		return payoutBatchAlreadyReleased()
 	default:
 		return domain.NewConflict(domain.ReasonInvalidState, payoutBatchStatePointer,
@@ -80,7 +81,8 @@ func payoutBatchCancelStateError(state string) error {
 	switch state {
 	case PayoutBatchStatePrepared:
 		return nil
-	case PayoutBatchStateReleased:
+	case PayoutBatchStateReleased, PayoutBatchStateAccepted,
+		PayoutBatchStatePartSettled, PayoutBatchStateSettled:
 		return payoutBatchAlreadyReleased()
 	default:
 		return domain.NewConflict(domain.ReasonInvalidState, payoutBatchStatePointer,

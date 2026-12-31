@@ -1,5 +1,5 @@
-// Package iso20022 writes deterministic ISO 20022 pain.001.001.09 customer
-// credit transfer documents.
+// Package iso20022 reads and writes deterministic ISO 20022 payment documents:
+// pain.001.001.09 customer credit transfers and pain.002 payment status reports.
 // It is pure: it has no storage, signing, clock or transport and does not
 // wire into any Payments flow.
 package iso20022

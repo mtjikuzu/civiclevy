@@ -1,0 +1,431 @@
+package payments
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/payments/iso20022"
+)
+
+// PayoutStatusDeps are the dependencies for the payout status file service.
+type PayoutStatusDeps struct {
+	Store  *Store
+	Pack   *countrypack.Pack
+	Clock  clock.Clock
+	Writer *audit.Writer
+}
+
+// PayoutStatusService loads pain.002 status reports for released payout batches.
+type PayoutStatusService struct {
+	store  *Store
+	pack   *countrypack.Pack
+	clock  clock.Clock
+	writer *audit.Writer
+}
+
+// NewPayoutStatusService builds the payout status file service.
+func NewPayoutStatusService(deps PayoutStatusDeps) *PayoutStatusService {
+	writer := deps.Writer
+	if writer == nil && deps.Clock != nil {
+		writer = audit.NewWriter(deps.Clock)
+	}
+	return &PayoutStatusService{
+		store: deps.Store, pack: deps.Pack, clock: deps.Clock, writer: writer,
+	}
+}
+
+func (s *PayoutStatusService) available() error {
+	if s == nil || s.store == nil || s.pack == nil || s.clock == nil || s.writer == nil {
+		return domain.ErrUnavailable
+	}
+	return nil
+}
+
+func (s *PayoutStatusService) releasePayoutRoles() []string {
+	if s == nil || s.pack == nil {
+		return nil
+	}
+	return append([]string(nil), s.pack.Permissions[PermissionReleasePayout]...)
+}
+
+func (s *PayoutStatusService) permitted(actor auth.Principal) bool {
+	return slices.ContainsFunc(s.releasePayoutRoles(), func(role string) bool {
+		return actor.HasRole(auth.Role(role))
+	})
+}
+
+func (s *PayoutStatusService) authorize(actor auth.Principal) error {
+	if actor.ID == "" {
+		return domain.ErrForbidden
+	}
+	if !s.permitted(actor) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, payoutBatchRolesPointer,
+			payoutStatusFileAccessDescription)
+	}
+	return nil
+}
+
+// Load validates, stores and applies one pain.002 status report in the
+// caller's name. A duplicate digest answers 409 and changes nothing.
+func (s *PayoutStatusService) Load(ctx context.Context, actor auth.Principal,
+	requestID string, content []byte,
+) (PayoutStatusFile, error) {
+	if err := s.available(); err != nil {
+		return PayoutStatusFile{}, err
+	}
+	if err := s.authorize(actor); err != nil {
+		return PayoutStatusFile{}, err
+	}
+	report, err := iso20022.ParseStatus(content)
+	if err != nil {
+		return PayoutStatusFile{}, payoutStatusFileIssue(domain.ReasonStatusFileMalformed)
+	}
+	in := payoutStatusLoadInput{
+		actor: actor, requestID: requestID, report: report,
+		digest: payoutStatusFileDigest(content),
+	}
+	var out PayoutStatusFile
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, err := s.loadTx(ctx, tx, in)
+		if err != nil {
+			return err
+		}
+		out = payoutStatusFileView(row)
+		return nil
+	})
+	if err != nil {
+		return PayoutStatusFile{}, err
+	}
+	return out, nil
+}
+
+type payoutStatusLoadInput struct {
+	actor     auth.Principal
+	requestID string
+	report    iso20022.StatusReport
+	digest    string
+}
+
+func (s *PayoutStatusService) loadTx(ctx context.Context, tx pgx.Tx,
+	in payoutStatusLoadInput,
+) (storedPayoutStatusFile, error) {
+	stored, err := payoutStatusFileStored(ctx, tx, in.digest)
+	if err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	if stored {
+		return storedPayoutStatusFile{}, payoutStatusFileAlreadyLoaded()
+	}
+	batch, instructions, byEndToEnd, err := s.resolveStatusBatch(ctx, tx, in.report)
+	if err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	beforeBatch, err := payoutBatchView(batch, instructions)
+	if err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	older, err := statusFileOrderedBefore(ctx, tx, batch.Reference, in.report.CreatedAt)
+	if err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	applied := false
+	if !older {
+		app := statusApplication{
+			svc: s, tx: tx, in: in, batch: batch, instructions: instructions,
+			byEndToEnd: byEndToEnd, beforeBatch: beforeBatch, now: now,
+		}
+		if err := app.apply(ctx); err != nil {
+			return storedPayoutStatusFile{}, err
+		}
+		applied = app.applied
+		batch = app.batch
+	}
+	row, err := insertPayoutStatusFile(ctx, tx, storedPayoutStatusFile{
+		MessageID: in.report.MessageID, OriginalMessageID: in.report.OriginalMessageID,
+		BatchReference: batch.Reference, FileSHA256: in.digest,
+		CreatedAt: in.report.CreatedAt.UTC(), LoadedAt: now,
+		LoadedBy: string(in.actor.ID), Applied: applied,
+	})
+	if err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	if err := WriteHistory(ctx, tx, s.writer,
+		payoutStatusFileRecord(in.actor, s.pack, row, in.requestID)); err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	return row, nil
+}
+
+func statusFileOrderedBefore(ctx context.Context, tx pgx.Tx, batchReference string,
+	createdAt time.Time,
+) (bool, error) {
+	latest, found, err := latestAppliedPayoutStatusTime(ctx, tx, batchReference)
+	if err != nil || !found {
+		return false, err
+	}
+	return createdAt.Before(latest), nil
+}
+
+func (s *PayoutStatusService) resolveStatusBatch(ctx context.Context, tx pgx.Tx,
+	report iso20022.StatusReport,
+) (storedPayoutBatch, []storedPayoutInstruction, map[string]int, error) {
+	batch, err := loadPayoutBatch(ctx, tx, report.OriginalMessageID, true)
+	if errors.Is(err, domain.ErrNotFound) {
+		return s.resolveStatusBatchByEndToEnd(ctx, tx, report)
+	}
+	if err != nil {
+		return storedPayoutBatch{}, nil, nil, err
+	}
+	return s.loadStatusBatchInstructions(ctx, tx, batch, report)
+}
+
+func (s *PayoutStatusService) resolveStatusBatchByEndToEnd(ctx context.Context, tx pgx.Tx,
+	report iso20022.StatusReport,
+) (storedPayoutBatch, []storedPayoutInstruction, map[string]int, error) {
+	if len(report.Transactions) == 0 {
+		return storedPayoutBatch{}, nil, nil, payoutStatusFileIssue(domain.ReasonEndToEndUnknown)
+	}
+	ids := make([]string, 0, len(report.Transactions))
+	for _, item := range report.Transactions {
+		ids = append(ids, item.EndToEndID)
+	}
+	refs, err := payoutBatchesForEndToEnd(ctx, tx, ids)
+	if err != nil {
+		return storedPayoutBatch{}, nil, nil, err
+	}
+	if len(refs) != 1 {
+		return storedPayoutBatch{}, nil, nil, payoutStatusFileIssue(domain.ReasonEndToEndUnknown)
+	}
+	batch, err := loadPayoutBatch(ctx, tx, refs[0], true)
+	if err != nil {
+		return storedPayoutBatch{}, nil, nil, err
+	}
+	return s.loadStatusBatchInstructions(ctx, tx, batch, report)
+}
+
+func (s *PayoutStatusService) loadStatusBatchInstructions(ctx context.Context, tx pgx.Tx,
+	batch storedPayoutBatch, report iso20022.StatusReport,
+) (storedPayoutBatch, []storedPayoutInstruction, map[string]int, error) {
+	instructions, err := listPayoutInstructions(ctx, tx, batch.Reference)
+	if err != nil {
+		return storedPayoutBatch{}, nil, nil, err
+	}
+	byEndToEnd := make(map[string]int, len(instructions))
+	for index, instruction := range instructions {
+		if _, exists := byEndToEnd[instruction.EndToEndID]; exists {
+			return storedPayoutBatch{}, nil, nil, domain.ErrUnavailable
+		}
+		byEndToEnd[instruction.EndToEndID] = index
+	}
+	if err := requireStatusEndToEnd(report.Transactions, byEndToEnd); err != nil {
+		return storedPayoutBatch{}, nil, nil, err
+	}
+	return batch, instructions, byEndToEnd, nil
+}
+
+func requireStatusEndToEnd(transactions []iso20022.TransactionStatus,
+	byEndToEnd map[string]int,
+) error {
+	for _, item := range transactions {
+		if _, ok := byEndToEnd[item.EndToEndID]; !ok {
+			return payoutStatusFileIssue(domain.ReasonEndToEndUnknown)
+		}
+	}
+	return nil
+}
+
+type statusApplication struct {
+	svc          *PayoutStatusService
+	tx           pgx.Tx
+	in           payoutStatusLoadInput
+	batch        storedPayoutBatch
+	instructions []storedPayoutInstruction
+	byEndToEnd   map[string]int
+	beforeBatch  PayoutBatch
+	now          time.Time
+	applied      bool
+}
+
+func (a *statusApplication) apply(ctx context.Context) error {
+	for _, item := range a.in.report.Transactions {
+		if err := a.settleTransaction(ctx, item); err != nil {
+			return err
+		}
+	}
+	return a.advanceBatch(ctx)
+}
+
+func (a *statusApplication) settleTransaction(ctx context.Context,
+	item iso20022.TransactionStatus,
+) error {
+	if !payoutStatusTransactionSettled(item.Status) {
+		return nil
+	}
+	index, ok := a.byEndToEnd[item.EndToEndID]
+	if !ok {
+		return payoutStatusFileIssue(domain.ReasonEndToEndUnknown)
+	}
+	before := a.instructions[index]
+	if before.State != PayoutInstructionStateSent {
+		return nil
+	}
+	if before.TouristClaimReference != "" {
+		if err := a.svc.confirmTouristSettlement(ctx, a.tx, before, a.in.actor, a.in.requestID, a.now); err != nil {
+			return err
+		}
+	} else if err := a.svc.emitRefundDisbursed(ctx, a.tx, before, a.now); err != nil {
+		return err
+	}
+	if err := settlePayoutInstructionRow(ctx, a.tx, a.batch.Reference, before.LineNumber); err != nil {
+		return err
+	}
+	after := before
+	after.State = PayoutInstructionStateSettled
+	a.instructions[index] = after
+	a.applied = true
+	return a.svc.writeInstructionSettled(ctx, a.tx, a, before, after)
+}
+
+func (s *PayoutStatusService) emitRefundDisbursed(ctx context.Context, tx pgx.Tx,
+	instruction storedPayoutInstruction, at time.Time,
+) error {
+	claim := strings.TrimSpace(instruction.ClaimReference)
+	if claim == "" {
+		return domain.ErrUnavailable
+	}
+	batchService := &PayoutBatchService{pack: s.pack}
+	return batchService.sendRefundDisbursed(ctx, tx, []RefundClaim{{Reference: claim}},
+		map[string]int64{claim: instruction.AmountMinor}, at)
+}
+
+func (s *PayoutStatusService) confirmTouristSettlement(ctx context.Context, tx pgx.Tx,
+	instruction storedPayoutInstruction, actor auth.Principal, requestID string, at time.Time,
+) error {
+	claimRef := strings.TrimSpace(instruction.TouristClaimReference)
+	before, err := lockTouristClaim(ctx, tx, claimRef)
+	if err != nil {
+		return err
+	}
+	if before.State == TouristClaimStatePaid {
+		return nil
+	}
+	if before.State != TouristClaimStatePayoutQueued {
+		return domain.ErrConflict
+	}
+	payout, err := lockTouristPayout(ctx, tx, claimRef)
+	if err != nil {
+		return err
+	}
+	if payout.State == touristPayoutStatePaid {
+		return nil
+	}
+	if payout.State != touristPayoutStateQueued {
+		return domain.ErrConflict
+	}
+	money, err := domain.NewMoney(before.Currency, before.FractionalDigits, instruction.AmountMinor)
+	if err != nil {
+		return domain.ErrUnavailable
+	}
+	paid, err := updateTouristClaim(ctx, tx, before, TouristClaimStatePaid, "")
+	if err != nil {
+		return err
+	}
+	if err := confirmTouristPayout(ctx, tx, claimRef, at); err != nil {
+		return err
+	}
+	view, err := touristClaimView(ctx, tx, paid)
+	if err != nil {
+		return err
+	}
+	if err := appendTouristRefundPaid(ctx, tx, view, money.String(), payout.PayingAccount, at); err != nil {
+		return err
+	}
+	if err := appendTouristClaimPaidEvent(ctx, tx, view, money.String(), payout.PayingAccount, at); err != nil {
+		return err
+	}
+	record := audit.HistoryRecord{
+		Target: paid.Reference, TargetKind: touristClaimKind, TargetRevision: paid.Revision,
+		PreviousRevision: before.Revision, Action: touristPayoutPaidAction,
+		Actor: actor.ID, Office: string(actor.Office), Outcome: audit.OutcomeSuccess,
+		PreviousState: before.State, NextState: paid.State,
+		ChangedFields: []string{fieldState, "confirmed_at", fieldPayingAccount},
+		Purpose:       touristPayoutAuditPurpose, BasisReference: s.pack.Edition,
+		Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
+	}
+	return WriteHistory(ctx, tx, s.writer, HistoryChange{
+		Record: record, Before: before, After: paid,
+	})
+}
+
+func (s *PayoutStatusService) writeInstructionSettled(ctx context.Context, tx pgx.Tx,
+	app *statusApplication, before, after storedPayoutInstruction,
+) error {
+	beforeView, err := payoutBatchInstructionView(app.batch.Currency, app.batch.FractionalDigits, before)
+	if err != nil {
+		return err
+	}
+	afterView, err := payoutBatchInstructionView(app.batch.Currency, app.batch.FractionalDigits, after)
+	if err != nil {
+		return err
+	}
+	change := payoutHistoryInput{
+		action: payoutInstructionSettledAction, actor: app.in.actor,
+		requestID: app.in.requestID, previousState: PayoutInstructionStateSent,
+		fields: []string{payoutBatchStateField},
+	}
+	return WriteHistory(ctx, tx, s.writer, payoutInstructionRecord(change, s.pack,
+		app.batch.Reference, &beforeView, afterView))
+}
+
+func payoutSettledInstructionCount(instructions []storedPayoutInstruction) int {
+	count := 0
+	for _, row := range instructions {
+		if row.State == PayoutInstructionStateSettled {
+			count++
+		}
+	}
+	return count
+}
+
+func (a *statusApplication) advanceBatch(ctx context.Context) error {
+	next := payoutBatchStatusAfter(a.batch.State,
+		payoutStatusGroupAccepted(a.in.report.GroupStatus),
+		payoutSettledInstructionCount(a.instructions), len(a.instructions))
+	if next == a.batch.State {
+		return nil
+	}
+	beforeState := a.batch.State
+	updated := a.batch
+	updated.State = next
+	updated.Revision++
+	if err := updatePayoutBatchStatus(ctx, a.tx, updated, a.batch.Revision); err != nil {
+		return err
+	}
+	afterView, err := payoutBatchView(updated, a.instructions)
+	if err != nil {
+		return err
+	}
+	change := payoutHistoryInput{
+		action: payoutBatchStatusAction(next), actor: a.in.actor,
+		requestID: a.in.requestID, previousState: beforeState,
+		fields: []string{payoutBatchStateField, payoutBatchRevisionField},
+	}
+	if err := WriteHistory(ctx, a.tx, a.svc.writer,
+		payoutBatchRecord(change, a.svc.pack, &a.beforeBatch, afterView)); err != nil {
+		return err
+	}
+	a.batch = updated
+	a.applied = true
+	return nil
+}

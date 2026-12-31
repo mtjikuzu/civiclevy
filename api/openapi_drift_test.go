@@ -446,6 +446,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == paymentsmodule.RefundClaimsPath ||
 		item.Path == paymentsmodule.RefundFundingsPath ||
 		item.Path == paymentsmodule.PayoutBatchesPath ||
+		item.Path == paymentsmodule.PayoutStatusFilesPath ||
 		item.Path == paymentsmodule.RefundCircuitBreakersPath ||
 		item.Path == paymentsmodule.RefundClaimInformationRequestsPath ||
 		item.Path == paymentsmodule.PaymentOrdersPath ||
@@ -567,6 +568,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_payout_batches_batch_signature",
 		"post_api_v1_payout_batches_batch_cancellation",
 		"get_api_v1_refund_interest_statements",
+		"post_api_v1_payout_status_files",
 		"post_api_v1_refund_circuit_breakers", "get_api_v1_refund_circuit_breakers",
 		"post_api_v1_refund_circuit_breakers_breaker_lift",
 		"post_api_v1_refund_circuit_breakers_breaker_lift_decision",
@@ -766,6 +768,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundFunding":                     reflect.TypeOf(paymentsmodule.RefundFunding{}),
 		"PayoutBatch":                       reflect.TypeOf(paymentsmodule.PayoutBatch{}),
 		"PayoutInstruction":                 reflect.TypeOf(paymentsmodule.PayoutInstruction{}),
+		"PayoutStatusFile":                  reflect.TypeOf(paymentsmodule.PayoutStatusFile{}),
 		"CircuitBreaker":                    reflect.TypeOf(paymentsmodule.CircuitBreaker{}),
 		"EnrichmentRequest":                 reflect.TypeOf(paymentsmodule.EnrichmentRequest{}),
 		"RefundInformationRequest":          reflect.TypeOf(paymentsmodule.RefundInformationRequest{}),
@@ -1293,10 +1296,12 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "PayoutBatch", "state", []string{
 		paymentsmodule.PayoutBatchStatePrepared, paymentsmodule.PayoutBatchStateWithdrawn,
 		paymentsmodule.PayoutBatchStateReleased, paymentsmodule.PayoutBatchStateCancelled,
+		paymentsmodule.PayoutBatchStateAccepted, paymentsmodule.PayoutBatchStatePartSettled,
+		paymentsmodule.PayoutBatchStateSettled,
 	})
 	assertEnum(t, spec, "PayoutInstruction", "state", []string{
 		paymentsmodule.PayoutInstructionStateQueued, paymentsmodule.PayoutInstructionStateWithdrawn,
-		paymentsmodule.PayoutInstructionStateSent,
+		paymentsmodule.PayoutInstructionStateSent, paymentsmodule.PayoutInstructionStateSettled,
 	})
 	assertEnum(t, spec, "RefundInformationRequest", "state", []string{
 		paymentsmodule.RefundInformationRequestStateOpen,
@@ -1342,6 +1347,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.RefundClaimStateSettledBySetOff, paymentsmodule.RefundClaimStateAwaitingFunding,
 		paymentsmodule.RefundClaimStateOffsetting,
 		paymentsmodule.RefundClaimStateQueued,
+		paymentsmodule.RefundClaimStatePaid,
 	})
 	assertEnum(t, spec, "Payment", "state", []string{
 		paymentsmodule.PaymentStateReceived, paymentsmodule.PaymentStateCleared,

@@ -357,6 +357,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, refundClaimRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
 	opts = append(opts, circuitBreakerRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, payoutBatchRoutes(payoutBatches)...)
+	opts = append(opts, payoutStatusFileRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc), localPayeeVerifier())...)
@@ -473,6 +474,17 @@ func payoutBatchRoutes(svc *paymentsmodule.PayoutBatchService) []server.Option {
 		server.WithRoute(paymentsmodule.PayoutBatchFilePath, handler),
 		server.WithRoute(paymentsmodule.PayoutBatchSignaturePath, handler),
 		server.WithRoute(paymentsmodule.PayoutBatchCancellationPath, handler),
+	}
+}
+
+func payoutStatusFileRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
+	if st == nil || pack == nil || c == nil {
+		return nil
+	}
+	handler := paymentsmodule.NewPayoutStatusFileHandler(paymentsmodule.NewPayoutStatusService(
+		paymentsmodule.PayoutStatusDeps{Store: st, Pack: pack, Clock: c}))
+	return []server.Option{
+		server.WithRoute(paymentsmodule.PayoutStatusFilesPath, handler),
 	}
 }
 

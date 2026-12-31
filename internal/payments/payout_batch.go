@@ -38,6 +38,12 @@ const (
 	PayoutBatchStateReleased = "released"
 	// PayoutBatchStateCancelled marks a prepared batch cancelled before release.
 	PayoutBatchStateCancelled = "cancelled"
+	// PayoutBatchStateAccepted marks a released batch the bank accepted.
+	PayoutBatchStateAccepted = "accepted"
+	// PayoutBatchStatePartSettled marks a batch with some settled instructions.
+	PayoutBatchStatePartSettled = "part_settled"
+	// PayoutBatchStateSettled marks a batch whose instructions all settled.
+	PayoutBatchStateSettled = "settled"
 
 	// PayoutInstructionStateQueued marks an instruction waiting for release.
 	PayoutInstructionStateQueued = "queued"
@@ -45,6 +51,8 @@ const (
 	PayoutInstructionStateWithdrawn = "withdrawn"
 	// PayoutInstructionStateSent marks an instruction handed over for release.
 	PayoutInstructionStateSent = "sent"
+	// PayoutInstructionStateSettled marks an instruction settled by the bank.
+	PayoutInstructionStateSettled = "settled"
 
 	payoutBatchTargetKind            = "payout_batch"
 	payoutInstructionTargetKind      = "payout_instruction"
@@ -261,7 +269,7 @@ func payoutBatchInstructionView(currency string, digits int,
 	if err != nil || row.AmountMinor <= 0 || row.LineNumber <= 0 || (refund == "") == (tourist == "") ||
 		strings.TrimSpace(row.PayoutAccountReference) == "" || strings.TrimSpace(row.EndToEndID) == "" ||
 		(row.State != PayoutInstructionStateQueued && row.State != PayoutInstructionStateWithdrawn &&
-			row.State != PayoutInstructionStateSent) {
+			row.State != PayoutInstructionStateSent && row.State != PayoutInstructionStateSettled) {
 		return PayoutInstruction{}, domain.ErrUnavailable
 	}
 	return PayoutInstruction{
@@ -290,7 +298,8 @@ func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
 func payoutBatchStateKnown(state string) bool {
 	switch state {
 	case PayoutBatchStatePrepared, PayoutBatchStateWithdrawn,
-		PayoutBatchStateReleased, PayoutBatchStateCancelled:
+		PayoutBatchStateReleased, PayoutBatchStateCancelled,
+		PayoutBatchStateAccepted, PayoutBatchStatePartSettled, PayoutBatchStateSettled:
 		return true
 	default:
 		return false
@@ -306,7 +315,8 @@ func payoutBatchTerminalFieldsValid(row storedPayoutBatch) bool {
 		return !withdrawnSet && !releasedSet && !cancelledSet
 	case PayoutBatchStateWithdrawn:
 		return payoutWithdrawnComplete(row) && !releasedSet && !cancelledSet
-	case PayoutBatchStateReleased:
+	case PayoutBatchStateReleased, PayoutBatchStateAccepted,
+		PayoutBatchStatePartSettled, PayoutBatchStateSettled:
 		return payoutReleasedComplete(row) && !withdrawnSet && !cancelledSet
 	case PayoutBatchStateCancelled:
 		return payoutCancelledComplete(row) && !withdrawnSet && !releasedSet

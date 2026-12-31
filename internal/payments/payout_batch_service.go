@@ -208,9 +208,6 @@ func (s *PayoutBatchService) storePreparedBatch(ctx context.Context, tx pgx.Tx,
 	if err := insertPayoutInstructions(ctx, tx, instructions); err != nil {
 		return PayoutBatch{}, err
 	}
-	if err := s.sendRefundDisbursed(ctx, tx, refundClaimsOf(plan.claims), plan.amounts, plan.now); err != nil {
-		return PayoutBatch{}, err
-	}
 	view, err := payoutBatchView(row, instructions)
 	if err != nil {
 		return PayoutBatch{}, err
