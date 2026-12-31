@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	simulatedpayments "github.com/mtjikuzu/civiclevy/internal/simulated/payments"
@@ -247,16 +248,7 @@ func jp06Drain(t *testing.T, a *app) {
 			t.Fatalf("JP06 dead-lettered deliveries: %+v", result)
 		}
 		if result.Failed > 0 {
-			next := time.Time{}
-			for _, outcome := range result.Deliveries {
-				if outcome.NextAttemptAt != nil && outcome.NextAttemptAt.After(next) {
-					next = *outcome.NextAttemptAt
-				}
-			}
-			if next.IsZero() {
-				t.Fatalf("JP06 failed delivery without retry time: %+v", result)
-			}
-			a.clock.Set(next.UTC())
+			a.clock.Set(jp06RetryAt(t, result).UTC())
 			continue
 		}
 		if result.Acknowledged == 0 {
@@ -264,6 +256,20 @@ func jp06Drain(t *testing.T, a *app) {
 		}
 	}
 	t.Fatal("JP06 delivery did not become quiet")
+}
+
+func jp06RetryAt(t *testing.T, result delivery.Result) time.Time {
+	t.Helper()
+	next := time.Time{}
+	for _, outcome := range result.Deliveries {
+		if outcome.NextAttemptAt != nil && outcome.NextAttemptAt.After(next) {
+			next = *outcome.NextAttemptAt
+		}
+	}
+	if next.IsZero() {
+		t.Fatalf("JP06 failed delivery without retry time: %+v", result)
+	}
+	return next
 }
 
 func jp06CreditEntry(index int) string {
