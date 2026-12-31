@@ -177,3 +177,44 @@ func TestAssessmentRefundCapsOneClaimAcrossTwoAccounts(t *testing.T) {
 		t.Fatalf("assessment history = %+v", entry)
 	}
 }
+
+func TestAssessmentScanResumesAfterCheckpoint(t *testing.T) {
+	t.Parallel()
+	account := func(suffix string) ReservableAccount {
+		return ReservableAccount{
+			TaxpayerReference: "owner-" + suffix,
+			Credit: ReservableCredit{
+				AccountReference: "account-owner-" + suffix, Currency: "example",
+				Reservable: "25.00", Free: "25.00", Held: "0.00",
+			},
+		}
+	}
+	pages := &assessmentPages{pages: map[string]ReservableAccountPage{
+		"":   {Accounts: []ReservableAccount{account("000")}, NextCursor: "c1"},
+		"c1": {Accounts: []ReservableAccount{account("001")}, NextCursor: "c2"},
+		"c2": {},
+	}}
+	scan := assessmentScan{ledger: pages}
+	if err := scan.loadPage(t.Context(), "account-owner-000"); err != nil {
+		t.Fatal(err)
+	}
+	if len(scan.page.Accounts) != 1 ||
+		scan.page.Accounts[0].Credit.AccountReference != "account-owner-001" ||
+		scan.page.NextCursor != "c2" || !slices.Equal(pages.cursors, []string{"", "c1"}) {
+		t.Fatalf("resumed page = %+v cursors=%v", scan.page, pages.cursors)
+	}
+	pages.cursors = nil
+	afterLast := assessmentScan{ledger: pages}
+	if err := afterLast.loadPage(t.Context(), "account-owner-999"); err != nil ||
+		len(afterLast.page.Accounts) != 0 || !slices.Equal(pages.cursors, []string{"", "c1", "c2"}) {
+		t.Fatalf("page after last = %+v cursors=%v err=%v", afterLast.page, pages.cursors, err)
+	}
+	single := &assessmentPages{pages: map[string]ReservableAccountPage{
+		"": {Accounts: []ReservableAccount{account("000")}},
+	}}
+	lastPage := assessmentScan{ledger: single}
+	if err := lastPage.loadPage(t.Context(), "account-owner-999"); err != nil ||
+		len(lastPage.page.Accounts) != 0 {
+		t.Fatalf("last page after checkpoint = %+v err=%v", lastPage.page, err)
+	}
+}
