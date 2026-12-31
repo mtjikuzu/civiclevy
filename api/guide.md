@@ -946,6 +946,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/plans/{plan}/terminations` | `post_api_v1_plans_plan_terminations` |
 | POST | `/api/v1/plan-terminations/{termination}/decision` | `post_api_v1_plan_terminations_termination_decision` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
+| GET | `/api/v1/payment-health` | `get_api_v1_payment_health` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | GET | `/api/v1/payment-channels` | `get_api_v1_payment_channels` |
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
@@ -2571,6 +2572,21 @@ instructions, optionally filtered by `sent`, `answered` or `refused`. Results
 are ordered by descending ID. Payments staff roles may read instructions;
 other authenticated callers receive `403` with `role_missing`. An invalid
 state returns `422` with a `/state` issue.
+
+## Payments health
+
+Use `GET /api/v1/payment-health` to read the current operational health of the
+Payments module. Only Payments staff roles may read it. The reply carries
+`reference_lookups_refused_last_hour`, which groups refused public payment
+reference lookups in the last hour by reason; `oldest_unprocessed_bank_line_age_seconds`,
+the age in seconds of the earliest loaded bank line not yet matched, or zero
+when none waits; `undelivered_outbox_messages`, the number of outbox messages not yet
+acknowledged by every delivery, including those without a delivery row yet;
+`unanswered_instructions`, the count of logged instructions still waiting for
+an answer; and `payout_instruction_rejection_share`, the decimal
+share of refused instructions among those sent in the last 30 days, where
+`0.25` is twenty-five percent and an empty string means none were sent. Each
+metric writes a structured log line when its value changes between reads.
 
 ## Payment orders
 

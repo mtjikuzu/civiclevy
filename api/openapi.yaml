@@ -10230,6 +10230,31 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-health:
+    get:
+      operationId: get_api_v1_payment_health
+      tags: [Payments]
+      summary: Read Payments operational health
+      description: Returns current operational health for Payments. reference_lookups_refused_last_hour groups public payment reference lookups refused in the last hour by reason. oldest_unprocessed_bank_line_age_seconds is the age in seconds of the earliest loaded bank line not yet processed by matching, or zero when there is none. undelivered_outbox_messages counts outbox messages not yet acknowledged by every delivery, including those without a delivery row yet. unanswered_instructions counts logged Payments instructions still waiting for an answer. payout_instruction_rejection_share is the decimal share of refused logged instructions among those sent in the last 30 days, where 0.25 is 25%, and an empty string when none were sent. Each metric writes a structured log line when it changes between reads. Only Payments staff roles may read it.
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may read Payments health.
+      responses:
+        '200':
+          description: Current Payments health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentHealth' }
+              examples:
+                example: { $ref: '#/components/examples/PaymentHealthExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payment-instructions:
     get:
       operationId: get_api_v1_payment_instructions
@@ -22123,6 +22148,18 @@ components:
         reference: { type: string }
         adopted_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    PaymentHealth:
+      type: object
+      required: [reference_lookups_refused_last_hour, oldest_unprocessed_bank_line_age_seconds, undelivered_outbox_messages, unanswered_instructions, payout_instruction_rejection_share]
+      properties:
+        reference_lookups_refused_last_hour:
+          type: object
+          description: Public payment reference lookups refused in the last hour grouped by reason.
+          additionalProperties: { type: integer, minimum: 0 }
+        oldest_unprocessed_bank_line_age_seconds: { type: integer, minimum: 0, description: 'Age in seconds of the earliest loaded bank line not yet processed by matching, or zero when none waits.' }
+        undelivered_outbox_messages: { type: integer, minimum: 0, description: 'Outbox messages not yet acknowledged by every delivery, including messages without a delivery row.' }
+        unanswered_instructions: { type: integer, minimum: 0, description: 'Logged Payments instructions still waiting for an answer.' }
+        payout_instruction_rejection_share: { type: string, description: 'Decimal share of refused logged instructions among those sent in the last 30 days, where 0.25 is 25%, or empty when none were sent.' }
     PaymentInstruction:
       type: object
       required: [id, source, message, reference, content_sha256, state, sent_at, revision]
@@ -29360,6 +29397,15 @@ components:
         amount_rule: exact
         expected_amount: '1000.00'
         payer_name: Example P.
+    PaymentHealthExample:
+      value:
+        reference_lookups_refused_last_hour:
+          payment_reference_invalid: 2
+          not_found: 1
+        oldest_unprocessed_bank_line_age_seconds: 3600
+        undelivered_outbox_messages: 1
+        unanswered_instructions: 2
+        payout_instruction_rejection_share: '0.25'
     ReturnVersionListExample:
       value:
         - return: return-example-1
