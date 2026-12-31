@@ -393,7 +393,8 @@
     },
     "channelReplacementOverlapDays": 7,
     "reports": {
-      "kinds": ["receipts", "refund_claims", "refunds", "payouts", "arrears_and_plans", "refund_ageing", "refund_turnaround", "electronic_share"]
+      "kinds": ["receipts", "refund_claims", "refunds", "payouts", "arrears_and_plans", "refund_ageing", "refund_turnaround", "electronic_share", "service_charter"],
+      "smallCellLimit": 5
     },
     "channels": [
       {"code": "bank_transfer", "kind": "bank_transfer", "provider": "example_bank", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01"},

@@ -2584,6 +2584,19 @@ also carries `electronic`, the electronic share by count and value
 (`electronic_share_count` and `electronic_share_value`), which counts every
 channel kind except cash and cheque. Reversed payments are left out.
 
+The `service_charter` report summarises the quarter named by the quarter
+containing its day (`quarter`, `YYYY-Qn`). It carries turnaround rows
+(`measure` `turnaround`) by `tax_type` with the same counts, values, shares,
+limit and paused days as the refund turnaround report; channel mix rows
+(`measure` `channel_mix`) by `channel_kind` with the cleared payment counts,
+values, shares and `electronic` flag of the electronic share report; and delay
+interest rows (`measure` `delay_interest`) by `tax_type`, with the number of
+refund claims credited delay interest in the quarter and the interest paid. It
+never names a taxpayer, holder or claim. A cell with fewer cases than
+`payments.reports.smallCellLimit` is withheld: its row keeps its quarter,
+measure and dimension, marks `withheld` true and gives `withheld_reason`
+`small_cell`, with no counts or values.
+
 ## Payments instructions
 
 Use `GET /api/v1/payment-instructions?state=sent` to list logged Payments
