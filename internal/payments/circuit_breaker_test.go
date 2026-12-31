@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 func breakerActor(id string) auth.Principal {
@@ -213,7 +214,7 @@ func assertBreakerProblems(t *testing.T, h http.Handler, actor auth.Principal) {
 	duplicate := `{"scope":"tax_type","target":"vat","kind":"pause"}`
 	assertPayoutHTTPProblem(t, h, actor, payoutHTTPProblemCase{
 		method: http.MethodPost, path: RefundCircuitBreakersPath, body: duplicate,
-		status: http.StatusConflict, reason: string(domain.ReasonInvalidState),
+		status: http.StatusConflict, reason: string(domain.ReasonBreakerActive),
 	})
 	assertPayoutHTTPProblem(t, h, actor, payoutHTTPProblemCase{
 		method: http.MethodGet, path: RefundCircuitBreakersPath + "/extra", status: http.StatusNotFound,
@@ -389,5 +390,57 @@ func TestSurgeWatchQuietAtBaseline(t *testing.T) {
 	if got := env.count(t, `SELECT count(*) FROM core.history_record WHERE target_kind=$1`,
 		surgeAlertTargetKind); got != 0 {
 		t.Fatalf("below baseline alerts = %d, want 0", got)
+	}
+}
+
+func TestCircuitBreakerRaiseReplaysIdempotencyKey(t *testing.T) {
+	t.Parallel()
+	env := newRiskClaimEnv(t, nil)
+	svc := newBreakerService(env)
+	h := NewCircuitBreakerHandler(svc)
+	actor := breakerActor("commissioner-a")
+	body := `{"scope":"tax_type","target":"vat","kind":"pause"}`
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, RefundCircuitBreakersPath,
+			strings.NewReader(body))
+		req = req.WithContext(auth.WithPrincipal(req.Context(), actor))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(idempotency.HeaderKey, "breaker-replay")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	first := parseBreaker(t, post(), http.StatusCreated)
+	replay := parseBreaker(t, post(), http.StatusCreated)
+	if replay.Reference != first.Reference || env.count(t, `SELECT count(*) FROM payments.circuit_breaker`) != 1 {
+		t.Fatalf("replayed breaker = %+v, first %+v", replay, first)
+	}
+}
+
+func TestCircuitBreakerLiftAcceptsRefundApprover(t *testing.T) {
+	t.Parallel()
+	env := newRiskClaimEnv(t, nil)
+	svc := newBreakerService(env)
+	h := NewCircuitBreakerHandler(svc)
+	created := parseBreaker(t, payoutHTTP(t, h, breakerActor("commissioner-a"), http.MethodPost,
+		RefundCircuitBreakersPath, `{"scope":"tax_type","target":"vat","kind":"pause"}`), http.StatusCreated)
+	approver := func(id string) auth.Principal {
+		return auth.Principal{ID: domain.PrincipalID(id), Roles: []auth.Role{RoleRefundApprover}}
+	}
+	liftPath := strings.Replace(RefundCircuitBreakerLiftPath, "{breaker}", created.Reference, 1)
+	requested := parseBreaker(t, payoutHTTP(t, h, approver("approver-a"), http.MethodPost, liftPath, ""),
+		http.StatusOK)
+	if requested.State != CircuitBreakerStateLiftRequested {
+		t.Fatalf("approver lift request = %+v", requested)
+	}
+	self := payoutHTTP(t, h, approver("approver-a"), http.MethodPost, liftPath+"/decision",
+		`{"decision":"approve"}`)
+	if self.Code != http.StatusForbidden || !strings.Contains(self.Body.String(), string(domain.ReasonMakerIsApprover)) {
+		t.Fatalf("self lift decision = %d %s, want maker_is_approver", self.Code, self.Body)
+	}
+	lifted := parseBreaker(t, payoutHTTP(t, h, approver("approver-b"), http.MethodPost,
+		liftPath+"/decision", `{"decision":"approve"}`), http.StatusOK)
+	if lifted.State != CircuitBreakerStateLifted {
+		t.Fatalf("second approver decision = %+v", lifted)
 	}
 }

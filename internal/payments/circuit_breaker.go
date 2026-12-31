@@ -44,6 +44,7 @@ const (
 	circuitBreakerLiftPointer    = "/lift"
 	circuitBreakerRolesPointer   = "/roles"
 	circuitBreakerRoleDetail     = "A commissioner role is required."
+	circuitBreakerLiftRoleDetail = "A commissioner or refund approver role is required."
 	circuitBreakerScopePointer   = "/scope"
 	circuitBreakerTargetPointer  = "/target"
 	circuitBreakerKindPointer    = "/kind"
@@ -249,7 +250,7 @@ func (b CircuitBreaker) decideLift(actor domain.PrincipalID, decision string, at
 	}
 	if b.LiftRequestedBy == actor {
 		return b, domain.NewForbidden(domain.ReasonMakerIsApprover, circuitBreakerLiftPointer,
-			"The commissioner who asked to lift the breaker cannot approve the lift.")
+			"The officer who asked to lift the breaker cannot approve the lift.")
 	}
 	stamp := at.UTC().Truncate(time.Microsecond)
 	b.Revision++

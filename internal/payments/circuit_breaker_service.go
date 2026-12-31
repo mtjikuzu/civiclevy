@@ -56,9 +56,24 @@ func commissionerRequiredError() error {
 	return domain.NewForbidden(domain.ReasonRoleMissing, circuitBreakerRolesPointer, circuitBreakerRoleDetail)
 }
 
+func liftOfficerRequiredError() error {
+	return domain.NewForbidden(domain.ReasonRoleMissing, circuitBreakerRolesPointer, circuitBreakerLiftRoleDetail)
+}
+
 func (s *CircuitBreakerService) requireCommissioner(actor auth.Principal) error {
 	if !breakerCommissioner(actor) {
 		return commissionerRequiredError()
+	}
+	return nil
+}
+
+func breakerLiftOfficer(actor auth.Principal) bool {
+	return breakerCommissioner(actor) || actor.HasRole(auth.Role(RoleRefundApprover))
+}
+
+func (s *CircuitBreakerService) requireLiftOfficer(actor auth.Principal) error {
+	if !breakerLiftOfficer(actor) {
+		return liftOfficerRequiredError()
 	}
 	return nil
 }
@@ -101,7 +116,7 @@ func (s *CircuitBreakerService) Raise(ctx context.Context, actor auth.Principal,
 }
 
 func circuitBreakerDuplicate() error {
-	return domain.NewConflict(domain.ReasonInvalidState, circuitBreakerTargetPointer,
+	return domain.NewConflict(domain.ReasonBreakerActive, circuitBreakerTargetPointer,
 		"An active circuit breaker already covers this scope and target.")
 }
 
@@ -129,14 +144,14 @@ func (s *CircuitBreakerService) List(ctx context.Context, actor auth.Principal) 
 	return out, err
 }
 
-// RequestLift asks a second commissioner to review lifting the breaker.
+// RequestLift asks a second commissioner or refund approver to review lifting the breaker.
 func (s *CircuitBreakerService) RequestLift(ctx context.Context, actor auth.Principal,
 	reference string,
 ) (CircuitBreaker, error) {
 	if err := s.ready(); err != nil {
 		return CircuitBreaker{}, err
 	}
-	if err := s.requireCommissioner(actor); err != nil {
+	if err := s.requireLiftOfficer(actor); err != nil {
 		return CircuitBreaker{}, err
 	}
 	var out CircuitBreaker
@@ -166,14 +181,14 @@ func (s *CircuitBreakerService) RequestLift(ctx context.Context, actor auth.Prin
 	return out, err
 }
 
-// DecideLift records the second commissioner's decision on a lift request.
+// DecideLift records the second commissioner's or refund approver's decision on a lift request.
 func (s *CircuitBreakerService) DecideLift(ctx context.Context, actor auth.Principal,
 	reference string, req CircuitBreakerDecisionRequest,
 ) (CircuitBreaker, error) {
 	if err := s.ready(); err != nil {
 		return CircuitBreaker{}, err
 	}
-	if err := s.requireCommissioner(actor); err != nil {
+	if err := s.requireLiftOfficer(actor); err != nil {
 		return CircuitBreaker{}, err
 	}
 	var out CircuitBreaker
