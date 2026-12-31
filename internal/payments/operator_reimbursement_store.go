@@ -193,7 +193,8 @@ func confirmOperatorReimbursement(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	for _, claim := range claims {
-		if err := confirmReimbursedClaim(ctx, tx, pack, writer, row, claim, paying, at); err != nil {
+		input := reimbursedClaimConfirm{reimbursement: row, claim: claim, paying: paying, at: at}
+		if err := confirmReimbursedClaim(ctx, tx, pack, writer, input); err != nil {
 			return err
 		}
 	}
@@ -215,11 +216,17 @@ func confirmOperatorReimbursement(ctx context.Context, tx pgx.Tx,
 	})
 }
 
+type reimbursedClaimConfirm struct {
+	reimbursement storedOperatorReimbursement
+	claim         storedOperatorReimbursementClaim
+	paying        string
+	at            time.Time
+}
+
 func confirmReimbursedClaim(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
-	writer *audit.Writer, reimbursement storedOperatorReimbursement,
-	claim storedOperatorReimbursementClaim, paying string, at time.Time,
+	writer *audit.Writer, in reimbursedClaimConfirm,
 ) error {
-	before, err := lockTouristClaim(ctx, tx, claim.Claim)
+	before, err := lockTouristClaim(ctx, tx, in.claim.Claim)
 	if err != nil {
 		return err
 	}
@@ -227,8 +234,8 @@ func confirmReimbursedClaim(ctx context.Context, tx pgx.Tx, pack *countrypack.Pa
 	if err != nil {
 		return err
 	}
-	money, err := domain.NewMoney(reimbursement.Currency, reimbursement.FractionalDigits,
-		claim.AmountMinor)
+	money, err := domain.NewMoney(in.reimbursement.Currency, in.reimbursement.FractionalDigits,
+		in.claim.AmountMinor)
 	if err != nil {
 		return domain.ErrUnavailable
 	}
@@ -236,10 +243,10 @@ func confirmReimbursedClaim(ctx context.Context, tx pgx.Tx, pack *countrypack.Pa
 	if err != nil {
 		return err
 	}
-	if err := appendTouristRefundPaid(ctx, tx, view, money.String(), paying, at); err != nil {
+	if err := appendTouristRefundPaid(ctx, tx, view, money.String(), in.paying, in.at); err != nil {
 		return err
 	}
-	if err := appendTouristClaimPaidEvent(ctx, tx, view, money.String(), paying, at); err != nil {
+	if err := appendTouristClaimPaidEvent(ctx, tx, view, money.String(), in.paying, in.at); err != nil {
 		return err
 	}
 	return writeOperatorReimbursementHistory(ctx, tx, writer, HistoryChange{
@@ -250,7 +257,7 @@ func confirmReimbursedClaim(ctx context.Context, tx pgx.Tx, pack *countrypack.Pa
 			Outcome: audit.OutcomeSuccess, PreviousState: before.State, NextState: after.State,
 			ChangedFields: []string{fieldState, operatorReimbursementPurpose},
 			Purpose:       operatorReimbursementPurpose, BasisReference: pack.Edition,
-			Channel: audit.ChannelService, CorrelationReference: reimbursement.Reference,
+			Channel: audit.ChannelService, CorrelationReference: in.reimbursement.Reference,
 		},
 		Before: before, After: after,
 	})

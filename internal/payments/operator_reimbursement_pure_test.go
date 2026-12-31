@@ -14,15 +14,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+type normalizeOperatorRequestCase struct {
+	name       string
+	req        CreateOperatorReimbursementRequest
+	wantClaims []string
+	wantIssue  string
+	pointer    string
+}
+
 func TestNormalizeOperatorReimbursementRequest(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name       string
-		req        CreateOperatorReimbursementRequest
-		wantClaims []string
-		wantIssue  string
-		pointer    string
-	}{
+	for _, tc := range []normalizeOperatorRequestCase{
 		{
 			name: "trims account and claims",
 			req: CreateOperatorReimbursementRequest{
@@ -63,21 +65,26 @@ func TestNormalizeOperatorReimbursementRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, issues := normalizeOperatorReimbursementRequest(tc.req)
-			if tc.wantClaims != nil && !equalStrings(got.Claims, tc.wantClaims) {
-				t.Errorf("claims = %v, want %v", got.Claims, tc.wantClaims)
-			}
-			if tc.pointer == "" {
-				if len(issues) != 0 {
-					t.Fatalf("unexpected issues %v", issues)
-				}
-				return
-			}
-			if len(issues) != 1 || issues[0].Pointer != tc.pointer ||
-				issues[0].Reason != tc.wantIssue {
-				t.Fatalf("issues = %+v, want %s %s", issues, tc.pointer, tc.wantIssue)
-			}
+			assertNormalizeOperatorReimbursement(t, tc)
 		})
+	}
+}
+
+func assertNormalizeOperatorReimbursement(t *testing.T, tc normalizeOperatorRequestCase) {
+	t.Helper()
+	got, issues := normalizeOperatorReimbursementRequest(tc.req)
+	if tc.wantClaims != nil && !equalStrings(got.Claims, tc.wantClaims) {
+		t.Errorf("claims = %v, want %v", got.Claims, tc.wantClaims)
+	}
+	if tc.pointer == "" {
+		if len(issues) != 0 {
+			t.Fatalf("unexpected issues %v", issues)
+		}
+		return
+	}
+	if len(issues) != 1 || issues[0].Pointer != tc.pointer ||
+		issues[0].Reason != tc.wantIssue {
+		t.Fatalf("issues = %+v, want %s %s", issues, tc.pointer, tc.wantIssue)
 	}
 }
 

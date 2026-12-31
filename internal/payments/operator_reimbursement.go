@@ -109,7 +109,7 @@ func operatorClaimPointer(index int) string {
 	return operatorReimbursementClaimsPointer + "/" + strconv.Itoa(index)
 }
 
-func operatorReimbursementNotClaimOperator(pointer string, detail string) error {
+func operatorReimbursementNotClaimOperator(pointer, detail string) error {
 	return domain.NewForbidden(domain.ReasonNotClaimOperator, pointer, detail)
 }
 
