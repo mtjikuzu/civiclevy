@@ -329,7 +329,9 @@ func payoutInstructionReferenceCount(refund, tourist, reimbursement, deposit str
 
 func payoutInstructionStateKnown(state string) bool {
 	return state == PayoutInstructionStateQueued || state == PayoutInstructionStateWithdrawn ||
-		state == PayoutInstructionStateSent || state == PayoutInstructionStateSettled
+		state == PayoutInstructionStateSent || state == PayoutInstructionStateSettled ||
+		state == PayoutInstructionStateFailed || state == PayoutInstructionStateRecalled ||
+		state == PayoutInstructionStateUnclaimed
 }
 
 func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
@@ -345,18 +347,6 @@ func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
 		return domain.ErrUnavailable
 	}
 	return nil
-}
-
-func payoutInstructionStateKnown(state string) bool {
-	switch state {
-	case PayoutInstructionStateQueued, PayoutInstructionStateWithdrawn,
-		PayoutInstructionStateSent, PayoutInstructionStateSettled,
-		PayoutInstructionStateFailed, PayoutInstructionStateRecalled,
-		PayoutInstructionStateUnclaimed:
-		return true
-	default:
-		return false
-	}
 }
 
 func payoutBatchStateKnown(state string) bool {
