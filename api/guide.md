@@ -498,6 +498,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `batch_already_released`
 - `digest_mismatch`
 - `status_file_already_loaded`
+- `payout_already_settled`
 - `backfill_incomplete`
 - `journal_lock_active`
 - `statement_already_loaded`
@@ -909,6 +910,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payout-batches/{batch}/signature` | `post_api_v1_payout_batches_batch_signature` |
 | POST | `/api/v1/payout-batches/{batch}/cancellation` | `post_api_v1_payout_batches_batch_cancellation` |
 | POST | `/api/v1/payout-status-files` | `post_api_v1_payout_status_files` |
+| POST | `/api/v1/payout-instructions/{instruction}/outcome` | `post_api_v1_payout_instructions_instruction_outcome` |
 | POST | `/api/v1/refund-circuit-breakers` | `post_api_v1_refund_circuit_breakers` |
 | GET | `/api/v1/refund-circuit-breakers` | `get_api_v1_refund_circuit_breakers` |
 | POST | `/api/v1/refund-circuit-breakers/{breaker}/lift` | `post_api_v1_refund_circuit_breakers_breaker_lift` |
@@ -2275,10 +2277,35 @@ moves its `sent` instruction to `settled` and publishes `refund_disbursed` for
 the instruction payable amount; a batch with some instructions settled reads
 `part_settled` and one with every instruction settled reads `settled`. Once
 Accounting confirms the payout with `refund_settled`, the claim moves from
-`queued` to `paid`. A status report created before the latest applied report
-for the batch, or one that would move an instruction backwards, is stored with
-`applied` false and changes nothing. A caller without the release payout role
-receives `403` with `role_missing`.
+`queued` to `paid`. A rejected transaction moves its `sent` instruction to
+`failed` and sends `refund_failed` to Accounting with the bank reason; a
+repeated rejection changes nothing and sends no second instruction. A status
+report created before the latest applied report for the batch, or one that
+would move an instruction backwards, is stored with `applied` false and
+changes nothing. A caller without the release payout role receives `403` with
+`role_missing`.
+
+### Payout outcomes
+
+A treasury officer with `release_payout` records an officer's outcome for one
+payout instruction with `POST /api/v1/payout-instructions/{instruction}/outcome`.
+The instruction is named by its `end_to_end_id`. The body carries `outcome` and
+an optional bank `reason`. `failed` moves a `sent` instruction to `failed` and
+sends `refund_failed`. `unclaimed` moves a `settled` instruction to `unclaimed`
+and `written_back` moves one to `recalled`; both send `refund_recalled`. An
+unknown outcome returns `422` with `outcome_unknown` at `/outcome`. An
+instruction that already has an outcome, or cannot take the requested
+transition, returns `409` with `payout_already_settled`. An unknown instruction
+returns `404`; a caller without the release payout role receives `403` with
+`role_missing`.
+
+A returned debit on the refund paying account moves its settled refund
+instruction to `recalled` and sends `refund_recalled` with the bank return
+reason. When Accounting answers `refund_returned`, the claim moves from
+`queued` or `paid` to `returned`, its payout account moves to `suspended` with
+the recorded bank reason, and Payments publishes `refund_returned_notified`.
+A new claim to the suspended account is refused with `409 account_suspended`.
+A returned claim is closed; paying again needs a new claim.
 
 ## Payout accounts
 

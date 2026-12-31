@@ -122,8 +122,14 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 	}
 	switch result.outcome {
 	case bankReturnOutcome:
-		if err := j.reportReturn(ctx, tx, cmd, account, line); err != nil {
+		recalled, err := j.recallReturn(ctx, tx, cmd, account, line)
+		if err != nil {
 			return "", err
+		}
+		if !recalled {
+			if err := j.reportReturn(ctx, tx, cmd, account, line); err != nil {
+				return "", err
+			}
 		}
 	case "":
 		var err error
@@ -141,6 +147,45 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 		result.reason, result.payment, j.service.pack.Edition, run.ID, now, line.Kind,
 		line.ReferenceText, line.CreditorReference)
 	return key, err
+}
+
+func (j *BankLineMatching) recallReturn(ctx context.Context, tx pgx.Tx,
+	cmd paymentCommand, account string, line StatementLine,
+) (bool, error) {
+	paying, err := payoutRefundBankAccount(j.service.pack)
+	if err != nil || account != paying {
+		return false, nil
+	}
+	references := []string{
+		strings.TrimSpace(line.OriginalEntryReference),
+		strings.TrimSpace(line.CreditorReference),
+		strings.TrimSpace(line.ReferenceText),
+	}
+	if structured, _ := line.reference(j.matcher, true); structured != "" {
+		references = append(references, structured)
+	}
+	before, found, err := firstSettledRefundInstruction(ctx, tx, references)
+	if err != nil || !found {
+		return false, err
+	}
+	batch, err := loadPayoutBatch(ctx, tx, before.BatchReference, false)
+	if err != nil {
+		return false, err
+	}
+	decision, err := normalizePayoutOutcome(PayoutOutcomeRecalled)
+	if err != nil {
+		return false, err
+	}
+	reason := strings.TrimSpace(line.ReturnReasonCode)
+	if reason == "" {
+		reason = PayoutOutcomeRecalled
+	}
+	_, err = applyPayoutInstructionDecision(ctx, payoutInstructionTransition{
+		tx: tx, batch: batch, before: before, decision: decision, reason: reason,
+		actor: cmd.actor, requestID: cmd.requestID, jobRun: cmd.jobRun, at: cmd.now,
+		writer: j.service.writer, pack: j.service.pack,
+	})
+	return err == nil, err
 }
 
 func (j *BankLineMatching) reportReturn(ctx context.Context, tx pgx.Tx,

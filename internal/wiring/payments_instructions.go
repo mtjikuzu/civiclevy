@@ -17,6 +17,7 @@ const (
 	paymentsInstructionDestinationID      = "payments"
 	paymentsRefundAuditDestinationID      = "payments-refund-audit"
 	paymentsRefundSettlementDestinationID = "payments-refund-settlement"
+	paymentsRefundReturnDestinationID     = "payments-refund-return"
 	paymentsLedgerOutcomeDestinationID    = "payments-ledger-outcomes"
 )
 
@@ -164,6 +165,23 @@ func paymentsRefundSettlementDestination(st *store.Store, c clock.Clock,
 		Subscriptions: []delivery.Subscription{{
 			Source:    accountingcontract.SourceName,
 			EventType: accountingcontract.EventType(paymentsmodule.RefundSettledAction),
+		}},
+		Grant: auth.Principal{Fields: []string{"*"}},
+		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {
+			return consumer.Consume(ctx, event)
+		}),
+	}
+}
+
+// paymentsRefundReturnDestination marks a claim returned and suspends its
+// payout account once Accounting returns the payout to credit.
+func paymentsRefundReturnDestination(st *store.Store, c clock.Clock) delivery.Destination {
+	consumer := paymentsmodule.NewRefundReturnConsumer(st, c)
+	return delivery.Destination{
+		ID: paymentsRefundReturnDestinationID,
+		Subscriptions: []delivery.Subscription{{
+			Source:    accountingcontract.SourceName,
+			EventType: accountingcontract.EventType(paymentsmodule.RefundReturnedAction),
 		}},
 		Grant: auth.Principal{Fields: []string{"*"}},
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {

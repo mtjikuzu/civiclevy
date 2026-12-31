@@ -88,6 +88,7 @@ info:
     - `batch_already_released`
     - `digest_mismatch`
     - `status_file_already_loaded`
+    - `payout_already_settled`
     - `till_already_open`
     - `cashier_has_open_till`
     - `till_not_open`
@@ -8188,7 +8189,7 @@ paths:
       operationId: post_api_v1_payout_status_files
       tags: [Payments]
       summary: Load a payout status file
-      description: A treasury officer with release_payout uploads a pain.002 payment status report for a released payout batch. The file is accepted as a multipart file part named file or as a raw XML body. Files are deduplicated by SHA-256 digest; loading the same file again answers 409 status_file_already_loaded and changes nothing. A malformed or unknown document answers 422 status_file_malformed at /file and a transaction naming an instruction the batch does not hold answers 422 end_to_end_unknown at /file. Statuses are applied in order of the bank creation instant. An accepted group moves a released batch to accepted. A settled transaction moves its sent instruction to settled and sends refund_disbursed for the instruction payable; a batch with some settled instructions is part_settled and one with all settled instructions is settled. A status file created before the latest applied status, or one that would move an instruction backwards, is stored with applied false and changes nothing. A caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout uploads a pain.002 payment status report for a released payout batch. The file is accepted as a multipart file part named file or as a raw XML body. Files are deduplicated by SHA-256 digest; loading the same file again answers 409 status_file_already_loaded and changes nothing. A malformed or unknown document answers 422 status_file_malformed at /file and a transaction naming an instruction the batch does not hold answers 422 end_to_end_unknown at /file. Statuses are applied in order of the bank creation instant. An accepted group moves a released batch to accepted. A settled transaction moves its sent instruction to settled and sends refund_disbursed for the instruction payable; a batch with some settled instructions is part_settled and one with all settled instructions is settled. A rejected transaction moves its sent instruction to failed and sends refund_failed with the bank reason without sending a second instruction for a repeated rejection. A status file created before the latest applied status, or one that would move an instruction backwards, is stored with applied false and changes nothing. A caller without the release payout role receives 403 role_missing.
       requestBody:
         required: true
         content:
@@ -8229,6 +8230,50 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-instructions/{instruction}/outcome:
+    post:
+      operationId: post_api_v1_payout_instructions_instruction_outcome
+      tags: [Payments]
+      summary: Record a payout instruction outcome
+      description: A treasury officer with release_payout records failed, unclaimed or written-back outcome for one payout instruction. The instruction is identified by its end_to_end_id. failed moves a sent instruction to failed and sends refund_failed; unclaimed moves a settled instruction to unclaimed; written_back moves a settled instruction to recalled and sends refund_recalled. Once Accounting answers refund_returned the claim moves to returned, the payout account is suspended with the recorded bank reason and refund_returned_notified is published. An unknown outcome answers 422 outcome_unknown at /outcome. An instruction that already has an outcome or cannot take the requested transition answers 409 payout_already_settled. An unknown instruction answers 404 and a caller without the release payout role receives 403 role_missing.
+      parameters:
+        - { name: instruction, in: path, required: true, schema: { type: string }, example: RFC-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout records a failed, recalled or unclaimed payout outcome.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayoutOutcomeRequest' }
+            example: {outcome: unclaimed, reason: AC04}
+      responses:
+        '200':
+          description: Recorded payout instruction
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutInstruction' }
+              example:
+                line_number: 1
+                claim_reference: RFC-1
+                payout_account_reference: payout-example
+                end_to_end_id: RFC-1
+                amount: '12500.00'
+                state: unclaimed
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
@@ -21277,7 +21322,7 @@ components:
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
         verification_reference: {type: string, description: Verification that pauses the claim.}
         pause_reason: {type: string, enum: [filing_hold]}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued, paid]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued, paid, returned]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: 'Reason for refusing the claim, reservation or approval.'}
         net_residual: {type: string, description: Amount left after Accounting applied the set-offs.}
@@ -21337,7 +21382,14 @@ components:
         payout_account_reference: {type: string}
         end_to_end_id: {type: string, description: End to end identifier derived from the claim reference.}
         amount: {type: string, description: Payable residual amount in the batch currency.}
-        state: {type: string, enum: [queued, withdrawn, sent, settled]}
+        state: {type: string, enum: [queued, withdrawn, sent, settled, failed, recalled, unclaimed]}
+    PayoutOutcomeRequest:
+      type: object
+      additionalProperties: false
+      required: [outcome]
+      properties:
+        outcome: {type: string, enum: [failed, unclaimed, written_back], description: Outcome recorded for the payout instruction.}
+        reason: {type: string, description: Bank reason recorded with the outcome.}
     PayoutStatusFile:
       type: object
       additionalProperties: false
@@ -21449,7 +21501,7 @@ components:
         payout_account_reference: {type: string}
         amount: {type: string, description: Claimed amount.}
         currency: {type: string}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued, paid]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued, paid, returned]}
         set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
         residual: {type: string, description: Claimed amount less the sum of set-offs.}
         interest: {type: string, description: Delay interest credited on the raised payable.}
@@ -22732,6 +22784,7 @@ components:
         - cash_cap_exceeded
         - claim_already_paid
         - status_file_already_loaded
+        - payout_already_settled
         - payment_reference_expired
         - order_closed
         - channel_not_in_effect

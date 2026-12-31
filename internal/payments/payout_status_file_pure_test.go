@@ -32,6 +32,16 @@ func TestPayoutStatusGroupAndTransactionCodes(t *testing.T) {
 			t.Errorf("transaction status %q settled", status)
 		}
 	}
+	for _, status := range []string{"RJCT", " rjct "} {
+		if !payoutStatusTransactionRejected(status) {
+			t.Errorf("transaction status %q not rejected", status)
+		}
+	}
+	for _, status := range []string{"PDNG", "ACSC", "ACCP", ""} {
+		if payoutStatusTransactionRejected(status) {
+			t.Errorf("transaction status %q rejected", status)
+		}
+	}
 }
 
 func TestPayoutBatchStatusAfterMovesForwardOnly(t *testing.T) {

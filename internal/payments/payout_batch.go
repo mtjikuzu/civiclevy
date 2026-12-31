@@ -55,6 +55,12 @@ const (
 	PayoutInstructionStateSent = "sent"
 	// PayoutInstructionStateSettled marks an instruction settled by the bank.
 	PayoutInstructionStateSettled = "settled"
+	// PayoutInstructionStateFailed marks an instruction the bank rejected.
+	PayoutInstructionStateFailed = "failed"
+	// PayoutInstructionStateRecalled marks a settled payout the bank recalled.
+	PayoutInstructionStateRecalled = "recalled"
+	// PayoutInstructionStateUnclaimed marks a settled payout left unclaimed.
+	PayoutInstructionStateUnclaimed = "unclaimed"
 
 	payoutBatchTargetKind            = "payout_batch"
 	payoutInstructionTargetKind      = "payout_instruction"
@@ -66,6 +72,9 @@ const (
 	payoutInstructionQueuedAction    = "payout_instruction_queued"
 	payoutInstructionGoneAction      = "payout_instruction_withdrawn"
 	payoutInstructionSentAction      = "payout_instruction_sent"
+	payoutInstructionFailedAction    = "payout_instruction_failed"
+	payoutInstructionRecalledAction  = "payout_instruction_recalled"
+	payoutInstructionUnclaimedAction = "payout_instruction_unclaimed"
 	payoutBatchRolesPointer          = "/roles"
 	payoutBatchStatePointer          = "/state"
 	payoutBatchWithdrawPointer       = "/prepared_by"
@@ -336,6 +345,18 @@ func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
 		return domain.ErrUnavailable
 	}
 	return nil
+}
+
+func payoutInstructionStateKnown(state string) bool {
+	switch state {
+	case PayoutInstructionStateQueued, PayoutInstructionStateWithdrawn,
+		PayoutInstructionStateSent, PayoutInstructionStateSettled,
+		PayoutInstructionStateFailed, PayoutInstructionStateRecalled,
+		PayoutInstructionStateUnclaimed:
+		return true
+	default:
+		return false
+	}
 }
 
 func payoutBatchStateKnown(state string) bool {

@@ -29,6 +29,7 @@ const (
 type payoutStatusTestLine struct {
 	endToEnd string
 	status   string
+	reason   string
 }
 
 func payoutStatusTestXML(messageID, originalID, created, group string,
@@ -41,10 +42,17 @@ func payoutStatusTestXML(messageID, originalID, created, group string,
 		`</GrpSts></OrgnlGrpInfAndSts><OrgnlPmtInfAndSts><OrgnlPmtInfId>` + originalID + `</OrgnlPmtInfId>`)
 	for _, line := range lines {
 		body.WriteString(`<TxInfAndSts><OrgnlEndToEndId>` + line.endToEnd + `</OrgnlEndToEndId><TxSts>` +
-			line.status + `</TxSts></TxInfAndSts>`)
+			line.status + `</TxSts>` + payoutStatusReasonXML(line.reason) + `</TxInfAndSts>`)
 	}
 	body.WriteString(`</OrgnlPmtInfAndSts></CstmrPmtStsRpt></Document>`)
 	return []byte(body.String())
+}
+
+func payoutStatusReasonXML(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return `<StsRsnInf><Rsn><Cd>` + reason + `</Cd></Rsn></StsRsnInf>`
 }
 
 func prepareReleasedTwoClaimBatch(t *testing.T) (payoutReleaseTestEnv, PayoutBatch) {

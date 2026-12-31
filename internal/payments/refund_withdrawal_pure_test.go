@@ -72,7 +72,8 @@ func TestRefundCloseDecisionByRole(t *testing.T) {
 			t.Errorf("%s decision = %s, want %s", tc.name, got, tc.want)
 		}
 	}
-	if refundClosed(refundSubmitted) || !refundClosed(RefundClaimStateWithdrawn) || !refundClosed(RefundClaimStateRejected) {
+	if refundClosed(refundSubmitted) || !refundClosed(RefundClaimStateWithdrawn) ||
+		!refundClosed(RefundClaimStateRejected) || !refundClosed(RefundClaimStateReturned) {
 		t.Fatal("closed state classification is wrong")
 	}
 }

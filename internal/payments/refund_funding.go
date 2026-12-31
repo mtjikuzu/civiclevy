@@ -19,6 +19,8 @@ const (
 	RefundClaimStateQueued = "queued"
 	// RefundClaimStatePaid marks a claim whose payout the ledger settled.
 	RefundClaimStatePaid = "paid"
+	// RefundClaimStateReturned marks a claim whose payout returned to credit.
+	RefundClaimStateReturned = "returned"
 
 	refundFundingTargetKind  = "refund_funding"
 	refundFundingPurpose     = "refund_funding"

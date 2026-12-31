@@ -260,19 +260,61 @@ type statusApplication struct {
 
 func (a *statusApplication) apply(ctx context.Context) error {
 	for _, item := range a.in.report.Transactions {
-		if err := a.settleTransaction(ctx, item); err != nil {
+		if err := a.applyTransaction(ctx, item); err != nil {
 			return err
 		}
 	}
 	return a.advanceBatch(ctx)
 }
 
+func (a *statusApplication) applyTransaction(ctx context.Context,
+	item iso20022.TransactionStatus,
+) error {
+	switch {
+	case payoutStatusTransactionSettled(item.Status):
+		return a.settleTransaction(ctx, item)
+	case payoutStatusTransactionRejected(item.Status):
+		return a.rejectTransaction(ctx, item)
+	default:
+		return nil
+	}
+}
+
+func (a *statusApplication) rejectTransaction(ctx context.Context,
+	item iso20022.TransactionStatus,
+) error {
+	index, ok := a.byEndToEnd[item.EndToEndID]
+	if !ok {
+		return payoutStatusFileIssue(domain.ReasonEndToEndUnknown)
+	}
+	before := a.instructions[index]
+	if before.State != PayoutInstructionStateSent {
+		return nil
+	}
+	decision, err := normalizePayoutOutcome(PayoutOutcomeFailed)
+	if err != nil {
+		return err
+	}
+	reason := strings.TrimSpace(item.Reason)
+	if reason == "" {
+		reason = PayoutOutcomeFailed
+	}
+	after, err := applyPayoutInstructionDecision(ctx, payoutInstructionTransition{
+		tx: a.tx, batch: a.batch, before: before, decision: decision, reason: reason,
+		actor: a.in.actor, requestID: a.in.requestID, at: a.now,
+		writer: a.svc.writer, pack: a.svc.pack,
+	})
+	if err != nil {
+		return err
+	}
+	a.instructions[index] = after
+	a.applied = true
+	return nil
+}
+
 func (a *statusApplication) settleTransaction(ctx context.Context,
 	item iso20022.TransactionStatus,
 ) error {
-	if !payoutStatusTransactionSettled(item.Status) {
-		return nil
-	}
 	index, ok := a.byEndToEnd[item.EndToEndID]
 	if !ok {
 		return payoutStatusFileIssue(domain.ReasonEndToEndUnknown)
