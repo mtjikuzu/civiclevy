@@ -243,8 +243,7 @@ func jp11StepReduce(t *testing.T, a *app, f jp11Fixture) jp11Fixture {
 func jp11StepAdjustmentRefused(t *testing.T, a *app, f jp11Fixture) {
 	t.Helper()
 	payload := acctest.New(t).OfficerRequest("", jp11AdjustmentMinor)
-	creditRef := "CRED-" + strings.TrimPrefix(f.creditRef, "CR-")
-	payload["lines"].([]acctest.Payload)[0]["credit_reference"] = creditRef
+	payload["lines"].([]acctest.Payload)[0]["credit_reference"] = f.creditRef
 	path := jp11Replace(accounting.AdjustmentsPath, jp11AccountPathParam, f.vatAccount)
 	const step = "adjustment draft"
 	draft := journeyDecodeResponse[accounting.Request](t, step,
