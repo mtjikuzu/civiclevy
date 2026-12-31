@@ -237,8 +237,13 @@ func TestPlanStateTransitionsFollowAllowedMoves(t *testing.T) {
 		{PlanStatePendingApproval, planActionWithdrawn, PlanStateWithdrawn},
 		{PlanStatePendingApproval, planActionApproved, PlanStateApproved},
 		{PlanStatePendingApproval, planActionRejected, PlanStateRejected},
+		{PlanStateApproved, planActionAwaitingDownPayment, PlanStateAwaitingDownPayment},
 		{PlanStateApproved, planActionActivating, PlanStateActivating},
 		{PlanStateApproved, planActionWithdrawn, ""},
+		{PlanStateAwaitingDownPayment, planActionDownPaymentCleared, PlanStateActivating},
+		{PlanStateAwaitingDownPayment, planActionLapsed, PlanStateLapsed},
+		{PlanStateAwaitingDownPayment, planActionWithdrawn, ""},
+		{PlanStateLapsed, planActionActivating, ""},
 		{PlanStateActivating, planActionActivated, PlanStateActive},
 		{PlanStateActivating, planActionFailed, PlanStateDraft},
 		{PlanStateActivating, planActionWithdrawn, ""},
@@ -336,17 +341,32 @@ func TestPlanPayloadsCarryVersionedContracts(t *testing.T) {
 		completed.Currency != plan.Currency {
 		t.Fatalf("completed payload = %+v", completed)
 	}
-	plan.CoveredLiabilities = []PlanCover{{LiabilityReference: "LI-1", Amount: "5000.00"}}
+	plan.CoveredLiabilities = []PlanCover{{LiabilityReference: "LI-1", Amount: "5000.00",
+		DownPayment: "1000.00"}}
 	plan.Schedule = []PlanInstalment{{Number: 1, DueDate: "2027-01-01",
-		Capital: "1000.00", Interest: "10.00"}}
-	activated := planActivatedPayload(plan)
-	if activated.Marker() == nil || activated.SchemaID != SchemaPlanActivated ||
+		Capital: "4000.00", Interest: "10.00"}}
+	activated, err := planActivatedPayload(plan, 2)
+	if err != nil || activated.Marker() == nil || activated.SchemaID != SchemaPlanActivated ||
 		activated.SchemaVersion != 1 || activated.PlanReference != plan.Reference ||
 		activated.AccountReference != plan.AccountReference ||
 		len(activated.CoveredLiabilities) != 1 ||
-		activated.CoveredLiabilities[0].Amount != "5000.00" ||
-		len(activated.Instalments) != 1 || activated.Instalments[0].Capital != "1000.00" {
-		t.Fatalf("activated payload = %+v", activated)
+		activated.CoveredLiabilities[0].Amount != "4000.00" ||
+		len(activated.Instalments) != 1 || activated.Instalments[0].Capital != "4000.00" {
+		t.Fatalf("activated payload = %+v, %v", activated, err)
+	}
+	plan.CoveredLiabilities[0].DownPayment = ""
+	blankDown, err := planActivatedPayload(plan, 2)
+	if err != nil || blankDown.CoveredLiabilities[0].Amount != "5000.00" {
+		t.Fatalf("blank down payment payload = %+v, %v", blankDown, err)
+	}
+	plan.CoveredLiabilities[0].Amount = "bad"
+	if _, err := planActivatedPayload(plan, 2); err == nil {
+		t.Fatal("malformed cover amount accepted")
+	}
+	plan.CoveredLiabilities[0].Amount = "5000.00"
+	plan.CoveredLiabilities[0].DownPayment = "6000.00"
+	if _, err := planActivatedPayload(plan, 2); err == nil {
+		t.Fatal("down payment above cover accepted")
 	}
 }
 

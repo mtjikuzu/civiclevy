@@ -621,6 +621,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `returns_outstanding`
 - `plan_already_active`
 - `plan_not_active`
+- `down_payment_not_cleared`
 - `prior_default`
 - `pass_state_refused`
 - `compulsory_registration_state_refused`
@@ -2323,11 +2324,18 @@ review and closes any open review.
 
 When approval leaves nothing to pay upfront the plan moves straight to
 `activating` and sends the pinned covered amounts and schedule to the ledger
-as `plan_activated`. The ledger answers `plan_booked` with one liability
-reference per instalment: the plan becomes `active` and keeps those
+as `plan_activated`. When a down payment is due the plan moves to
+`awaiting_down_payment` and Payments issues one exact composed order for the
+pinned shares, valid for the pack's down payment days. A plan read while it
+waits answers `409` `down_payment_not_cleared`. Once the order's payment has
+cleared and the ledger has allocated every part, the plan moves to `activating`
+and sends `plan_activated` with each covered amount less its down payment
+share. If the order expires unpaid the plan becomes `lapsed` and money already
+paid stays on the debts it paid. The ledger answers `plan_booked` with one
+liability reference per instalment: the plan becomes `active` and keeps those
 references in schedule order. If the ledger refuses activation, the plan
 returns to `draft` with `refusal_reason` set so a new simulation can be drawn
-up. A plan with a down payment due stays `approved` for that step.
+up and the down payment already paid stays on the debts it paid.
 
 The daily `plan_watch` job follows each booked instalment's settlement.
 It publishes `plan_instalment_reminder` for an unsettled instalment the pack's

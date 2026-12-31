@@ -1360,10 +1360,11 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	planStates := []string{
 		paymentsmodule.PlanStateDraft, paymentsmodule.PlanStatePendingApproval,
-		paymentsmodule.PlanStateApproved, paymentsmodule.PlanStateActivating,
-		paymentsmodule.PlanStateActive, paymentsmodule.PlanStateInGrace,
-		paymentsmodule.PlanStateTerminating,
+		paymentsmodule.PlanStateApproved, paymentsmodule.PlanStateAwaitingDownPayment,
+		paymentsmodule.PlanStateActivating, paymentsmodule.PlanStateActive,
+		paymentsmodule.PlanStateInGrace, paymentsmodule.PlanStateTerminating,
 		paymentsmodule.PlanStateCompleted, paymentsmodule.PlanStateTerminated,
+		paymentsmodule.PlanStateLapsed,
 		paymentsmodule.PlanStateRejected, paymentsmodule.PlanStateWithdrawn,
 	}
 	assertEnum(t, spec, "Plan", "state", planStates)

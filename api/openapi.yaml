@@ -229,6 +229,7 @@ info:
     - `returns_outstanding`
     - `plan_already_active`
     - `plan_not_active`
+    - `down_payment_not_cleared`
     - `prior_default`
     - `pass_state_refused`
     - `compulsory_registration_state_refused`
@@ -8769,7 +8770,7 @@ paths:
       operationId: get_api_v1_plans_plan
       tags: [Payments]
       summary: Read one plan
-      description: Returns one plan with its pinned covered liabilities, down payment shares, schedule, acceptance digest, acceptance evidence digest when an officer requested it, and state. The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may read the plan; another applicant receives 404. The protected read is audited.
+      description: Returns one plan with its pinned covered liabilities, down payment shares, schedule, acceptance digest, acceptance evidence digest when an officer requested it, and state. A plan waiting for its down payment answers 409 down_payment_not_cleared. The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may read the plan; another applicant receives 404. The protected read is audited.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -8826,7 +8827,7 @@ paths:
       operationId: post_api_v1_plans_plan_submission
       tags: [Payments]
       summary: Submit a draft plan
-      description: Submits a draft plan. Inside the pack's self-service band the system approves the plan, marks it approved by the system with no officer deciding, and publishes plan_approved with the full schedule as the contract; when nothing is due upfront it moves straight to activating and sends plan_activated. Outside the band, on the hardship track whatever the amount, and for a plan requested by an officer with acceptance evidence, the plan moves to pending_approval under a pinned banded review. A plan not in draft answers 409 invalid_state; an account plan already active answers 409 plan_already_active.
+      description: Submits a draft plan. Inside the pack's self-service band the system approves the plan, marks it approved by the system with no officer deciding, and publishes plan_approved with the full schedule as the contract; when nothing is due upfront it moves straight to activating and sends plan_activated. When a down payment is due it moves to awaiting_down_payment and issues one exact composed order for the pinned shares, valid for the pack's down payment days. Outside the band, on the hardship track whatever the amount, and for a plan requested by an officer with acceptance evidence, the plan moves to pending_approval under a pinned banded review. A plan not in draft answers 409 invalid_state; an account plan already active answers 409 plan_already_active.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -8893,7 +8894,7 @@ paths:
       operationId: post_api_v1_plans_plan_decision
       tags: [Payments]
       summary: Decide a plan awaiting banded review
-      description: Approves or rejects a plan awaiting banded review. The officer must hold the next role pinned by the review band, the officer or taxpayer who requested the plan receives 403 maker_is_approver, and a caller outside the role receives 403 role_not_in_band. Approval publishes plan_approved with the full schedule as the contract and, when nothing is due upfront, moves the plan to activating and sends plan_activated; a rejection requires a reason at /reason and publishes plan_rejected with that reason.
+      description: Approves or rejects a plan awaiting banded review. The officer must hold the next role pinned by the review band, the officer or taxpayer who requested the plan receives 403 maker_is_approver, and a caller outside the role receives 403 role_not_in_band. Approval publishes plan_approved with the full schedule as the contract; when nothing is due upfront it moves the plan to activating and sends plan_activated, and when a down payment is due it moves to awaiting_down_payment and issues one exact composed order for the pinned shares, valid for the pack's down payment days. A rejection requires a reason at /reason and publishes plan_rejected with that reason.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -20921,7 +20922,7 @@ components:
         accepted_terms: { type: boolean }
         acceptance_evidence_sha256: { type: string, description: Digest of the evidence of the taxpayer's acceptance when an officer requested the plan. }
         terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
-        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, terminating, completed, terminated, rejected, withdrawn] }
+        state: { type: string, enum: [draft, pending_approval, approved, awaiting_down_payment, activating, active, in_grace, terminating, completed, terminated, lapsed, rejected, withdrawn] }
         maker: { type: string }
         approved_by_system: { type: boolean }
         decided_by: { type: string }
@@ -20984,7 +20985,7 @@ components:
         accepted_terms: { type: boolean }
         acceptance_evidence_sha256: { type: string, description: Digest of the evidence of the taxpayer's acceptance when an officer requested the plan. }
         terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
-        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, terminating, completed, terminated, rejected, withdrawn] }
+        state: { type: string, enum: [draft, pending_approval, approved, awaiting_down_payment, activating, active, in_grace, terminating, completed, terminated, lapsed, rejected, withdrawn] }
         maker: { type: string }
         approved_by_system: { type: boolean }
         decided_by: { type: string }
@@ -21210,7 +21211,7 @@ components:
           description: Open amount at the pack scale keyed by component.
           additionalProperties: { type: string }
         due_date: { type: string, format: date }
-        plan_reference: { type: string, description: Plan reference for a plan order. }
+        plan_reference: { type: string, description: Plan reference for a plan order or the down payment order of a plan awaiting its down payment. }
         revenue_code: { type: string, description: Pack revenue code of a non-tax order. }
         payer_text: { type: string, description: Payer text recorded on a non-tax order. }
         period_start: { type: string, format: date, description: First day covered by an advance order. }
@@ -21786,6 +21787,7 @@ components:
         - returns_outstanding
         - plan_already_active
         - plan_not_active
+        - down_payment_not_cleared
         - prior_default
         - pass_state_refused
         - compulsory_registration_state_refused

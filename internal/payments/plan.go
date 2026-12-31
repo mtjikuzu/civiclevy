@@ -31,17 +31,19 @@ const (
 
 // Plan lifecycle states, decisions and event identifiers.
 const (
-	PlanStateDraft           = "draft"
-	PlanStatePendingApproval = "pending_approval"
-	PlanStateApproved        = "approved"
-	PlanStateActivating      = "activating"
-	PlanStateActive          = "active"
-	PlanStateInGrace         = "in_grace"
-	PlanStateTerminating     = "terminating"
-	PlanStateCompleted       = "completed"
-	PlanStateTerminated      = "terminated"
-	PlanStateRejected        = "rejected"
-	PlanStateWithdrawn       = "withdrawn"
+	PlanStateDraft               = "draft"
+	PlanStatePendingApproval     = "pending_approval"
+	PlanStateApproved            = "approved"
+	PlanStateAwaitingDownPayment = "awaiting_down_payment"
+	PlanStateActivating          = "activating"
+	PlanStateActive              = "active"
+	PlanStateInGrace             = "in_grace"
+	PlanStateTerminating         = "terminating"
+	PlanStateCompleted           = "completed"
+	PlanStateTerminated          = "terminated"
+	PlanStateLapsed              = "lapsed"
+	PlanStateRejected            = "rejected"
+	PlanStateWithdrawn           = "withdrawn"
 
 	PlanDecisionApprove = "approve"
 	PlanDecisionReject  = "reject"
@@ -114,18 +116,21 @@ const (
 	planReasonDecision            = "Choose approve or reject."
 	planEvidenceDetail            = "Supply the 64-digit hexadecimal SHA-256 hash of the taxpayer's acceptance evidence."
 
-	planActionRequested    = "plan_requested"
-	planActionSubmitted    = "plan_submitted"
-	planActionApproved     = "plan_approved"
-	planActionRejected     = "plan_rejected"
-	planActionWithdrawn    = "plan_withdrawn"
-	planActionVoted        = "plan_review_voted"
-	planActionActivating   = "plan_activating"
-	planActionActivated    = PlanActivatedAction
-	planActionFailed       = "plan_activation_refused"
-	planActionCompleted    = PlanCompletedAction
-	planActionInGrace      = PlanInGraceAction
-	planActionGraceCleared = "plan_grace_cleared"
+	planActionRequested           = "plan_requested"
+	planActionSubmitted           = "plan_submitted"
+	planActionApproved            = "plan_approved"
+	planActionRejected            = "plan_rejected"
+	planActionWithdrawn           = "plan_withdrawn"
+	planActionVoted               = "plan_review_voted"
+	planActionAwaitingDownPayment = "plan_awaiting_down_payment"
+	planActionActivating          = "plan_activating"
+	planActionDownPaymentCleared  = "plan_down_payment_cleared"
+	planActionActivated           = PlanActivatedAction
+	planActionFailed              = "plan_activation_refused"
+	planActionCompleted           = PlanCompletedAction
+	planActionInGrace             = PlanInGraceAction
+	planActionGraceCleared        = "plan_grace_cleared"
+	planActionLapsed              = "plan_lapsed"
 
 	planActionTerminating          = "plan_terminating"
 	planActionTerminated           = PlanTerminatedAction
@@ -467,14 +472,17 @@ type planTransition struct {
 }
 
 var planSimpleTransitions = map[string]planTransition{
-	planActionSubmitted:    {PlanStateDraft, PlanStatePendingApproval},
-	planActionApproved:     {PlanStatePendingApproval, PlanStateApproved},
-	planActionRejected:     {PlanStatePendingApproval, PlanStateRejected},
-	planActionActivating:   {PlanStateApproved, PlanStateActivating},
-	planActionActivated:    {PlanStateActivating, PlanStateActive},
-	planActionFailed:       {PlanStateActivating, PlanStateDraft},
-	planActionInGrace:      {PlanStateActive, PlanStateInGrace},
-	planActionGraceCleared: {PlanStateInGrace, PlanStateActive},
+	planActionSubmitted:           {PlanStateDraft, PlanStatePendingApproval},
+	planActionApproved:            {PlanStatePendingApproval, PlanStateApproved},
+	planActionRejected:            {PlanStatePendingApproval, PlanStateRejected},
+	planActionAwaitingDownPayment: {PlanStateApproved, PlanStateAwaitingDownPayment},
+	planActionActivating:          {PlanStateApproved, PlanStateActivating},
+	planActionDownPaymentCleared:  {PlanStateAwaitingDownPayment, PlanStateActivating},
+	planActionActivated:           {PlanStateActivating, PlanStateActive},
+	planActionFailed:              {PlanStateActivating, PlanStateDraft},
+	planActionInGrace:             {PlanStateActive, PlanStateInGrace},
+	planActionGraceCleared:        {PlanStateInGrace, PlanStateActive},
+	planActionLapsed:              {PlanStateAwaitingDownPayment, PlanStateLapsed},
 }
 
 func planStateTransition(state, action string) (string, error) {
@@ -555,15 +563,20 @@ func planCompletedPayload(plan Plan) PlanCompleted {
 }
 
 // planActivatedPayload announces the pinned debts and instalment schedule to
-// the ledger when a plan starts activation.
-func planActivatedPayload(plan Plan) *paymentcontract.PlanActivated {
+// the ledger when a plan starts activation. A covered liability's down payment
+// share has already been paid and is left out of the amount the plan re-books.
+func planActivatedPayload(plan Plan, scale int) (*paymentcontract.PlanActivated, error) {
 	in := &paymentcontract.PlanActivated{
 		PlanReference: plan.Reference, AccountReference: plan.AccountReference,
 	}
 	*in.Marker() = domain.VersionOne(SchemaPlanActivated)
 	for _, cover := range plan.CoveredLiabilities {
+		amount, err := planFinancedCoverAmount(plan.Currency, scale, cover)
+		if err != nil {
+			return nil, err
+		}
 		in.CoveredLiabilities = append(in.CoveredLiabilities, paymentcontract.LiabilityAmount{
-			LiabilityReference: cover.LiabilityReference, Amount: cover.Amount,
+			LiabilityReference: cover.LiabilityReference, Amount: amount,
 		})
 	}
 	for _, item := range plan.Schedule {
@@ -572,7 +585,28 @@ func planActivatedPayload(plan Plan) *paymentcontract.PlanActivated {
 			Capital: item.Capital, Interest: item.Interest,
 		})
 	}
-	return in
+	return in, nil
+}
+
+func planFinancedCoverAmount(currency string, scale int, cover PlanCover) (string, error) {
+	amountMinor, err := planMoneyMinor(cover.Amount, scale)
+	if err != nil {
+		return "", err
+	}
+	var downMinor int64
+	if strings.TrimSpace(cover.DownPayment) != "" {
+		if downMinor, err = planMoneyMinor(cover.DownPayment, scale); err != nil {
+			return "", err
+		}
+	}
+	if downMinor < 0 || downMinor > amountMinor {
+		return "", domain.NewError(domain.CodeInvalid, "plan cover down payment exceeds amount")
+	}
+	money, err := domain.NewMoney(currency, scale, amountMinor-downMinor)
+	if err != nil {
+		return "", err
+	}
+	return money.String(), nil
 }
 
 // planApplyActivationAnswer records the ledger's answer on a plan that is
