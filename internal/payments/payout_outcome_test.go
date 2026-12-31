@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 const (
@@ -452,17 +453,45 @@ func TestBankLineRecallMovesSettledPayoutToRecalled(t *testing.T) {
 	assertReturnConsumerOnce(t, env)
 }
 
-func TestMarkPayoutInstructionAnsweredReportsLookupErrors(t *testing.T) {
+func TestMarkPayoutInstructionAnsweredReportsLedgerErrors(t *testing.T) {
 	t.Parallel()
 	env := newPayoutBatchTestEnv(t, true)
+	err := env.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		payload := &paymentcontract.Refund{RefundReference: payoutBatchTestClaimOne}
+		*payload.Marker() = domain.VersionOne("RefundFailed")
+		_, err := AppendInstruction(ctx, tx, env.clock.Now(), InstructionRequest{
+			Message: refundFailedMessage, Reference: payoutBatchTestClaimOne, Payload: payload,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := env.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
+	err = env.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
 		return markPayoutInstructionAnswered(cancelled, tx, payoutBatchTestClaimOne, "cancelled",
 			env.clock.Now(), refundFailedMessage)
 	})
 	if err == nil {
 		t.Fatal("cancelled instruction lookup succeeded")
+	}
+	err = env.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `RESET ROLE;
+			CREATE FUNCTION payments.fail_answer_update() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				RAISE EXCEPTION 'injected answer update failure';
+			END $$;
+			CREATE TRIGGER fail_answer_update BEFORE UPDATE ON payments.instruction
+				FOR EACH ROW EXECUTE FUNCTION payments.fail_answer_update();
+			SET ROLE civiclevy_payments_runtime`); err != nil {
+			return err
+		}
+		return markPayoutInstructionAnswered(ctx, tx, payoutBatchTestClaimOne, "failing",
+			env.clock.Now(), refundFailedMessage)
+	})
+	if err == nil || !strings.Contains(err.Error(), "injected answer update failure") {
+		t.Fatalf("failed instruction update = %v", err)
 	}
 }
 
