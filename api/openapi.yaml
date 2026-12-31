@@ -10713,14 +10713,14 @@ paths:
       operationId: get_api_v1_unmatched_bank_lines
       tags: [Payments]
       summary: List unmatched bank credits awaiting suspense clearance
-      description: Returns up to 100 unresolved unmatched bank credits in value day, bank account and ledger line order. An unmatched credit becomes a cleared payment with no target so the ledger holds it in suspense; the queue only informs ledger officers, who allocate with the suspense clearance request. Each line carries its reason and suggestions ordered closest reference match first, then taxpayers whose number appears in the text, then open orders of the same amount. Lines whose known suggested orders or taxpayers belong to another office are absent for an officer of another office. Reasons include payment_reference_missing, payment_reference_invalid, payment_reference_expired, amount_not_allowed and channel_not_in_effect.
+      description: Returns up to 100 unresolved unmatched bank credits in value day, bank account and ledger line order. An unmatched credit becomes a cleared payment with no target so the ledger holds it in suspense; the queue informs ledger and payments officers, and allocation uses the ledger's suspense clearance request. Each line carries its reason and suggestions ordered closest reference match first, then taxpayers whose number appears in the text, then open orders of the same amount. Lines whose known suggested orders or taxpayers belong to another office are absent for an officer of another office. Reasons include payment_reference_missing, payment_reference_invalid, payment_reference_expired, amount_not_allowed and channel_not_in_effect.
       x-access-policy:
-        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer, payments_officer]
         ownership: none
         office: assigned
         separation_of_duties: false
         requires_principal: true
-        description: A ledger officer with an assigned office reads the unmatched bank line queue.
+        description: A ledger or payments officer with an assigned office reads the unmatched bank line queue.
       responses:
         '200':
           description: Unmatched bank lines with ordered suggestions

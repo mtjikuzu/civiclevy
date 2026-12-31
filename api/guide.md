@@ -2864,15 +2864,16 @@ when the order's amount rule refuses it, or `channel_not_in_effect` when the
 channel was not active on the bank value day.
 
 `GET /api/v1/unmatched-bank-lines` returns up to 100 unresolved lines oldest
-value day first to officers with `read_account` and an assigned office. The
-queue only informs ledger officers: allocation uses the ledger's suspense
-clearance request, which needs a maker and a second approving officer. Lines
-with a known suggested order or taxpayer in another office are absent for an
-officer outside that office. Each line carries its payment and suspense
-references and an ordered `suggestions` list: orders whose reference is equal
-or one character away from the remittance text first, then taxpayers whose TIN
-or reference appears in the text, then open orders of the same amount. A line
-leaves the queue once the ledger answers the payment with an account.
+value day first to officers with `read_account` or `manage_payments` and an
+assigned office. The queue informs ledger and payments officers, but allocation
+uses the ledger's suspense clearance request, which needs a maker and a second
+approving officer. Lines with a known suggested order or taxpayer in another
+office are absent for an officer outside that office. Each line carries its
+payment and suspense references and an ordered `suggestions` list: orders whose
+reference is equal or one character away from the remittance text first, then
+taxpayers whose TIN or reference appears in the text, then open orders of the
+same amount. A line leaves the queue once the ledger answers the payment with
+an account.
 
 A debit statement line carrying a return reason and the reference of an
 earlier entry is handled by the matching job. When the earlier entry belongs
