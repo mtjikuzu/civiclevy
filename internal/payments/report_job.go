@@ -152,6 +152,8 @@ func (r ReportBuild) reportRows(ctx context.Context, tx pgx.Tx,
 		return r.refundTurnaroundRows(ctx, tx, day)
 	case ReportKindElectronicShare:
 		return r.electronicShareRows(ctx, tx, day)
+	case ReportKindServiceCharter:
+		return r.serviceCharterRows(ctx, tx, day)
 	default:
 		return json.RawMessage(reportEmptyRows), nil
 	}

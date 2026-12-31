@@ -47,6 +47,7 @@ type electronicSharePayment struct {
 	Reference      string
 	Channel        string
 	BankAccount    string
+	Day            string
 	AmountMinor    int64
 	PartReferences []string
 }
