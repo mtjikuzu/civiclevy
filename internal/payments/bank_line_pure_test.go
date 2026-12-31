@@ -20,6 +20,7 @@ func TestBankCreditUsesOrderAmountRule(t *testing.T) {
 		{"short exact", OrderKindComposed, 50000, bankAmountNotAllowed},
 		{"excess exact", OrderKindNonTax, prefAmountMinor + 1, bankAmountNotAllowed},
 		{"partial", OrderKindLiability, 50000, ""},
+		{"liability overpayment", OrderKindLiability, prefAmountMinor + 1, ""},
 		{"full instalment", OrderKindPlan, prefAmountMinor, ""},
 		{"excess instalment", OrderKindPlan, prefAmountMinor + 1, bankAmountNotAllowed},
 		{"open", OrderKindAccount, prefAmountMinor + 1, ""},

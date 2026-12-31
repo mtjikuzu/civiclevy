@@ -56,8 +56,9 @@ func TestDailyMatchingResumesByAccountAfterLedgerFailure(t *testing.T) {
 	ctx := t.Context()
 	st := openHistoryStore(t)
 	pack, c := paymentTestPack(t)
-	insertClearTestOrder(t, st, clearTestOrderSpec{Reference: prefValidRef, Kind: OrderKindLiability,
-		Liability: "L-1", Registration: prefRegistration, Account: "A-1", TaxType: "vat", Currency: pack.Currency, AmountMinor: prefAmountMinor})
+	insertClearTestOrder(t, st, clearTestOrderSpec{Reference: prefValidRef, Kind: OrderKindPlan,
+		Liability: "L-1", Registration: prefRegistration, Account: "A-1", TaxType: "vat", Currency: pack.Currency,
+		PlanReference: "PLAN-1", AmountMinor: prefAmountMinor})
 	jobs, err := NewJobService(ctx, st, c)
 	if err != nil {
 		t.Fatal(err)
