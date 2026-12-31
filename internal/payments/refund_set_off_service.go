@@ -42,15 +42,22 @@ func (s refundClaims) answerApproval(ctx context.Context, tx pgx.Tx, a Instructi
 	if after.State == RefundClaimStateOffsetting {
 		return nil
 	}
-	return notifyRefundSetOff(ctx, tx, after, nil, at)
+	return s.notifyRefundSetOff(ctx, tx, after, nil, at)
 }
 
-func notifyRefundSetOff(ctx context.Context, tx pgx.Tx, claim RefundClaim, offsets []AgencyOffset, at time.Time) error {
+func (s refundClaims) notifyRefundSetOff(ctx context.Context, tx pgx.Tx,
+	claim RefundClaim, offsets []AgencyOffset, at time.Time,
+) error {
+	interest, err := s.refundNoticeInterest(ctx, tx, claim)
+	if err != nil {
+		return err
+	}
 	data, err := json.Marshal(RefundSetOffNotified{
 		PayloadSchema:  domain.VersionOne(SchemaRefundSetOffNotified),
 		ClaimReference: claim.Reference, TaxpayerReference: claim.TaxpayerReference,
 		RefundReference: claim.Reference, SetOffs: claim.SetOffs,
-		NetResidual: claim.NetResidual, VoucherNumber: claim.VoucherNumber, AgencyOffsets: offsets,
+		NetResidual: claim.NetResidual, Interest: interest,
+		VoucherNumber: claim.VoucherNumber, AgencyOffsets: offsets,
 	})
 	if err != nil {
 		return err
@@ -59,6 +66,35 @@ func notifyRefundSetOff(ctx context.Context, tx pgx.Tx, claim RefundClaim, offse
 		ID:   RefundSetOffNotifiedAction + ":" + claim.Reference,
 		Type: RefundSetOffNotifiedType, Subject: claim.Reference, Time: at, Data: data,
 	}, claim.Revision)
+}
+
+func (s refundClaims) refundNoticeInterest(ctx context.Context, tx pgx.Tx,
+	claim RefundClaim,
+) (string, error) {
+	if s.pack == nil {
+		return "", domain.ErrUnavailable
+	}
+	minor, found, err := latestRefundInterestCredit(ctx, tx, claim.Reference)
+	if err != nil {
+		return "", err
+	}
+	if !found && s.ledger != nil {
+		ledger, ledgerErr := s.ledger.RefundLedger(ctx, claim.Reference)
+		if ledgerErr != nil && !errors.Is(ledgerErr, domain.ErrNotFound) {
+			return "", ledgerErr
+		}
+		if ledger.Payable != nil && ledger.Payable.Interest != "" {
+			minor, err = s.pack.MoneyMinor(ledger.Payable.Interest)
+			if err != nil {
+				return "", domain.ErrUnavailable
+			}
+		}
+	}
+	money, err := domain.NewMoney(s.pack.Currency, s.pack.FractionalDigits, minor)
+	if err != nil {
+		return "", domain.ErrUnavailable
+	}
+	return money.String(), nil
 }
 
 func claimSetOffRefs(claim RefundClaim) []string {

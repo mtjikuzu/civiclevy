@@ -67,6 +67,9 @@ func lockInstruction(ctx context.Context, tx pgx.Tx, source, message, reference 
 }
 
 func lockAnsweredInstruction(ctx context.Context, tx pgx.Tx, answer InstructionAnswer) (instructionRecord, bool, error) {
+	if answer.Message == paymentcontract.RefundInterestAction {
+		return lockInterestInstruction(ctx, tx, answer)
+	}
 	key := answer.Reference
 	var err error
 	switch answer.Message {
@@ -77,6 +80,27 @@ func lockAnsweredInstruction(ctx context.Context, tx pgx.Tx, answer InstructionA
 	}
 	if err != nil {
 		return instructionRecord{}, false, err
+	}
+	return lockInstruction(ctx, tx, answer.Source, answer.Message, key)
+}
+
+// A refund interest instruction is keyed by claim and notice day, while the
+// ledger answer names only the claim. Prefer the original instruction key
+// echoed in the reply event id and fall back to the latest open notice.
+func lockInterestInstruction(ctx context.Context, tx pgx.Tx, answer InstructionAnswer) (instructionRecord, bool, error) {
+	key := answer.InstructionReference
+	if key == "" {
+		err := tx.QueryRow(ctx, `SELECT reference FROM `+instructionTable+`
+			WHERE source=$1 AND message=$2 AND state=$3
+			  AND (reference = $4 OR reference LIKE $4 || ':%')
+			ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+			answer.Source, answer.Message, InstructionStateSent, answer.Reference).Scan(&key)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return instructionRecord{}, false, nil
+		}
+		if err != nil {
+			return instructionRecord{}, false, err
+		}
 	}
 	return lockInstruction(ctx, tx, answer.Source, answer.Message, key)
 }

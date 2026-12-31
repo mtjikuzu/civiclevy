@@ -46,6 +46,7 @@ type payoutBatchClaimSeed struct {
 	Payout        string
 	AmountMinor   int64
 	ResidualMinor int64
+	CreatedAt     time.Time
 }
 
 func newPayoutBatchTestEnv(t *testing.T, verified bool) payoutBatchTestEnv {
@@ -89,6 +90,10 @@ func secondVerifiedPayoutAccount(t *testing.T, env payoutBatchTestEnv) PayoutAcc
 
 func seedPayoutBatchQueuedClaim(t *testing.T, env payoutBatchTestEnv, seed payoutBatchClaimSeed) {
 	t.Helper()
+	created := seed.CreatedAt
+	if created.IsZero() {
+		created = env.clock.Now().UTC()
+	}
 	_, err := env.store.Exec(t.Context(), `INSERT INTO payments.refund_claim
 		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
 		 fractional_digits,intake,state,refund_reference,requested_by,created_at,pack_version,
@@ -96,7 +101,7 @@ func seedPayoutBatchQueuedClaim(t *testing.T, env payoutBatchTestEnv, seed payou
 		VALUES ($1,$2,'ACC-PB','vat',$3,$4,$5,$6,'claim','queued',$1,$7,$8,$9,$10,$11)`,
 		seed.Reference, seed.Taxpayer, seed.Payout, seed.AmountMinor,
 		env.pack.Currency, env.pack.FractionalDigits, fundingTestPayer,
-		env.clock.Now().UTC(), env.pack.Edition, seed.ResidualMinor,
+		created, env.pack.Edition, seed.ResidualMinor,
 		payoutBatchTestVoucher+seed.Reference)
 	if err != nil {
 		t.Fatalf("insert queued claim %s: %v", seed.Reference, err)
@@ -703,7 +708,7 @@ func TestPayoutBatchStoreAndPrepareErrorsPropagate(t *testing.T) {
 		t.Fatalf("withdraw instructions = %v", err)
 	}
 	env := newPayoutBatchTestEnv(t, true)
-	if _, err := env.svc.prepareTx(ctx, riskFailTx{queryRowErr: sentinel},
+	if _, _, err := env.svc.prepareTx(ctx, riskFailTx{queryRowErr: sentinel},
 		fundingOfficer(payoutBatchTestActor), "req", []string{payoutBatchTestClaimOne}); !errors.Is(err, sentinel) {
 		t.Fatalf("prepare tx lock = %v", err)
 	}

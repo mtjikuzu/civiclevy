@@ -83,6 +83,8 @@ const (
 	payoutBatchClaimField            = "claim_reference"
 	payoutBatchAmountField           = "amount"
 	payoutBatchEndToEndField         = "end_to_end_id"
+	payoutRefundDisbursedAction      = "refund_disbursed"
+	payoutInterestPendingDetail      = "Wait for the ledger to answer the final refund interest before preparing the batch."
 )
 
 // PayoutBatchRequest lists queued refund claims to place in a payout batch.
@@ -172,18 +174,36 @@ func payoutBatchClaimReady(pack *countrypack.Pack, claim RefundClaim) bool {
 		claim.residualMinor != nil && *claim.residualMinor > 0
 }
 
-func payoutBatchTotal(pack *countrypack.Pack, claims []RefundClaim) (int64, error) {
+func payoutBatchTotal(pack *countrypack.Pack, claims []RefundClaim,
+	amounts ...map[string]int64,
+) (int64, error) {
 	if pack == nil || len(claims) == 0 {
 		return 0, domain.ErrUnavailable
 	}
 	total := int64(0)
 	for _, claim := range claims {
-		if !payoutBatchClaimReady(pack, claim) || *claim.residualMinor > math.MaxInt64-total {
+		amount, err := payoutBatchAmount(claim, amounts...)
+		if !payoutBatchClaimReady(pack, claim) || err != nil || amount > math.MaxInt64-total {
 			return 0, domain.ErrUnavailable
 		}
-		total += *claim.residualMinor
+		total += amount
 	}
 	return total, nil
+}
+
+func payoutBatchAmount(claim RefundClaim, overlays ...map[string]int64) (int64, error) {
+	if len(overlays) > 0 && overlays[0] != nil {
+		if amount, ok := overlays[0][claim.Reference]; ok {
+			if amount <= 0 {
+				return 0, domain.ErrUnavailable
+			}
+			return amount, nil
+		}
+	}
+	if claim.residualMinor == nil || *claim.residualMinor <= 0 {
+		return 0, domain.ErrUnavailable
+	}
+	return *claim.residualMinor, nil
 }
 
 func payoutInstructionEndToEndID(claimReference string) (string, error) {

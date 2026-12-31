@@ -111,46 +111,76 @@ func (s *PayoutBatchService) Prepare(ctx context.Context, actor auth.Principal,
 		return PayoutBatch{}, err
 	}
 	var out PayoutBatch
+	var pending bool
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.prepareTx(ctx, tx, actor, requestID, refs)
+		view, waiting, err := s.prepareTx(ctx, tx, actor, requestID, refs)
 		if err != nil {
 			return err
 		}
-		out = view
+		out, pending = view, waiting
 		return nil
 	})
 	if err != nil {
 		return PayoutBatch{}, err
+	}
+	if pending {
+		return PayoutBatch{}, payoutInterestPendingError()
 	}
 	return out, nil
 }
 
 func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, refs []string,
-) (PayoutBatch, error) {
+) (PayoutBatch, bool, error) {
 	ordered, err := s.loadPreparedClaims(ctx, tx, refs)
 	if err != nil {
-		return PayoutBatch{}, err
+		return PayoutBatch{}, false, err
 	}
 	if err := guardPayoutBatchClaims(ctx, tx, refs); err != nil {
-		return PayoutBatch{}, err
+		return PayoutBatch{}, false, err
 	}
 	accounts, err := s.lockPayoutAccounts(ctx, tx, ordered)
 	if err != nil {
-		return PayoutBatch{}, err
+		return PayoutBatch{}, false, err
 	}
-	totalMinor, err := payoutBatchTotal(s.pack, ordered)
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	amounts, pending, err := s.resolvePayoutAmounts(ctx, tx, ordered, now)
+	if err != nil || pending {
+		return PayoutBatch{}, pending, err
+	}
+	view, err := s.storePreparedBatch(ctx, tx, preparedPayoutBatch{
+		actor: actor, requestID: requestID, claims: ordered, accounts: accounts,
+		amounts: amounts, now: now,
+	})
+	if err != nil {
+		return PayoutBatch{}, false, err
+	}
+	return view, false, nil
+}
+
+type preparedPayoutBatch struct {
+	actor     auth.Principal
+	requestID string
+	claims    []RefundClaim
+	accounts  []storedPayoutAccount
+	amounts   map[string]int64
+	now       time.Time
+}
+
+func (s *PayoutBatchService) storePreparedBatch(ctx context.Context, tx pgx.Tx,
+	plan preparedPayoutBatch,
+) (PayoutBatch, error) {
+	totalMinor, err := payoutBatchTotal(s.pack, plan.claims, plan.amounts)
 	if err != nil {
 		return PayoutBatch{}, err
 	}
-	tooLarge, err := payoutBatchExceedsLimits(s.pack, len(ordered), totalMinor)
+	tooLarge, err := payoutBatchExceedsLimits(s.pack, len(plan.claims), totalMinor)
 	if err != nil {
 		return PayoutBatch{}, err
 	}
 	if tooLarge {
 		return PayoutBatch{}, payoutBatchTooLargeError()
 	}
-	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	reference, err := nextPayoutBatchReference(ctx, tx)
 	if err != nil {
 		return PayoutBatch{}, err
@@ -158,13 +188,13 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 	row := storedPayoutBatch{
 		Reference: reference, State: PayoutBatchStatePrepared, Currency: s.pack.Currency,
 		FractionalDigits: s.pack.FractionalDigits, TotalMinor: totalMinor,
-		PreparedBy: string(actor.ID), PreparedAt: now, Revision: 1,
+		PreparedBy: string(plan.actor.ID), PreparedAt: plan.now, Revision: 1,
 	}
-	instructions, err := buildPayoutInstructions(row, ordered, now)
+	instructions, err := buildPayoutInstructions(row, plan.claims, plan.now, plan.amounts)
 	if err != nil {
 		return PayoutBatch{}, err
 	}
-	row, err = s.freezePayoutFile(tx, row, instructions, accounts)
+	row, err = s.freezePayoutFile(tx, row, instructions, plan.accounts)
 	if err != nil {
 		return PayoutBatch{}, err
 	}
@@ -174,11 +204,14 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 	if err := insertPayoutInstructions(ctx, tx, instructions); err != nil {
 		return PayoutBatch{}, err
 	}
+	if err := s.sendRefundDisbursed(ctx, tx, plan.claims, plan.amounts, plan.now); err != nil {
+		return PayoutBatch{}, err
+	}
 	view, err := payoutBatchView(row, instructions)
 	if err != nil {
 		return PayoutBatch{}, err
 	}
-	if err := s.writePreparedHistory(ctx, tx, actor, requestID, view); err != nil {
+	if err := s.writePreparedHistory(ctx, tx, plan.actor, plan.requestID, view); err != nil {
 		return PayoutBatch{}, err
 	}
 	return view, nil
@@ -260,7 +293,7 @@ func claimPointer(index int) string {
 const payoutBatchClaimsPointer = "/claims"
 
 func buildPayoutInstructions(row storedPayoutBatch, claims []RefundClaim,
-	now time.Time,
+	now time.Time, amounts ...map[string]int64,
 ) ([]storedPayoutInstruction, error) {
 	out := make([]storedPayoutInstruction, 0, len(claims))
 	for i, claim := range claims {
@@ -268,10 +301,14 @@ func buildPayoutInstructions(row storedPayoutBatch, claims []RefundClaim,
 		if err != nil {
 			return nil, err
 		}
+		amount, err := payoutBatchAmount(claim, amounts...)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, storedPayoutInstruction{
 			BatchReference: row.Reference, LineNumber: i + 1,
 			ClaimReference: claim.Reference, PayoutAccountReference: claim.PayoutAccountReference,
-			EndToEndID: endToEndID, AmountMinor: *claim.residualMinor,
+			EndToEndID: endToEndID, AmountMinor: amount,
 			State: PayoutInstructionStateQueued, CreatedAt: now,
 		})
 	}

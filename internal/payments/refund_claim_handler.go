@@ -89,6 +89,10 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 	mux.Handle(RefundClaimsPath, s.guard(http.MethodPost, access, s.create), httproute.POST(access))
 	mux.Handle(RefundClaimPath, s.guard(http.MethodGet, access, s.get), httproute.GET(access))
 	mux.Handle(TaxpayerRefundClaimsPath, s.guard(http.MethodGet, listAccess, s.list), httproute.GET(listAccess))
+	statementAccess := s.statementAccess(pack)
+	mux.Handle(RefundInterestStatementsPath,
+		s.guard(http.MethodGet, statementAccess, s.interestStatementResponse),
+		httproute.GET(statementAccess))
 	mux.Handle(RefundRiskScorePath, s.guardRiskScore(s.getRiskScore), httproute.GET(refundRiskScoreAccess))
 	mux.Handle(RefundClaimWithdrawalPath, s.guardWithdrawal(withdrawalAccess, s.withdraw), httproute.POST(withdrawalAccess))
 	mux.Handle(RefundClaimRecommendationPath, s.commandGuard(s.handleRecommend),
