@@ -224,7 +224,7 @@ channels:
       refund_returned_notified:
         summary: Payments returned a failed, recalled or unclaimed payout to taxpayer credit. The subject is the claim reference.
         x-actions: [refund_returned_notified]
-        payload: {$ref: '#/components/schemas/RefundReturnedNotified'
+        payload: {$ref: '#/components/schemas/RefundReturnedNotified'}
   payment_instructions:
     address: payments.instructions
     x-source: urn:civiclevy:payments
@@ -409,7 +409,7 @@ components:
             - {$ref: '#/components/schemas/PayoutAccountRequired'}
             - {$ref: '#/components/schemas/RefundSetOffNotified'}
             - {$ref: '#/components/schemas/RefundSettledNotified'}
-            - {$ref: '#/components/schemas/RefundReturnedNotified'
+            - {$ref: '#/components/schemas/RefundReturnedNotified'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
