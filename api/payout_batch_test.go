@@ -62,6 +62,35 @@ func TestPayoutBatchAPIPreparesFromResidualAndRefusesSecondBatch(t *testing.T) {
 	assertPayoutBatchStorage(t, env, 1, 1, 1)
 }
 
+func TestPayoutBatchAPIListShowsCountsControlSumsAndStates(t *testing.T) {
+	t.Parallel()
+	env, payout := newRefundFundingEnv(t)
+	empty := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
+		"", http.StatusOK)
+	if strings.TrimSpace(empty) != "[]" {
+		t.Fatalf("empty payout batch list = %s", empty)
+	}
+	seedAPIQueuedClaim(t, env, payout)
+	created := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
+		`{"claims":["`+payoutBatchAPIQueuedClaim+`"]}`, http.StatusCreated)
+	var batch paymentsmodule.PayoutBatch
+	if err := json.Unmarshal([]byte(created), &batch); err != nil {
+		t.Fatal(err)
+	}
+	listed := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
+		"", http.StatusOK)
+	var batches []paymentsmodule.PayoutBatchSummary
+	if err := json.Unmarshal([]byte(listed), &batches); err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 1 || batches[0].Reference != batch.Reference ||
+		batches[0].State != paymentsmodule.PayoutBatchStatePrepared ||
+		batches[0].InstructionCount != 1 || batches[0].ControlSum != payoutBatchAPITotal ||
+		batches[0].Total != payoutBatchAPITotal {
+		t.Fatalf("payout batch list = %+v", batches)
+	}
+}
+
 func assertCreatedPayoutBatch(t *testing.T, batch paymentsmodule.PayoutBatch, payout string) {
 	t.Helper()
 	if !strings.HasPrefix(batch.Reference, "PBT-") ||

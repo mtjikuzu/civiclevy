@@ -564,7 +564,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_refund_claims_claim_information_requests_number_response",
 		"post_api_v1_refund_claims_claim_verification_outcome", "post_api_v1_refund_claims_claim_lane_override",
 		"post_api_v1_refund_fundings", "get_api_v1_refund_fundings",
-		"post_api_v1_payout_batches", "get_api_v1_payout_batches_batch",
+		"post_api_v1_payout_batches", "get_api_v1_payout_batches", "get_api_v1_payout_batches_batch",
 		"post_api_v1_payout_batches_batch_withdrawal",
 		"get_api_v1_payout_batches_batch_file",
 		"post_api_v1_payout_batches_batch_signature",
@@ -773,6 +773,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PayoutBatch":                       reflect.TypeOf(paymentsmodule.PayoutBatch{}),
 		"OperatorReimbursement":             reflect.TypeOf(paymentsmodule.OperatorReimbursement{}),
 		"OperatorReimbursementClaim":        reflect.TypeOf(paymentsmodule.OperatorReimbursementClaim{}),
+		"PayoutBatchSummary":                reflect.TypeOf(paymentsmodule.PayoutBatchSummary{}),
 		"PayoutInstruction":                 reflect.TypeOf(paymentsmodule.PayoutInstruction{}),
 		"PayoutStatusFile":                  reflect.TypeOf(paymentsmodule.PayoutStatusFile{}),
 		"CircuitBreaker":                    reflect.TypeOf(paymentsmodule.CircuitBreaker{}),
@@ -1301,6 +1302,12 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.RefundDecisionReturnForInformation,
 	})
 	assertEnum(t, spec, "PayoutBatch", "state", []string{
+		paymentsmodule.PayoutBatchStatePrepared, paymentsmodule.PayoutBatchStateWithdrawn,
+		paymentsmodule.PayoutBatchStateReleased, paymentsmodule.PayoutBatchStateCancelled,
+		paymentsmodule.PayoutBatchStateAccepted, paymentsmodule.PayoutBatchStatePartSettled,
+		paymentsmodule.PayoutBatchStateSettled,
+	})
+	assertEnum(t, spec, "PayoutBatchSummary", "state", []string{
 		paymentsmodule.PayoutBatchStatePrepared, paymentsmodule.PayoutBatchStateWithdrawn,
 		paymentsmodule.PayoutBatchStateReleased, paymentsmodule.PayoutBatchStateCancelled,
 		paymentsmodule.PayoutBatchStateAccepted, paymentsmodule.PayoutBatchStatePartSettled,

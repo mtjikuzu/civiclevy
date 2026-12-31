@@ -17,13 +17,29 @@ const (
 	// PaymentNoticeSource is the CloudEvents source of Payments notice events.
 	PaymentNoticeSource     = "urn:civiclevy:payments"
 	paymentNoticeTypePrefix = "io.civiclevy.payments."
-	paymentReceiptedSchema  = "PaymentReceipted"
+
+	paymentReceiptedSchema      = "PaymentReceipted"
+	refundSetOffNotifiedSchema  = "RefundSetOffNotified"
+	refundSettledNotifiedSchema = "RefundSettledNotified"
+	paymentReturnNotifiedSchema = "PaymentReturnNotified"
+	noticeFieldClaimReference   = "claim_reference"
+	noticeFieldPaymentReference = "payment_reference"
+	noticeFieldRefundReference  = "refund_reference"
+	noticeFieldApprovedAmount   = "approved_amount"
+	noticeFieldNetResidual      = "net_residual"
+	noticeFieldInterest         = "interest"
+	noticeFieldVoucherNumber    = "voucher_number"
+	noticeFieldAmountPaid       = "amount_paid"
+	noticeFieldClass            = "class"
+	noticeFieldSourceParty      = "source_party"
 )
 
 // IsPaymentNoticeFamily identifies pack templates served by Payments events.
 func IsPaymentNoticeFamily(action string) bool {
 	switch action {
-	case countrypack.NoticePaymentReceipted, countrypack.NoticePayoutAccountChanged, countrypack.NoticePayoutAccountRequired:
+	case countrypack.NoticePaymentReceipted, countrypack.NoticePayoutAccountChanged,
+		countrypack.NoticePayoutAccountRequired, countrypack.NoticeRefundSetOffNotified,
+		countrypack.NoticeRefundSettledNotified, countrypack.NoticePaymentReturnNotified:
 		return true
 	default:
 		return false
@@ -56,6 +72,9 @@ func (r *NoticeReceiver) ReceivePaymentNotice(ctx context.Context, destination s
 	if err != nil {
 		return err
 	}
+	if input.id == "" {
+		return nil
+	}
 	return r.receive(ctx, destination, input)
 }
 
@@ -79,6 +98,12 @@ func (r *NoticeReceiver) paymentNoticeInput(event delivery.Event) (noticeInput, 
 		return payoutRequiredNotice(event)
 	case countrypack.NoticePayoutAccountChanged:
 		return payoutChangeNotice(event)
+	case countrypack.NoticeRefundSetOffNotified:
+		return paymentRefundSetOffNotice(event)
+	case countrypack.NoticeRefundSettledNotified:
+		return paymentRefundSettledNotice(event)
+	case countrypack.NoticePaymentReturnNotified:
+		return paymentReturnNotice(event)
 	}
 	return r.paymentReceiptedInput(event, action)
 }
@@ -108,7 +133,7 @@ func (r *NoticeReceiver) paymentReceiptedInput(event delivery.Event, family stri
 		fields: map[string]string{
 			noticeReferenceField:        receipt,
 			noticeFieldReceiptReference: receipt,
-			"payment_reference":         data.PaymentReference,
+			noticeFieldPaymentReference: data.PaymentReference,
 			"account_reference":         data.AccountReference,
 			"verification_url":          verificationURL,
 			"amount":                    data.Amount,
@@ -166,5 +191,127 @@ func payoutChangeNotice(event delivery.Event) (noticeInput, error) {
 		family: countrypack.NoticePayoutAccountChanged, taxpayerReference: data.Taxpayer,
 		contactCutoff: &data.RegisteredAt,
 		fields:        map[string]string{noticeReferenceField: data.Account},
+	}, nil
+}
+
+type refundSetOffNoticePayload struct {
+	domain.PayloadSchema
+	ClaimReference    string `json:"claim_reference"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+	RefundReference   string `json:"refund_reference"`
+	NetResidual       string `json:"net_residual"`
+	Interest          string `json:"interest"`
+	VoucherNumber     string `json:"voucher_number"`
+}
+
+func paymentRefundSetOffNotice(event delivery.Event) (noticeInput, error) {
+	var data refundSetOffNoticePayload
+	if json.Unmarshal(event.Data, &data) != nil ||
+		data.PayloadSchema != domain.VersionOne(refundSetOffNotifiedSchema) {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	claim := strings.TrimSpace(data.ClaimReference)
+	taxpayer := strings.TrimSpace(data.TaxpayerReference)
+	refund := strings.TrimSpace(data.RefundReference)
+	residual := strings.TrimSpace(data.NetResidual)
+	interest := strings.TrimSpace(data.Interest)
+	voucher := strings.TrimSpace(data.VoucherNumber)
+	if claim == "" || claim != event.Subject || taxpayer == "" || refund == "" ||
+		residual == "" || interest == "" || voucher == "" {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	return noticeInput{
+		id: event.ID, subject: event.Subject, eventType: event.Type, time: event.Time.UTC(),
+		family: countrypack.NoticeRefundSetOffNotified, taxpayerReference: taxpayer,
+		fields: map[string]string{
+			noticeReferenceField:       claim,
+			noticeFieldClaimReference:  claim,
+			noticeFieldRefundReference: refund,
+			noticeFieldNetResidual:     residual,
+			noticeFieldInterest:        interest,
+			noticeFieldVoucherNumber:   voucher,
+		},
+	}, nil
+}
+
+type refundSettledNoticePayload struct {
+	domain.PayloadSchema
+	ClaimReference    string `json:"claim_reference"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+	RefundReference   string `json:"refund_reference"`
+	ApprovedAmount    string `json:"approved_amount"`
+	Interest          string `json:"interest"`
+	AmountPaid        string `json:"amount_paid"`
+}
+
+func paymentRefundSettledNotice(event delivery.Event) (noticeInput, error) {
+	var data refundSettledNoticePayload
+	if json.Unmarshal(event.Data, &data) != nil ||
+		data.PayloadSchema != domain.VersionOne(refundSettledNotifiedSchema) {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	claim := strings.TrimSpace(data.ClaimReference)
+	taxpayer := strings.TrimSpace(data.TaxpayerReference)
+	refund := strings.TrimSpace(data.RefundReference)
+	approved := strings.TrimSpace(data.ApprovedAmount)
+	interest := strings.TrimSpace(data.Interest)
+	paid := strings.TrimSpace(data.AmountPaid)
+	if claim == "" || claim != event.Subject || taxpayer == "" || refund == "" ||
+		approved == "" || interest == "" || paid == "" {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	return noticeInput{
+		id: event.ID, subject: event.Subject, eventType: event.Type, time: event.Time.UTC(),
+		family: countrypack.NoticeRefundSettledNotified, taxpayerReference: taxpayer,
+		fields: map[string]string{
+			noticeReferenceField:       claim,
+			noticeFieldClaimReference:  claim,
+			noticeFieldRefundReference: refund,
+			noticeFieldApprovedAmount:  approved,
+			noticeFieldInterest:        interest,
+			noticeFieldAmountPaid:      paid,
+		},
+	}, nil
+}
+
+type paymentReturnNoticePayload struct {
+	domain.PayloadSchema
+	PaymentReference      string `json:"payment_reference"`
+	Class                 string `json:"class"`
+	SourceParty           string `json:"source_party"`
+	TaxpayerReference     string `json:"taxpayer_reference"`
+	RegistrationReference string `json:"registration_reference"`
+	AccountReference      string `json:"account_reference"`
+}
+
+func paymentReturnNotice(event delivery.Event) (noticeInput, error) {
+	var data paymentReturnNoticePayload
+	if json.Unmarshal(event.Data, &data) != nil ||
+		data.PayloadSchema != domain.VersionOne(paymentReturnNotifiedSchema) {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	payment := strings.TrimSpace(data.PaymentReference)
+	class := strings.TrimSpace(data.Class)
+	source := strings.TrimSpace(data.SourceParty)
+	taxpayer := strings.TrimSpace(data.TaxpayerReference)
+	registration := strings.TrimSpace(data.RegistrationReference)
+	if payment == "" || payment != event.Subject || class == "" || source == "" {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	if taxpayer == "" && registration == "" {
+		// A return can be recorded before an owner is known; only notified
+		// returns with an owner produce a notice.
+		return noticeInput{}, nil
+	}
+	return noticeInput{
+		id: event.ID, subject: event.Subject, eventType: event.Type, time: event.Time.UTC(),
+		family: countrypack.NoticePaymentReturnNotified, taxpayerReference: taxpayer,
+		registrationReference: registration,
+		fields: map[string]string{
+			noticeReferenceField:        payment,
+			noticeFieldPaymentReference: payment,
+			noticeFieldClass:            class,
+			noticeFieldSourceParty:      source,
+		},
 	}, nil
 }

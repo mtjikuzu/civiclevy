@@ -50,6 +50,7 @@ var paymentsOutboxActions = map[string]struct{}{
 	paymentsmodule.PaymentOrderIssuedAction:     {},
 	paymentsmodule.PayoutAccountChangedAction:   {},
 	paymentsmodule.RefundSetOffNotifiedAction:   {},
+	paymentsmodule.RefundSettledNotifiedAction:  {},
 	paymentsmodule.RefundClaimDecidedAction:     {},
 	paymentsmodule.RefundAuditSampledAction:     {},
 	paymentsmodule.PayoutAccountRequiredAction:  {},

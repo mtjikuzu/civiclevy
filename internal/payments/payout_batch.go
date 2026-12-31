@@ -118,6 +118,19 @@ type PayoutInstruction struct {
 	State                          string `json:"state"`
 }
 
+// PayoutBatchSummary lists one payout batch with its totals and state.
+type PayoutBatchSummary struct {
+	Reference        string             `json:"reference"`
+	State            string             `json:"state"`
+	Currency         string             `json:"currency"`
+	Total            string             `json:"total"`
+	InstructionCount int                `json:"instruction_count"`
+	ControlSum       string             `json:"control_sum"`
+	PreparedBy       domain.PrincipalID `json:"prepared_by"`
+	PreparedAt       time.Time          `json:"prepared_at"`
+	Revision         int                `json:"revision"`
+}
+
 // PayoutBatch is a prepared, withdrawn, released or cancelled batch with one
 // instruction per claim.
 type PayoutBatch struct {
@@ -404,6 +417,26 @@ func payoutInstructionViews(row storedPayoutBatch,
 		sum += item.AmountMinor
 	}
 	return items, sum, nil
+}
+
+func payoutBatchSummaryView(row storedPayoutBatch) (PayoutBatchSummary, error) {
+	if err := payoutBatchRowValid(row, row.InstructionCount); err != nil {
+		return PayoutBatchSummary{}, err
+	}
+	total, err := domain.NewMoney(row.Currency, row.FractionalDigits, row.TotalMinor)
+	if err != nil {
+		return PayoutBatchSummary{}, domain.ErrUnavailable
+	}
+	control, err := domain.NewMoney(row.Currency, row.FractionalDigits, row.ControlSumMinor)
+	if err != nil {
+		return PayoutBatchSummary{}, domain.ErrUnavailable
+	}
+	return PayoutBatchSummary{
+		Reference: row.Reference, State: row.State, Currency: row.Currency,
+		Total: total.String(), InstructionCount: row.InstructionCount,
+		ControlSum: control.String(), PreparedBy: domain.PrincipalID(row.PreparedBy),
+		PreparedAt: row.PreparedAt.UTC().Truncate(time.Microsecond), Revision: row.Revision,
+	}, nil
 }
 
 func payoutBatchView(row storedPayoutBatch, instructions []storedPayoutInstruction) (PayoutBatch, error) {

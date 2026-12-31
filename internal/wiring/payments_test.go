@@ -43,6 +43,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, pack := wiringPack(t)
+	seedAccountingOwner(t, registry, c.Now())
 	start := func(mode string) (*Services, http.Handler) {
 		t.Helper()
 		env := map[string]string{"CIVICLEVY_PAYMENTS_MODE": mode}
@@ -443,18 +444,18 @@ func seedWiringQueuedClaimForSettlement(t *testing.T, st *store.Store, pack *cou
 		(reference,taxpayer,holder_name,account_identifier_cipher,account_identifier_index,
 		 account_identifier_last_four,account_identifier_length,state,step_up_reference,
 		 pack_version,revision,created_at,updated_at)
-		VALUES ('PAYOUT-WIRING-STATUS','taxpayer-wiring-status','Wiring Taxpayer',$1,
-		 'wiring-status-index','0001',4,'verified','step-up-wiring',$2,1,$3,$3)`,
-		[]byte{1}, pack.Edition, now); err != nil {
+		VALUES ('PAYOUT-WIRING-STATUS',$1,'Wiring Taxpayer',$2,
+		 'wiring-status-index','0001',4,'verified','step-up-wiring',$3,1,$4,$4)`,
+		wiringTaxpayer, []byte{1}, pack.Edition, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Exec(t.Context(), `INSERT INTO payments.refund_claim
 		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
 		 fractional_digits,intake,state,refund_reference,requested_by,created_at,pack_version,
 		 net_residual_minor,voucher_number)
-		VALUES ('REF-41','taxpayer-wiring-status','ACC-WIRING-STATUS','vat','PAYOUT-WIRING-STATUS',
-		 300000,$1,$2,'claim','queued','REF-41','principal-owner',$3,$4,300000,'VOUCHER-REF-41')`,
-		pack.Currency, pack.FractionalDigits, now, pack.Edition); err != nil {
+		VALUES ('REF-41',$1,'ACC-WIRING-STATUS','vat','PAYOUT-WIRING-STATUS',
+		 300000,$2,$3,'claim','queued','REF-41','principal-owner',$4,$5,300000,'VOUCHER-REF-41')`,
+		wiringTaxpayer, pack.Currency, pack.FractionalDigits, now, pack.Edition); err != nil {
 		t.Fatal(err)
 	}
 }

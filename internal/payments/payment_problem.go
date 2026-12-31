@@ -409,14 +409,19 @@ func reopenPaymentOrders(ctx context.Context, tx pgx.Tx, writer *audit.Writer,
 	return nil
 }
 
+type returnNoticeOwner struct {
+	taxpayer, registration, account string
+}
+
 func publishPaymentReturnNotified(ctx context.Context, tx pgx.Tx, payment storedPayment,
-	problem paymentcontract.Problem, at time.Time,
+	problem paymentcontract.Problem, owner returnNoticeOwner, at time.Time,
 ) error {
 	eventID := paymentReturnNotifiedEventPrefix + payment.Reference
 	payload := PaymentReturnNotified{
 		SchemaID: SchemaPaymentReturnNotified, SchemaVersion: 1,
 		PaymentReference: payment.Reference, Class: problem.Class,
-		SourceParty: problem.SourceParty,
+		SourceParty: problem.SourceParty, TaxpayerReference: owner.taxpayer,
+		RegistrationReference: owner.registration, AccountReference: owner.account,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

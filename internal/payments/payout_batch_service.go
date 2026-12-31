@@ -494,6 +494,31 @@ func (s *PayoutBatchService) Get(ctx context.Context, actor auth.Principal,
 	return payoutBatchView(row, instructions)
 }
 
+// List returns payout batches in reverse preparation order with their totals
+// and states.
+func (s *PayoutBatchService) List(ctx context.Context, actor auth.Principal,
+) ([]PayoutBatchSummary, error) {
+	if err := s.available(); err != nil {
+		return nil, err
+	}
+	if err := s.authorize(actor); err != nil {
+		return nil, err
+	}
+	rows, err := listPayoutBatches(ctx, s.store)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PayoutBatchSummary, 0, len(rows))
+	for _, row := range rows {
+		view, err := payoutBatchSummaryView(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, view)
+	}
+	return out, nil
+}
+
 // File returns the frozen payment file bytes and metadata of one batch.
 func (s *PayoutBatchService) File(ctx context.Context, actor auth.Principal,
 	reference string,

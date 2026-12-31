@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
@@ -30,6 +31,9 @@ const (
 	ChequeDishonouredAction     = "cheque_dishonoured"
 	ChequeDishonouredType       = paymentcontract.TypePrefix + ChequeDishonouredAction
 	SchemaChequeDishonoured     = "ChequeDishonoured"
+	RefundSettledNotifiedAction = "refund_settled_notified"
+	RefundSettledNotifiedType   = paymentcontract.TypePrefix + RefundSettledNotifiedAction
+	SchemaRefundSettledNotified = "RefundSettledNotified"
 )
 
 // PayoutAccountRequired asks the owner to register a verified refund destination.
@@ -71,15 +75,35 @@ func (p PaymentReceipted) Subject() string { return p.ReceiptReference }
 // PaymentReturnNotified announces that every part of a cleared payment was
 // reversed after its returned entry and problem reports were verified.
 type PaymentReturnNotified struct {
-	SchemaID         string `json:"schema_id"`
-	SchemaVersion    int    `json:"schema_version"`
-	PaymentReference string `json:"payment_reference"`
-	Class            string `json:"class"`
-	SourceParty      string `json:"source_party"`
+	SchemaID              string `json:"schema_id"`
+	SchemaVersion         int    `json:"schema_version"`
+	PaymentReference      string `json:"payment_reference"`
+	Class                 string `json:"class"`
+	SourceParty           string `json:"source_party"`
+	TaxpayerReference     string `json:"taxpayer_reference,omitempty"`
+	RegistrationReference string `json:"registration_reference,omitempty"`
+	AccountReference      string `json:"account_reference,omitempty"`
 }
 
 // Subject orders return notices by payment reference.
 func (p PaymentReturnNotified) Subject() string { return p.PaymentReference }
+
+// RefundSettledNotified reconciles one paid refund claim: the approved amount
+// less each set-off plus credited interest equals the amount paid.
+type RefundSettledNotified struct {
+	domain.PayloadSchema
+	ClaimReference    string                            `json:"claim_reference"`
+	TaxpayerReference string                            `json:"taxpayer_reference"`
+	RefundReference   string                            `json:"refund_reference"`
+	ApprovedAmount    string                            `json:"approved_amount"`
+	SetOffs           []paymentcontract.LiabilityAmount `json:"set_offs"`
+	AgencyOffsets     []AgencyOffset                    `json:"agency_offsets,omitempty"`
+	Interest          string                            `json:"interest"`
+	AmountPaid        string                            `json:"amount_paid"`
+}
+
+// Subject orders settlement notices by claim reference.
+func (p RefundSettledNotified) Subject() string { return p.ClaimReference }
 
 // ChequeDishonoured announces that a bank returned a cheque unpaid with a pack reason.
 type ChequeDishonoured struct {

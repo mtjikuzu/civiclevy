@@ -770,6 +770,21 @@
         {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment receipt {receipt_reference} for {amount} {currency}, reference {payment_reference}. Verify: {verification_url}"}
       ]
     },
+    "refund_set_off_notified": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Refund {claim_reference} set-offs recorded. Net residual {net_residual}, interest {interest}, voucher {voucher_number}."}
+      ]
+    },
+    "refund_settled_notified": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Refund {claim_reference} was paid. Approved {approved_amount}, set-offs applied, interest {interest}, amount paid {amount_paid}."}
+      ]
+    },
+    "payment_return_notified": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment {payment_reference} was returned: {class}, reported by {source_party}."}
+      ]
+    },
     "statement_issued": {
       "templates": [
         {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Statement {reference} from {period_start} to {period_end} is available. Document digest {digest}."},

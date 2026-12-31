@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -77,6 +78,14 @@ func (c *RefundSettlementConsumer) apply(ctx context.Context, tx pgx.Tx,
 	after.State = RefundClaimStatePaid
 	after.Revision++
 	if err := updateRefundClaim(ctx, tx, after); err != nil {
+		return err
+	}
+	notice, err := refundSettlementNotice(ctx, tx, before)
+	if err != nil {
+		return err
+	}
+	at := c.clock.Now().UTC().Truncate(time.Microsecond)
+	if err := publishRefundSettledNotified(ctx, tx, after, notice, at); err != nil {
 		return err
 	}
 	record := audit.HistoryRecord{

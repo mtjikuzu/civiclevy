@@ -556,7 +556,9 @@ func TestPayoutStatusFileStoreAndEmitGuards(t *testing.T) {
 func TestRefundSettlementConsumerMarksQueuedClaimPaidOnce(t *testing.T) {
 	t.Parallel()
 	env := newPayoutBatchTestEnv(t, true)
-	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	claim := defaultPayoutBatchClaim(env)
+	claim.AmountMinor = claim.ResidualMinor
+	seedPayoutBatchQueuedClaim(t, env, claim)
 	consumer := NewRefundSettlementConsumer(env.store, env.clock)
 	if plain := NewRefundSettlementConsumer(env.store, nil); plain == nil || plain.clock == nil {
 		t.Fatal("consumer with nil clock did not get a real clock")

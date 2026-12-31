@@ -214,7 +214,29 @@ func (c *PaymentOutcomeConsumer) finishPaymentReversal(ctx context.Context, tx p
 	}); err != nil {
 		return err
 	}
-	return publishPaymentReturnNotified(ctx, tx, paymentRow, command.problem, at)
+	owner, err := c.returnNoticeOwner(ctx, tx, paymentRow)
+	if err != nil {
+		return err
+	}
+	return publishPaymentReturnNotified(ctx, tx, paymentRow, command.problem, owner, at)
+}
+
+func (c *PaymentOutcomeConsumer) returnNoticeOwner(ctx context.Context, tx pgx.Tx,
+	payment storedPayment,
+) (returnNoticeOwner, error) {
+	order, hasOrder, err := loadPaymentReceiptOrder(ctx, tx, payment.PaymentReference)
+	if err != nil {
+		return returnNoticeOwner{}, err
+	}
+	registration, account := receiptOwnerReferences(payment, order, hasOrder)
+	if registration == "" {
+		return returnNoticeOwner{}, nil
+	}
+	taxpayer, known := paymentReceiptIssuer{taxpayers: c.taxpayers}.receiptTaxpayer(ctx, registration)
+	if !known {
+		return returnNoticeOwner{}, nil
+	}
+	return returnNoticeOwner{taxpayer: taxpayer, registration: registration, account: account}, nil
 }
 
 func (c *PaymentOutcomeConsumer) applyProblemClosed(ctx context.Context, tx pgx.Tx,
