@@ -68,6 +68,19 @@ type PlanInstalment struct {
 	State              string `json:"state"`
 }
 
+// PlanPosition is what Payments needs to adopt one plan reference the ledger
+// already holds: the owning account's facts, the marker state and the whole
+// instalment list in schedule order.
+type PlanPosition struct {
+	AccountReference      string           `json:"account_reference"`
+	RegistrationReference string           `json:"registration_reference"`
+	TaxpayerReference     string           `json:"taxpayer_reference"`
+	TaxType               string           `json:"tax_type"`
+	Currency              string           `json:"currency"`
+	State                 string           `json:"state"`
+	Instalments           []PlanInstalment `json:"instalments"`
+}
+
 // PlanFactHold is a hold in force at the cutoff.
 type PlanFactHold struct {
 	HoldReference      string     `json:"hold_reference"`
@@ -130,6 +143,52 @@ func (q PlanFactsQuery) readInstalments(ctx context.Context, tx pgx.Tx, planRefe
 		return nil, err
 	}
 	return q.instalments(ctx, tx, 0, planReference)
+}
+
+// PlanPosition reads one plan reference's account facts, marker state and
+// whole instalment list in schedule order. A reference the ledger does not
+// hold is not found.
+func (q PlanFactsQuery) PlanPosition(ctx context.Context, planReference string) (PlanPosition, error) {
+	if q.Store == nil || q.Pack == nil || strings.TrimSpace(planReference) == "" {
+		return PlanPosition{}, ErrBalanceUnavailable
+	}
+	var result PlanPosition
+	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		result, err = q.readPosition(ctx, tx, planReference)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PlanPosition{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return PlanPosition{}, balanceFailure(err)
+	}
+	return result, nil
+}
+
+func (q PlanFactsQuery) readPosition(ctx context.Context, tx pgx.Tx,
+	planReference string,
+) (PlanPosition, error) {
+	if _, err := tx.Exec(ctx, balanceIsolation); err != nil {
+		return PlanPosition{}, err
+	}
+	if _, err := readBalanceSources(ctx, tx); err != nil {
+		return PlanPosition{}, err
+	}
+	var result PlanPosition
+	var accountID int64
+	err := tx.QueryRow(ctx, `SELECT a.id, a.account_reference, a.registration_reference,
+			a.taxpayer_reference, a.tax_type, a.currency, m.state
+		FROM plan_marker m JOIN taxpayer_account a ON a.id=m.account_id
+		WHERE m.plan_reference=$1`, planReference).Scan(
+		&accountID, &result.AccountReference, &result.RegistrationReference,
+		&result.TaxpayerReference, &result.TaxType, &result.Currency, &result.State)
+	if err != nil {
+		return PlanPosition{}, err
+	}
+	result.Instalments, err = q.instalments(ctx, tx, accountID, planReference)
+	return result, err
 }
 
 // ActivePlanInstalments reads the whole instalment list of one account's

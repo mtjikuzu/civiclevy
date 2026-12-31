@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
@@ -101,20 +102,29 @@ type SenderFamilyLedger interface {
 	WorkInFlight(ctx context.Context, source string) ([]WorkInFlightItem, error)
 }
 
+// SenderFamilyPlanLedger reads a plan reference the ledger already holds.
+type SenderFamilyPlanLedger interface {
+	PlanPosition(ctx context.Context, planReference string) (PlanPosition, error)
+}
+
 // SenderFamilyDeps are the dependencies for the sender family service.
 type SenderFamilyDeps struct {
-	Store  *Store
-	Clock  clock.Clock
-	Ledger SenderFamilyLedger
-	Writer *audit.Writer
+	Store      *Store
+	Clock      clock.Clock
+	Ledger     SenderFamilyLedger
+	PlanLedger SenderFamilyPlanLedger
+	Pack       *countrypack.Pack
+	Writer     *audit.Writer
 }
 
 // SenderFamilyService lists sender families and performs takeover and adoption.
 type SenderFamilyService struct {
-	store  *Store
-	clock  clock.Clock
-	ledger SenderFamilyLedger
-	writer *audit.Writer
+	store      *Store
+	clock      clock.Clock
+	ledger     SenderFamilyLedger
+	planLedger SenderFamilyPlanLedger
+	pack       *countrypack.Pack
+	writer     *audit.Writer
 }
 
 // NewSenderFamilyService builds the sender family service.
@@ -124,8 +134,14 @@ func NewSenderFamilyService(deps SenderFamilyDeps) *SenderFamilyService {
 		writer = audit.NewWriter(deps.Clock)
 	}
 	return &SenderFamilyService{
-		store: deps.Store, clock: deps.Clock, ledger: deps.Ledger, writer: writer,
+		store: deps.Store, clock: deps.Clock, ledger: deps.Ledger,
+		planLedger: deps.PlanLedger, pack: deps.Pack, writer: writer,
 	}
+}
+
+func (s *SenderFamilyService) planAdoptable(family string) bool {
+	return family != paymentcontract.FamilyPlan ||
+		(s.pack != nil && s.planLedger != nil && s.clock != nil)
 }
 
 func (s *SenderFamilyService) available(needLedger bool) error {
@@ -269,6 +285,9 @@ func (s *SenderFamilyService) Adopt(ctx context.Context, actor auth.Principal,
 	if !FamilyKnown(family) {
 		return SenderFamilyAdoption{}, domain.ErrNotFound
 	}
+	if !s.planAdoptable(family) {
+		return SenderFamilyAdoption{}, domain.ErrUnavailable
+	}
 	var result SenderFamilyAdoption
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
@@ -311,6 +330,11 @@ func (s *SenderFamilyService) adopt(ctx context.Context, tx pgx.Tx,
 		return SenderFamilyAdoption{}, domain.ErrUnavailable
 	}
 	if inserted {
+		if family == paymentcontract.FamilyPlan {
+			if err := s.adoptPlanInTx(ctx, tx, actor, requestID, reference); err != nil {
+				return SenderFamilyAdoption{}, err
+			}
+		}
 		if err := s.recordAdoption(ctx, tx, actor, requestID, stored); err != nil {
 			return SenderFamilyAdoption{}, err
 		}
@@ -385,7 +409,9 @@ func workInFlightBelongsToFamily(family, kind string) bool {
 	case paymentcontract.FamilyRefund:
 		return kind == paymentcontract.FamilyRefund
 	case paymentcontract.FamilyPlan:
-		return kind == paymentcontract.FamilyPlan
+		// Active plans are handed to the real module by adoption after the
+		// switch, so they do not refuse the plan family takeover.
+		return false
 	default:
 		return false
 	}

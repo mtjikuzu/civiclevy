@@ -99,6 +99,18 @@ type OpenLiabilityPage struct {
 	NextCursor  string          `json:"next_cursor,omitempty"`
 }
 
+// PlanPosition is one plan reference's ledger facts and whole instalment
+// list, used when Payments adopts a plan that the ledger already holds.
+type PlanPosition struct {
+	AccountReference      string               `json:"account_reference"`
+	RegistrationReference string               `json:"registration_reference"`
+	TaxpayerReference     string               `json:"taxpayer_reference"`
+	TaxType               string               `json:"tax_type"`
+	Currency              string               `json:"currency"`
+	State                 string               `json:"state"`
+	Instalments           []PlanInstalmentFact `json:"instalments"`
+}
+
 // PlanFacts is one account's position for a plan decision at a recording
 // cutoff. NotYetDue is assessed tax posted but not yet effective, and
 // PriorDefaults counts earlier plans that were unwound.

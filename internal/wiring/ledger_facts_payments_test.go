@@ -9,9 +9,47 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+func TestLedgerFactsPlanPositionReturnsMappedSchedule(t *testing.T) {
+	t.Parallel()
+	fixture, ledger, service, facts := openPaymentsLedgerFacts(t)
+	payload := fixture.Handoff("PLAN-POSITION", 50000)
+	setDueDates(payload, "2026-01-20")
+	postPaymentsLedgerHandoff(t, ledger, fixture, service, payload)
+	var account, liability string
+	if err := ledger.QueryRow(t.Context(), `SELECT account_reference FROM taxpayer_account
+		WHERE registration_reference=$1`, fixture.Registration).Scan(&account); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.QueryRow(t.Context(), `SELECT liability_reference FROM liability
+		WHERE origin='return'`).Scan(&liability); err != nil {
+		t.Fatal(err)
+	}
+	activations := accounting.PlanActivations{
+		Store: ledger, Pack: fixture.Pack, Clock: fixture.Clock,
+		PublishBooked: publishBooked, PublishUnwound: publishUnwound, PublishRefusal: publishRefusal,
+	}
+	instruction := &paymentcontract.PlanActivated{
+		PlanReference: "PLAN-WIRING", AccountReference: account,
+		CoveredLiabilities: []paymentcontract.LiabilityAmount{{LiabilityReference: liability, Amount: "500.00"}},
+		Instalments: []paymentcontract.Instalment{{Number: 1, DueDate: "2027-01-01",
+			Capital: "500.00", Interest: "0.00"}},
+	}
+	if err := activations.Activate(t.Context(), service, "evt-plan-wiring", instruction); err != nil {
+		t.Fatal(err)
+	}
+	position, err := facts.PlanPosition(t.Context(), "PLAN-WIRING")
+	if err != nil || position.State != "active" || position.AccountReference != account ||
+		position.RegistrationReference != fixture.Registration || position.TaxpayerReference != fixture.Taxpayer ||
+		position.Currency != fixture.Pack.Currency || len(position.Instalments) != 1 ||
+		position.Instalments[0].LiabilityReference == "" || position.Instalments[0].Amount != "500.00" {
+		t.Fatalf("plan position = %+v, %v", position, err)
+	}
+}
 
 func TestPaymentsLedgerFactMapping(t *testing.T) {
 	t.Parallel()
@@ -205,6 +243,27 @@ func TestPaymentsPlanFactsMapping(t *testing.T) {
 			paymentsPlanFacts(accounting.PlanFacts{AccountReference: "ACC-1"}),
 			payments.PlanFacts{AccountReference: "ACC-1",
 				Liabilities: []payments.PlanLiability{}, Holds: []payments.PlanHold{}},
+		},
+		{
+			"plan position",
+			paymentsPlanPosition(accounting.PlanPosition{
+				AccountReference: "ACC-1", RegistrationReference: "REG-1",
+				TaxpayerReference: "TP-1", TaxType: "vat", Currency: "example",
+				State: "active",
+				Instalments: []accounting.PlanInstalment{{
+					Number: 1, LiabilityReference: "LIA-1", DueDate: "2027-01-01",
+					Amount: "500.00", State: "open",
+				}},
+			}),
+			payments.PlanPosition{
+				AccountReference: "ACC-1", RegistrationReference: "REG-1",
+				TaxpayerReference: "TP-1", TaxType: "vat", Currency: "example",
+				State: "active",
+				Instalments: []payments.PlanInstalmentFact{{
+					Number: 1, LiabilityReference: "LIA-1", DueDate: "2027-01-01",
+					Amount: "500.00", State: "open",
+				}},
+			},
 		},
 		{
 			"open liabilities",

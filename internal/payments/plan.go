@@ -128,6 +128,7 @@ const (
 	planActionActivated           = PlanActivatedAction
 	planActionFailed              = "plan_activation_refused"
 	planActionCompleted           = PlanCompletedAction
+	planActionAdopted             = "plan_adopted"
 	planActionInGrace             = PlanInGraceAction
 	planActionGraceCleared        = "plan_grace_cleared"
 	planActionLapsed              = "plan_lapsed"

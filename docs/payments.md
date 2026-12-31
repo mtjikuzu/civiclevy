@@ -60,7 +60,8 @@ The steps for one family are:
    work in flight for the family, the takeover route answers `409
    work_in_flight` and lists the references. Settle or release that work before
    taking over. A family that is already `real` answers `409
-   family_already_real`.
+   family_already_real`. Active plan markers are the exception: the plan
+   family takes them over through adoption, described below.
 3. When no work is in flight, `POST
    /api/v1/payment-sender-families/{family}/takeover` locks the family's row
    exclusively and switches it to `real` in the same transaction. No message of
@@ -71,7 +72,35 @@ The steps for one family are:
    refuses a family that is still `simulated` with `409 family_not_switched`.
    Adoption wraps the supplied reference; it does not mint a new one.
 
-The per-family switch workflow is outside this note.
+### The plan family
+
+The `plan` family carries `plan_activated` and `plan_terminated`. Switching it
+to `real` hands the module every plan the simulated sender left in the ledger.
+Active plan markers do not refuse the takeover; adoption below carries each
+one into Payments.
+
+Adopting a plan reference does more than wrap it. Payments reads the ledger's
+plan position and its whole instalment list through the published plan facts
+query, in schedule order. When Payments has no plan record for that reference,
+it creates one from those facts: the account, registration, taxpayer, tax type
+and currency come from the ledger, and every instalment keeps its number, due
+day, liability reference and amount. An active ledger plan becomes `active`
+and keeps its booked liability references. A plan the ledger has already
+settled becomes `completed`. Adopting the same reference again returns the
+existing record and does not rewrite the plan. If Payments already holds a
+record for that reference, adoption brings its state and booked instalment
+references into line with the ledger without replacing the saved schedule.
+
+The real module then follows the plan in the ledger. A payment that targets
+the plan settles instalments in due order, and when the last instalment is
+paid the ledger marks its plan marker settled and publishes one
+`plan_settled`. The module consumes that event, moves the plan to `completed`
+once, records the completion history and publishes `plan_completed`.
+Redelivery of the settled event changes nothing.
+
+Once the family is `real`, the simulated route answers `403
+family_switched` and appends nothing for `plan_activated` and
+`plan_terminated`.
 
 ## Where to read next
 

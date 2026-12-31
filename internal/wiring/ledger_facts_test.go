@@ -108,6 +108,9 @@ func TestLedgerFactsPlanQueriesRejectUnavailableInput(t *testing.T) {
 	if _, err := facts.PlanInstalments(ctx, "PLAN-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
 		t.Fatalf("plan instalments without store = %v", err)
 	}
+	if _, err := facts.PlanPosition(ctx, "PLAN-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("plan position without store = %v", err)
+	}
 	if _, err := facts.ActivePlanInstalments(ctx, "ACC-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
 		t.Fatalf("active plan instalments without store = %v", err)
 	}
@@ -118,6 +121,9 @@ func TestLedgerFactsPlanQueriesRejectUnavailableInput(t *testing.T) {
 	}
 	if _, err := facts.PlanInstalments(cancelled, "PLAN-1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled plan instalments = %v", err)
+	}
+	if _, err := facts.PlanPosition(cancelled, "PLAN-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled plan position = %v", err)
 	}
 	if _, err := facts.ActivePlanInstalments(cancelled, "ACC-1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled active plan instalments = %v", err)
