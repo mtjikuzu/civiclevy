@@ -406,6 +406,17 @@ func serviceCharterReversals(ctx context.Context, ledger LedgerFacts,
 	if ledger == nil || len(entries) == 0 {
 		return reversed, nil
 	}
+	accountsByDay := serviceCharterAccountsByDay(entries)
+	for _, day := range sortedServiceCharterKeys(accountsByDay) {
+		if err := serviceCharterDayReversals(ctx, ledger, day,
+			accountsByDay[day], reversed); err != nil {
+			return nil, err
+		}
+	}
+	return reversed, nil
+}
+
+func serviceCharterAccountsByDay(entries []electronicSharePayment) map[string]map[string]bool {
 	accountsByDay := make(map[string]map[string]bool)
 	for _, entry := range entries {
 		if entry.Day == "" || entry.BankAccount == "" {
@@ -416,18 +427,22 @@ func serviceCharterReversals(ctx context.Context, ledger LedgerFacts,
 		}
 		accountsByDay[entry.Day][entry.BankAccount] = true
 	}
-	for _, day := range sortedServiceCharterKeys(accountsByDay) {
-		for _, account := range sortedServiceCharterKeys(accountsByDay[day]) {
-			err := collectReversedReceipts(ctx, ledger, day, account, reversed)
-			if errors.Is(err, domain.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
+	return accountsByDay
+}
+
+func serviceCharterDayReversals(ctx context.Context, ledger LedgerFacts, day string,
+	accounts map[string]bool, reversed map[string]bool,
+) error {
+	for _, account := range sortedServiceCharterKeys(accounts) {
+		err := collectReversedReceipts(ctx, ledger, day, account, reversed)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return reversed, nil
+	return nil
 }
 
 const serviceCharterInterestSQL = `WITH scoped AS (
