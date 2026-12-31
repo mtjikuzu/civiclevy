@@ -148,6 +148,8 @@ func (r ReportBuild) reportRows(ctx context.Context, tx pgx.Tx,
 		return r.arrearsAndPlansRows(ctx, tx)
 	case ReportKindRefundAgeing:
 		return r.refundAgeingRows(ctx, tx, day)
+	case ReportKindElectronicShare:
+		return r.electronicShareRows(ctx, tx, day)
 	default:
 		return json.RawMessage(reportEmptyRows), nil
 	}

@@ -2394,6 +2394,13 @@ band in `accounting.reports.refundAgeBands`. Each row carries the stage and
 Awaiting-funding, offsetting and queued claims use the net residual payable,
 while earlier stages use the claim amount.
 
+The `electronic_share` report lists cleared payments for its day by
+`channel_kind`, with the kind's `count` and `value` at the pack currency scale
+and its `share_count` and `share_value` of the day's cleared totals. Each row
+also carries `electronic`, the electronic share by count and value
+(`electronic_share_count` and `electronic_share_value`), which counts every
+channel kind except cash and cheque. Reversed payments are left out.
+
 ## Payments instructions
 
 Use `GET /api/v1/payment-instructions?state=sent` to list logged Payments
