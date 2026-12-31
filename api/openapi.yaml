@@ -135,6 +135,7 @@ info:
     - `refund_hold_active`
     - `credit_not_posted`
     - `breaker_active`
+    - `interest_pending`
     - `payout_account_unverified`
     - `payout_account_cooling_off`
     - `third_party_not_allowed`
@@ -7821,12 +7822,50 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-interest-statements:
+    get:
+      operationId: get_api_v1_refund_interest_statements
+      tags: [Payments]
+      summary: Read a taxpayer's yearly refund interest statement
+      description: Returns the refund delay interest paid to one taxpayer in a calendar year, with one line per refund and the total. Refunds are selected from the ledger's credited delay interest in the pack timezone. The owner, an agent with request_refund for the claim's tax type today, or a refund officer in the account's office may read the statement. Another applicant or an officer of another office receives 404. A missing taxpayer reference answers 422 taxpayer_reference_required at /taxpayer_reference and an invalid year answers 422 year_invalid at /year.
+      x-access-policy:
+        roles: [applicant, refund_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an agent with request_refund for the claim's tax type today, or a refund officer in the account's office may read the yearly refund interest statement.
+      parameters:
+        - { name: taxpayer_reference, in: query, required: true, schema: { type: string }, example: TP-EXAMPLE }
+        - { name: year, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 9999 }, example: 2026 }
+      responses:
+        '200':
+          description: Yearly statement of refund interest paid to the taxpayer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundInterestStatement' }
+              example:
+                taxpayer_reference: TP-EXAMPLE
+                year: 2026
+                currency: example
+                total_interest: '20.12'
+                refunds:
+                  - refund_reference: RFC-1
+                    interest: '17.12'
+                  - refund_reference: RFC-2
+                    interest: '3.00'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payout-batches:
     post:
       operationId: post_api_v1_payout_batches
       tags: [Payments]
       summary: Prepare a payout batch
-      description: A treasury officer with release_payout prepares a batch from queued refund claims. Each claim gets one queued instruction for its ledger payable with an end_to_end_id taken from the claim reference. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout prepares a batch from queued refund claims. Before storing the batch, each late claim receives its final refund_interest_due counted to the preparation day; while that answer is outstanding the request answers 409 interest_pending at /claims and stores no batch. Once credited, the claim instruction carries the payable from refund_interest_credited and the matching refund_disbursed instruction carries the same amount. Each claim gets one queued instruction with an end_to_end_id taken from the claim reference. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -21080,6 +21119,23 @@ components:
         account_reference: {type: string}
         amount: {type: string, description: Payable raised for the residual including credited interest.}
         state: {type: string, enum: [raised, settled, returned]}
+    RefundInterestStatement:
+      type: object
+      required: [taxpayer_reference, year, currency, total_interest, refunds]
+      properties:
+        taxpayer_reference: {type: string}
+        year: {type: integer, minimum: 1, maximum: 9999}
+        currency: {type: string}
+        total_interest: {type: string, description: Total refund delay interest paid in the year.}
+        refunds:
+          type: array
+          items: {$ref: '#/components/schemas/RefundInterestStatementLine'}
+    RefundInterestStatementLine:
+      type: object
+      required: [refund_reference, interest]
+      properties:
+        refund_reference: {type: string}
+        interest: {type: string, description: Refund delay interest paid in the year.}
     RefundClaimSummary:
       type: object
       required: [reference, taxpayer_reference, account_reference, tax_type, payout_account_reference, amount, currency, state, set_offs, residual, interest, age_days, created_at, revision]
@@ -22353,6 +22409,7 @@ components:
         - refund_hold_active
         - credit_not_posted
         - breaker_active
+        - interest_pending
         - payout_account_unverified
         - payout_account_cooling_off
         - third_party_not_allowed

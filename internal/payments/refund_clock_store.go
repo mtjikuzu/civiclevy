@@ -146,7 +146,8 @@ func refundInterestNoticeExists(ctx context.Context, tx pgx.Tx, claim, day strin
 func insertRefundInterestNotice(ctx context.Context, tx pgx.Tx, notice refundInterestNotice) error {
 	_, err := tx.Exec(ctx, `INSERT INTO `+refundInterestNoticeTable+`
 		(claim_reference, notice_day, days, instruction_id, recorded_at)
-		VALUES ($1, $2::date, $3, $4, $5)`,
+		VALUES ($1, $2::date, $3, $4, $5)
+		ON CONFLICT (claim_reference, notice_day) DO NOTHING`,
 		notice.claim, notice.day, notice.days, notice.instructionID,
 		notice.recordedAt.UTC().Truncate(time.Microsecond))
 	return err

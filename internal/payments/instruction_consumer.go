@@ -36,6 +36,10 @@ type InstructionAnswer struct {
 	NetResidual                   string
 	VoucherNumber                 string
 	AcceleratedAmount             string
+	DaysOfDelay                   int
+	InterestCredited              string
+	Payable                       string
+	InstructionReference          string
 	Standalone                    bool
 	Offsets                       []AgencyOffset
 }
@@ -93,6 +97,9 @@ func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer Instructio
 		return err
 	}
 	answer.Message, answer.instructionID = record.Message, record.ID
+	if answer.Message == paymentcontract.RefundInterestAction && answer.InstructionReference == "" {
+		answer.InstructionReference = record.Reference
+	}
 	handler := c.handlers[answer.Message]
 	if err := recordInstructionAnswer(ctx, tx, record, answer, now); err != nil || handler == nil {
 		return err
@@ -156,6 +163,8 @@ func decodeInstructionAnswer(event delivery.Event) (InstructionAnswer, bool, err
 		return decodePlanSettled(event)
 	case PlanUnwoundAction:
 		return decodePlanUnwound(event)
+	case accountingcontract.ActionRefundInterestCredited:
+		return decodeRefundInterestCredited(event)
 	case accountingcontract.ActionInstructionApplied:
 		return decodeAppliedAnswer(event)
 	case accountingcontract.ActionInstructionRefused:
@@ -225,7 +234,15 @@ func decodeRefusedAnswer(event delivery.Event) (InstructionAnswer, bool, error) 
 	return InstructionAnswer{
 		EventID: event.ID, Outcome: InstructionStateRefused, Source: payload.Source,
 		Message: payload.Message, Reference: payload.Reference, Reason: payload.Reason,
+		InstructionReference: refusedInstructionReference(event.ID, payload),
 	}, true, nil
+}
+
+func refusedInstructionReference(eventID string, payload refusedAnswerPayload) string {
+	if payload.Message != paymentcontract.RefundInterestAction {
+		return ""
+	}
+	return refundInterestInstructionReference(eventID, payload.Reference)
 }
 
 func checkAnswerSchema(schemaID string, version int, want string) error {

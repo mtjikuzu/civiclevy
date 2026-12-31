@@ -198,7 +198,7 @@ channels:
         x-actions: [refund_claim_decided]
         payload: {$ref: '#/components/schemas/RefundClaimDecided'}
       refund_set_off_notified:
-        summary: Payments recorded the debts cleared by Accounting and the amount left to fund.
+        summary: Payments recorded the debts cleared by Accounting, credited delay interest and the amount left to fund.
         x-actions: [refund_set_off_notified]
         payload: {$ref: '#/components/schemas/RefundSetOffNotified'}
   payment_instructions:
@@ -977,8 +977,8 @@ components:
         defaulted_on: {type: string, format: date}
     RefundSetOffNotified:
       type: object
-      description: The subject is the claim reference. Each debt appears once in ledger order. With no debts, set_offs is empty. Agency offsets follow tax debts in pack order. The residual is the final payable.
-      required: [schema_id, schema_version, claim_reference, taxpayer_reference, refund_reference, set_offs, net_residual, voucher_number]
+      description: The subject is the claim reference. Each debt appears once in ledger order. With no debts, set_offs is empty. Agency offsets follow tax debts in pack order. The residual and credited delay interest are separate lines of the payable.
+      required: [schema_id, schema_version, claim_reference, taxpayer_reference, refund_reference, set_offs, net_residual, interest, voucher_number]
       properties:
         schema_id: {type: string, const: RefundSetOffNotified}
         schema_version: {type: integer, const: 1}
@@ -987,6 +987,7 @@ components:
         refund_reference: {type: string, minLength: 1}
         set_offs: {type: array, items: {$ref: '#/components/schemas/LiabilityAmount'}}
         net_residual: {$ref: '#/components/schemas/InstructionAmount'}
+        interest: {$ref: '#/components/schemas/InstructionAmount'}
         voucher_number: {type: string, minLength: 1}
         agency_offsets: {type: array, items: {$ref: '#/components/schemas/AgencyOffset'}}
     RefundClaimDecided:

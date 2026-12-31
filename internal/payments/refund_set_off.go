@@ -29,6 +29,7 @@ type RefundSetOffNotified struct {
 	RefundReference   string                            `json:"refund_reference"`
 	SetOffs           []paymentcontract.LiabilityAmount `json:"set_offs"`
 	NetResidual       string                            `json:"net_residual"`
+	Interest          string                            `json:"interest"`
 	VoucherNumber     string                            `json:"voucher_number"`
 	AgencyOffsets     []AgencyOffset                    `json:"agency_offsets,omitempty"`
 }

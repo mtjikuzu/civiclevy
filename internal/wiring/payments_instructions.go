@@ -102,6 +102,10 @@ func paymentsInstructionDestination(deps paymentsInstructionDeps) delivery.Desti
 			},
 			{
 				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(accountingcontract.ActionRefundInterestCredited),
+			},
+			{
+				Source:    accountingcontract.SourceName,
 				EventType: accountingcontract.EventType(paymentsmodule.PlanBookedAction),
 			},
 			{

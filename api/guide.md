@@ -527,6 +527,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `refund_hold_active`
 - `credit_not_posted`
 - `breaker_active`
+- `interest_pending`
 - `payout_account_unverified`
 - `payout_account_cooling_off`
 - `third_party_not_allowed`
@@ -893,6 +894,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
 | POST | `/api/v1/refund-fundings` | `post_api_v1_refund_fundings` |
 | GET | `/api/v1/refund-fundings` | `get_api_v1_refund_fundings` |
+| GET | `/api/v1/refund-interest-statements` | `get_api_v1_refund_interest_statements` |
 | POST | `/api/v1/payout-batches` | `post_api_v1_payout_batches` |
 | GET | `/api/v1/payout-batches/{batch}` | `get_api_v1_payout_batches_batch` |
 | GET | `/api/v1/payout-batches/{batch}/file` | `get_api_v1_payout_batches_batch_file` |
@@ -2010,9 +2012,21 @@ Payments then publishes `refund_set_off_notified` with the tax breakdown,
 any `agency_offsets` (agency code, claim reference, amount and basis) and
 the remaining payable. A zero residual closes
 the claim as `settled_by_set_off` without a payout. Otherwise the claim
-enters `awaiting_funding`. If Accounting refuses the approval, the claim
-returns to `pending_approval` with a `refusal_reason`. An officer can
-recommend it again to start a fresh review.
+enters `awaiting_funding`. The notice carries `net_residual` for the residual
+and `interest` as its own line for delay interest credited to the payable. If
+Accounting refuses the approval, the claim returns to `pending_approval` with
+a `refusal_reason`. An officer can recommend it again to start a fresh review.
+
+Use `GET /api/v1/refund-interest-statements?taxpayer_reference=TP-EXAMPLE&year=2026`
+to read the yearly statement of refund interest paid to a taxpayer. The reply
+names the taxpayer, year, currency, `total_interest` and each refund's
+`refund_reference` and `interest` credited in that calendar year in the pack
+timezone. A missing taxpayer reference returns `422` with
+`taxpayer_reference_required` at `/taxpayer_reference`; an invalid year returns
+`422` with `year_invalid` at `/year`. The taxpayer owner, an agent with
+`request_refund` for the claim's tax type today, or a refund officer in the
+account's office may read the statement. Another applicant or an officer of
+another office receives `404`.
 
 The claim read also reports the refund clock: `due_day`, `net_age_days` and
 every `pauses` row with its `reason`, `opened_at` and optional
@@ -2114,6 +2128,13 @@ ledger residual payable, not the originally claimed amount, and the
 instruction's `end_to_end_id` is the claim reference. The batch records its
 total, currency, preparer and preparation instant, and every instruction
 carries its payout account reference and amount.
+
+For a late claim, preparation first sends the final `refund_interest_due`
+counted to the preparation day. While the `refund_interest_credited` answer is
+outstanding, the request answers `409` with `interest_pending` at `/claims`
+and stores no batch. Once answered, the claim instruction carries the payable
+the ledger answered and the matching `refund_disbursed` instruction carries
+the same amount.
 
 Preparing a batch also builds its `pain.001.001.09` payment file once and
 stores the bytes with their SHA-256 digest, instruction count and control sum.

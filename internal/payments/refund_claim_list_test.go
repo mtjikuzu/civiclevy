@@ -40,7 +40,7 @@ type refundListFixture struct {
 	claim     refundListClaimInput
 }
 
-func newRefundListFixture(t *testing.T, configure func(*refundListFixture)) *refundListFixture {
+func newRefundListFixture(t *testing.T) *refundListFixture {
 	t.Helper()
 	st, pack, c := payoutTestRuntime(t)
 	registry := payoutRegistry()
@@ -57,9 +57,6 @@ func newRefundListFixture(t *testing.T, configure func(*refundListFixture)) *ref
 			TaxType: "vat", Payout: payout.Reference, Minor: 20000,
 			CreatedAt: time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC),
 		},
-	}
-	if configure != nil {
-		configure(f)
 	}
 	f.handler = NewRefundClaimHandler(st, pack, c, registry, ledger)
 	insertRefundListClaim(t, st, pack, f.claim)
@@ -98,7 +95,7 @@ func refundListPath(taxpayer string) string {
 
 func TestRefundClaimListShowsSetOffsResidualInterestPayoutAndAge(t *testing.T) {
 	t.Parallel()
-	f := newRefundListFixture(t, nil)
+	f := newRefundListFixture(t)
 	rec := payoutHTTP(t, f.handler, payoutOwner(), http.MethodGet, refundListPath(payoutTestTaxpayer), "")
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("list = %d %s", rec.Code, rec.Body)
@@ -159,7 +156,7 @@ func assertRefundListAudit(t *testing.T, st *Store, action, reason string, want 
 
 func TestRefundClaimListAccessRules(t *testing.T) {
 	t.Parallel()
-	f := newRefundListFixture(t, nil)
+	f := newRefundListFixture(t)
 	agent := auth.Principal{ID: refundTestAgent, Roles: []auth.Role{auth.RoleApplicant}}
 	officerA := auth.Principal{ID: "refund-officer-a", Roles: []auth.Role{RoleRefundOfficer},
 		Office: "A", Offices: []auth.Office{"A"}}

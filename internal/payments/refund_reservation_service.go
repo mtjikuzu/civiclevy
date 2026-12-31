@@ -68,6 +68,7 @@ func RefundAnswerHandlersWithEnrichment(ledger LedgerFacts, c clock.Clock,
 	return map[string]InstructionAnswerHandler{
 		instructionRefundApproved:                s.answerApproval,
 		paymentcontract.RefundAgencyOffsetAction: s.answerAgencyOffset,
+		paymentcontract.RefundInterestAction:     s.answerInterest,
 		reservationReduced:                       s.answerReduction,
 		reservationRequested:                     s.answerReservation,
 		holdReleased:                             s.answerRelease,

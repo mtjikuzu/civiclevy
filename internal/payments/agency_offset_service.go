@@ -92,7 +92,7 @@ func (s refundClaims) saveAgencyOffsets(ctx context.Context, tx pgx.Tx, a Instru
 	if err := s.saveAnswer(ctx, tx, a, before, after); err != nil || after.State == RefundClaimStateOffsetting {
 		return err
 	}
-	return notifyRefundSetOff(ctx, tx, after, notice, s.clock.Now().UTC())
+	return s.notifyRefundSetOff(ctx, tx, after, notice, s.clock.Now().UTC())
 }
 
 func (s refundClaims) applyAgencyOffset(ctx context.Context, tx pgx.Tx, a InstructionAnswer, line agencyAllocation, at time.Time) error {
