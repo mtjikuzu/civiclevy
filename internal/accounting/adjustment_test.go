@@ -178,7 +178,7 @@ func TestAdjustmentEditScopeAndCredit(t *testing.T) {
 	path := RequestsPath + draft.Reference
 	f.call(t, f.maker, path+submitPath, revOne, 422, "")
 	payload := acctest.New(t).OfficerRequest("", 100)
-	payload["lines"].([]acctest.Payload)[0]["credit_reference"] = "CRED-7"
+	payload["lines"].([]acctest.Payload)[0]["credit_reference"] = "CR-7"
 	payload["request_reference"], payload["revision"] = draft.Reference, 1
 	edit := adjustmentJSON(t, payload)
 	f.call(t, checker("another", officer), route, edit, 404, "")

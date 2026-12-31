@@ -58,7 +58,7 @@ func assertJournalBlockedDuringReduction(t *testing.T, env *testEnv, account str
 	err := env.ledger.QueryRow(t.Context(), `INSERT INTO registration_view
 		SELECT registration_reference,tax_type,taxpayer_reference,'A','active','active',1
 		FROM taxpayer_account WHERE account_reference=$1
-		RETURNING (SELECT 'CRED-'||id FROM credit)`, account).Scan(&credit)
+		RETURNING (SELECT 'CR-'||id FROM credit)`, account).Scan(&credit)
 	if err != nil {
 		t.Fatal(err)
 	}

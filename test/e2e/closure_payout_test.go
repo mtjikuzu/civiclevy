@@ -12,7 +12,7 @@ import (
 
 func verifyClosurePayout(t *testing.T, a *app, taxpayer string) {
 	t.Helper()
-	recordClosurePayout(t, a, taxpayer, "PAYOUT000001", payments.PayoutAccountStateVerified)
+	recordClosurePayoutBy(t, a, taxpayer, "PAYOUT000001", payments.PayoutAccountStateVerified, testTokenApplicant1)
 }
 
 func recordClosurePayout(t *testing.T, a *app, taxpayer, identifier, want string) {
@@ -20,7 +20,7 @@ func recordClosurePayout(t *testing.T, a *app, taxpayer, identifier, want string
 	recordClosurePayoutBy(t, a, taxpayer, identifier, want, testTokenApplicant1)
 }
 
-func recordClosurePayoutBy(t *testing.T, a *app, taxpayer, identifier, want, owner string) {
+func recordClosurePayoutBy(t *testing.T, a *app, taxpayer, identifier, want, owner string) string {
 	t.Helper()
 	holder := readJSONString(t, a.store, `SELECT p.display_name FROM party p JOIN taxpayer t ON t.party=p.reference WHERE t.reference=$1`, taxpayer)
 	create := payments.CreatePayoutAccountRequest{
@@ -35,6 +35,7 @@ func recordClosurePayoutBy(t *testing.T, a *app, taxpayer, identifier, want, own
 	confirmed := j30Post(t, a, "payments-checker", path, letter)
 	account = journeyDecodeResponse[payments.PayoutAccount](t, "confirm letter", confirmed, http.StatusOK)
 	requireJourneyEqual(t, "payout state", account.State, want)
+	return account.Reference
 }
 
 func TestClosureCreditRechecksPayoutDuringReplacement(t *testing.T) {
