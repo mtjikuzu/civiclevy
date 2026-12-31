@@ -97,7 +97,7 @@ func TestSenderFamilyRoutesRequireStores(t *testing.T) {
 	}
 }
 
-func TestSenderFamilyTakeoverRefusesRealLedgerWorkInFlight(t *testing.T) {
+func TestSenderFamilyTakeoverAllowsOpenRefundReservation(t *testing.T) {
 	t.Parallel()
 	base, _, _, ledgerStore := openAccountingModuleStores(t)
 	fixture := acctest.New(t)
@@ -168,16 +168,13 @@ func TestSenderFamilyTakeoverRefusesRealLedgerWorkInFlight(t *testing.T) {
 
 	handler := newSenderFamilyHTTPHandler(paymentsStore, facts, fixture.Clock)
 	rec = senderFamilyHTTP(t, handler, senderFamilyRefundPath, "", paymentsmodule.RolePaymentsOfficer)
-	var problem struct {
-		Errors []struct {
-			Reason string `json:"reason"`
-			Detail string `json:"detail"`
-		} `json:"errors"`
+	if rec.Code != http.StatusOK {
+		t.Fatalf("refund takeover with ledger reservation = %d %s", rec.Code, rec.Body)
 	}
-	if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &problem) != nil ||
-		len(problem.Errors) != 1 || problem.Errors[0].Reason != "work_in_flight" ||
-		!strings.Contains(problem.Errors[0].Detail, senderFamilyRefundRef) {
-		t.Fatalf("takeover with ledger work = %d %s", rec.Code, rec.Body)
+	var family paymentsmodule.SenderFamily
+	if err := json.Unmarshal(rec.Body.Bytes(), &family); err != nil ||
+		family.Family != "refund" || family.State != paymentsmodule.SenderFamilyStateReal {
+		t.Fatalf("refund family after takeover = %+v, %v", family, err)
 	}
 	rec = senderFamilyHTTP(t, handler, senderFamilyPlanPath, "", paymentsmodule.RolePaymentsOfficer)
 	if rec.Code != http.StatusOK {
@@ -246,12 +243,11 @@ func TestSenderFamilyMessageFirstCommitsBeforeTakeover(t *testing.T) {
 		t.Fatalf("message before takeover = %d %s", message.Code, message.Body)
 	}
 	takeover := <-takeoverResult
-	if takeover.Code != http.StatusConflict || !strings.Contains(takeover.Body.String(), "work_in_flight") ||
-		!strings.Contains(takeover.Body.String(), "REF-2") {
+	if takeover.Code != http.StatusOK {
 		t.Fatalf("takeover after message = %d %s", takeover.Code, takeover.Body)
 	}
 	assertSenderFamilyOutboxCount(t, st, "REF-2", 1)
-	assertSenderFamilyState(t, st, paymentsmodule.SenderFamilyStateSimulated)
+	assertSenderFamilyState(t, st, paymentsmodule.SenderFamilyStateReal)
 }
 
 func lockSenderFamilyOutbox(t *testing.T, base string) pgx.Tx {

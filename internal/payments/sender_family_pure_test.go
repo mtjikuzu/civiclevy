@@ -29,7 +29,7 @@ func TestSenderFamilyPureHelpers(t *testing.T) {
 		family, kind string
 		want         bool
 	}{
-		{"refund", "refund", true},
+		{"refund", "refund", false},
 		{"refund", "plan", false},
 		{"plan", "plan", false},
 		{"plan", "refund", false},
@@ -46,19 +46,17 @@ func TestSenderFamilyPureHelpers(t *testing.T) {
 	items := []WorkInFlightItem{
 		{Source: Source, Kind: "refund", Reference: "REF-2"},
 		{Source: Source, Kind: "plan", Reference: "PLAN-1"},
-		{Source: Source, Kind: "refund", Reference: "REF-1"},
+		{Source: Source, Kind: "problem", Reference: "PROB-2"},
+		{Source: Source, Kind: "problem", Reference: "PROB-1"},
 	}
-	refunds := workInFlightForFamily(items, "refund")
-	if len(refunds) != 2 {
-		t.Fatalf("refund work = %+v", refunds)
-	}
-	if detail := workInFlightDetail(refunds); detail != "Work in flight: REF-1, REF-2." {
-		t.Fatalf("work detail = %q", detail)
+	if refunds := workInFlightForFamily(items, "refund"); len(refunds) != 0 {
+		t.Fatalf("refund work = %+v, want none", refunds)
 	}
 	if plans := workInFlightForFamily(items, "plan"); len(plans) != 0 {
 		t.Fatalf("plan work = %+v, want none", plans)
 	}
-	if clearing := workInFlightForFamily(items, "clearing"); len(clearing) != 0 {
+	clearing := workInFlightForFamily(items, "clearing")
+	if len(clearing) != 2 || workInFlightDetail(clearing) != "Work in flight: PROB-1, PROB-2." {
 		t.Fatalf("clearing work = %+v", clearing)
 	}
 }

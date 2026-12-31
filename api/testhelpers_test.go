@@ -107,10 +107,11 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 	paymentJobHandler := paymentsmodule.NewJobHandler(paymentsStore, c)
 	paymentReportHandler := paymentsmodule.NewReportHandler(paymentsStore, pack, c)
 	paymentInstructionHandler := paymentsmodule.NewInstructionHandler(paymentsStore, c)
+	senderFamilyLedger := wiring.NewLedgerFacts(accountingStore, pack)
 	senderFamilyHandler := paymentsmodule.NewSenderFamilyHandler(paymentsmodule.NewSenderFamilyService(
 		paymentsmodule.SenderFamilyDeps{
-			Store: paymentsStore, Clock: c,
-			Ledger: wiring.NewLedgerFacts(accountingStore, pack),
+			Store: paymentsStore, Clock: c, Ledger: senderFamilyLedger,
+			PlanLedger: senderFamilyLedger, RefundLedger: senderFamilyLedger, Pack: pack,
 		}))
 	providerCallbackHandler := paymentsmodule.NewProviderCallbackHandler(paymentsStore, pack, c,
 		map[string]string{"example_bank": "example-callback-key"})

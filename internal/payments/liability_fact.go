@@ -99,7 +99,7 @@ func (f LiabilityFact) validate(scale int) error {
 func (f LiabilityFact) validateReferences() error {
 	required := []struct{ name, value string }{
 		{"liability_reference", f.LiabilityReference},
-		{"account_reference", f.AccountReference},
+		{accountReferenceField, f.AccountReference},
 		{"registration_reference", f.RegistrationReference},
 		{"tax_type", f.TaxType},
 		{"currency", f.Currency},

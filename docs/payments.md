@@ -69,8 +69,9 @@ The steps for one family are:
    work in flight for the family, the takeover route answers `409
    work_in_flight` and lists the references. Settle or release that work before
    taking over. A family that is already `real` answers `409
-   family_already_real`. Active plan markers are the exception: the plan
-   family takes them over through adoption, described below.
+   family_already_real`. Active plan markers and open refund work are the
+   exception: the plan and refund families take them over through adoption,
+   described below.
 3. When no work is in flight, `POST
    /api/v1/payment-sender-families/{family}/takeover` locks the family's row
    exclusively and switches it to `real` in the same transaction. No message of
@@ -162,9 +163,37 @@ under the same contract as the simulated sender.
 
 ### The refund family
 
-The `refund` family follows the general steps above. Takeover waits while the
-ledger holds an open refund reservation or payable for the family, and the
-simulated route refuses its refund instructions once the family is `real`.
+The `refund` family carries every refund instruction: reservations, reductions,
+hold releases, cancellations, approval, disbursement, agency offsets, failures,
+recalls, delay interest and verification deposits. Takeover has no backfill
+step and open refund work does not refuse it. Adoption carries the work the
+simulated sender left in the ledger into Payments.
+
+Adopting a refund reference wraps that same reference as a Payments refund
+claim without minting a new one. Payments reads the ledger's refund facts and
+takes the account, taxpayer, registration, tax type and currency from them,
+then selects the taxpayer's verified payout account. A reference the ledger
+holds as an active reservation becomes a `reserved` claim for the reserved
+amount. A reference the ledger has already approved with a raised payable
+becomes an `awaiting_funding` claim that keeps its set-offs, net residual and
+voucher number. Adoption requires a verified payout account and refuses a
+taxpayer that already has another open claim. Adopting the same reference
+again returns the existing record and does not rewrite the claim, and a
+reference the ledger does not hold answers `404`.
+
+The adopted claim then follows the real module's ordinary path. A refund
+officer recommends it and an approver in the pinned band decides it. Final
+approval sends `refund_approved` for the claim reference; the module records
+the ledger's set-offs and residual from `refund_ready`. Funding moves the claim
+to `queued`, a prepared and released payout batch sends `refund_disbursed` when
+the bank status file settles the instruction, and Accounting posts one refund
+settlement for the reference. Redelivery of the answer changes nothing; the
+claim moves to `paid` once and the ledger keeps one settlement.
+
+Once the family is `real`, the simulated route answers every refund message
+with `403 family_switched` and appends nothing. In particular a simulated
+`refund_disbursed` receives `403 family_switched` and releases no second
+settlement.
 
 All four families can now be switched to `real`. The simulated Payments sender
 stays only as a test double in simulation mode and refuses every message of a

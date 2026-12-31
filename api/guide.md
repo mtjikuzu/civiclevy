@@ -3069,7 +3069,8 @@ the ledger references when Accounting still holds open work for that family,
 and `409` with `family_already_real` when the family is already real. Taking
 over the `clearing` family also requires one finished `liability_backfill` run;
 until then it answers `409` with `backfill_incomplete`. Active plan markers do
-not refuse the `plan` family; adopting each plan carries it into Payments.
+not refuse the `plan` family, and open refund work does not refuse the `refund`
+family; adopting each reference carries it into Payments.
 
 `POST /api/v1/payment-sender-families/{family}/adoptions` creates the
 Payments record around an existing reference. It is a real route, so a family
@@ -3078,6 +3079,11 @@ does not create a new reference; repeating the same reference returns the
 existing record. Adopting a `plan` reference imports the plan and its whole
 instalment list from the ledger's plan facts: an active plan becomes active
 with its booked liability references and a settled plan becomes completed.
+Adopting a `refund` reference imports it as a claim: an active reservation
+becomes a `reserved` claim, and a raised payable becomes an `awaiting_funding`
+claim with its set-offs, net residual and voucher number. Refund adoption
+requires a verified payout account for the taxpayer and refuses when another
+claim is already open.
 
 ## Provider callbacks
 

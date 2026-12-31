@@ -1108,12 +1108,13 @@ func observeSenderFamilyAdoptionHistory(t *testing.T) bool {
 	t.Helper()
 	env := senderFamilyHistoryEnv(t)
 	rec := senderFamilyHistoryRequest(t, env,
-		"/api/v1/payment-sender-families/refund/takeover", "")
+		"/api/v1/payment-sender-families/tourist_refund/takeover", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("sender family takeover = %d %s", rec.Code, rec.Body)
 	}
 	rec = senderFamilyHistoryRequest(t, env,
-		"/api/v1/payment-sender-families/refund/adoptions", `{"reference":"REF-HISTORY"}`)
+		"/api/v1/payment-sender-families/tourist_refund/adoptions",
+		`{"reference":"REF-HISTORY"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("sender family adoption = %d %s", rec.Code, rec.Body)
 	}

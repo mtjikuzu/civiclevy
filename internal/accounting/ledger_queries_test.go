@@ -45,7 +45,7 @@ func TestRefundLedgerAndWorkInFlightQueries(t *testing.T) {
 	reserveA := ledgerRefundInput("REF-P0R-A", accountA, "300.00")
 	mustNoError(t, reservations.Reserve(ctx, "reserve-a", reserveA))
 	got, err := ledger.RefundLedger(ctx, "REF-P0R-A")
-	assertRefundLedgerActive(t, got, err, "REF-P0R-A", "300.00", p.Taxpayer)
+	assertRefundLedgerActive(t, got, err, "REF-P0R-A", "300.00", p.Taxpayer, accountA)
 
 	payload := p.Handoff("P0R-GRANT-B", -300_00)
 	payload["registration_reference"] = "CLREG-P0R-B"
@@ -55,7 +55,7 @@ func TestRefundLedgerAndWorkInFlightQueries(t *testing.T) {
 	reserveB := ledgerRefundInput("REF-P0R-B", accountB, "300.00")
 	mustNoError(t, reservations.Reserve(ctx, "reserve-b", reserveB))
 	got, err = ledger.RefundLedger(ctx, "REF-P0R-B")
-	assertRefundLedgerActive(t, got, err, "REF-P0R-B", "300.00", "TP-P0R-B")
+	assertRefundLedgerActive(t, got, err, "REF-P0R-B", "300.00", "TP-P0R-B", accountB)
 	_, err = reservations.Approve(ctx, p.service, "approve-b", &reserveB.RefundAmount)
 	mustNoError(t, err)
 	got, err = ledger.RefundLedger(ctx, "REF-P0R-B")
@@ -69,9 +69,13 @@ func TestRefundLedgerAndWorkInFlightQueries(t *testing.T) {
 	assertLedgerQueryEdgeCases(t, p, ledger, work)
 }
 
-func assertRefundLedgerActive(t *testing.T, got RefundLedger, err error, reference, amount, taxpayer string) {
+func assertRefundLedgerActive(t *testing.T, got RefundLedger, err error,
+	reference, amount, taxpayer, account string,
+) {
 	t.Helper()
-	if err != nil || got.RefundReference != reference || got.Reservation == nil ||
+	if err != nil || got.RefundReference != reference || got.TaxpayerReference != taxpayer ||
+		got.AccountReference != account || got.TaxType != "vat" || got.Currency != "example" ||
+		got.RegistrationReference == "" || got.Reservation == nil ||
 		got.Reservation.Amount != amount || got.Reservation.State != reservationActive ||
 		len(got.Reservation.Credits) != 1 || got.Reservation.Credits[0].Amount != amount ||
 		got.Reservation.Credits[0].ReturnReference == "" || got.Reservation.Credits[0].Version != 1 ||
@@ -110,7 +114,9 @@ func TestRefundLedgerQueryNamesAssessmentCreditReturn(t *testing.T) {
 
 func assertRefundLedgerApproved(t *testing.T, got RefundLedger, err error, reference, amount, taxpayer string) {
 	t.Helper()
-	if err != nil || got.RefundReference != reference || got.Reservation == nil ||
+	if err != nil || got.RefundReference != reference || got.TaxpayerReference != taxpayer ||
+		got.AccountReference == "" || got.TaxType != "vat" || got.Currency != "example" ||
+		got.VoucherNumber == "" || got.Reservation == nil ||
 		got.Reservation.Amount != amount || got.Reservation.State != reservationConsumed ||
 		len(got.SetOffs) != 0 || got.Payable == nil || got.Payable.Amount != amount ||
 		got.Payable.Interest != "0.00" || got.Payable.State != payableRaised ||

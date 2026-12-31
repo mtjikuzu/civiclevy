@@ -16,7 +16,8 @@ func senderFamilyRoutes(paymentsStore, accountingStore *store.Store,
 	}
 	ledger := NewLedgerFacts(accountingStore, pack)
 	service := paymentsmodule.NewSenderFamilyService(paymentsmodule.SenderFamilyDeps{
-		Store: paymentsStore, Clock: c, Ledger: ledger, PlanLedger: ledger, Pack: pack,
+		Store: paymentsStore, Clock: c, Ledger: ledger, PlanLedger: ledger,
+		RefundLedger: ledger, Pack: pack,
 	})
 	handler := paymentsmodule.NewSenderFamilyHandler(service)
 	return []server.Option{
