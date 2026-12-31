@@ -1,6 +1,6 @@
 # Payments
 
-Payments owns money coming in and money going out. It is the settlement owner that [ADR 0004](adr/0004-ledger.md) leaves outside the ledger and the model recorded in [ADR 0008](adr/0008-payments-model.md). The [roadmap](../ROADMAP.md) places the real module in Release 4. Today a simulated sender stands in so Accounting can consume cleared-payment, refund and plan evidence.
+Payments owns money coming in and money going out. It is the settlement owner that [ADR 0004](adr/0004-ledger.md) leaves outside the ledger and the model recorded in [ADR 0008](adr/0008-payments-model.md). The [roadmap](../ROADMAP.md) places the real module in Release 4. The simulated sender remains as a test double; each message family can be switched to the real module so it alone publishes that family's evidence.
 
 ## What Payments owns
 
@@ -37,9 +37,18 @@ Accounting owns every posting, journal, balance, allocation, reservation and pla
 
 Bank statement files enter the service once, through Accounting's statement intake and parsers. Payments does not add a second upload path. It reads the imported statement lines as evidence to find and clear payments and to raise problem payments. A statement line alone never creates a receipt and never changes a balance. See [the Accounting overview](accounting.md) for the intake.
 
-## Current state: the simulated sender
+## The simulated sender
 
-Until the real module is built, a simulated Payments sender publishes from `urn:civiclevy:payments` through its outbox. Only a `service` principal can `POST /api/v1/simulated-payments/messages`, and only while `CIVICLEVY_PAYMENTS_MODE=simulated`; any other mode returns `403 simulated_sender_disabled`. A message whose sender family is already `real` returns `403 family_switched` and appends nothing. The sender accepts clearance evidence, problem reports, refund instructions and plan instructions. It never captures or posts money. See the [API guide's Simulated Payments section](../api/guide.md#simulated-payments) for the request shape and examples.
+A simulated Payments sender publishes from `urn:civiclevy:payments` through its
+outbox. It stays as a test double after a family moves to the real module. Only
+a `service` principal can `POST /api/v1/simulated-payments/messages`, and only
+while `CIVICLEVY_PAYMENTS_MODE=simulated`; any other mode returns `403
+simulated_sender_disabled`. A message whose sender family is already `real`
+returns `403 family_switched` and appends nothing. The sender accepts clearance
+evidence, problem reports, refund instructions, plan instructions and tourist
+refund payouts. It never captures or posts money. See the [API guide's Simulated
+Payments section](../api/guide.md#simulated-payments) for the request shape and
+examples.
 
 ## Taking over the simulated sender
 
@@ -133,7 +142,33 @@ deregistration balance gate does not pass. Once the ledger posts the receipt
 and settles the account, the gate reads the ledger balance and passes with
 `zero_balance`. The registry keeps no balance of its own.
 
-The other families have their own switch workflow.
+### The tourist_refund family
+
+The `tourist_refund` family carries `tourist_refund_paid`, the instruction that
+makes Accounting post a paid tourist claim on the general ledger. Takeover has
+no backfill step and no ledger work in flight of its own, so the family moves
+to `real` through the general steps above. Once it is `real`, the simulated
+route refuses `tourist_refund_paid` with `403 family_switched` and appends
+nothing.
+
+The claim reference is the instruction reference Accounting deduplicates on.
+When the simulated sender has already paid a claim reference, Accounting holds
+one general posting for that reference. A later real payout for the same claim
+reference with different money or paying account is refused with
+`instruction_reference_conflict` and posts nothing, while a repeat of the same
+content still returns the original answer. The real module records the claim
+payout as `paid`, publishes `tourist_claim_paid` and sends `tourist_refund_paid`
+under the same contract as the simulated sender.
+
+### The refund family
+
+The `refund` family follows the general steps above. Takeover waits while the
+ledger holds an open refund reservation or payable for the family, and the
+simulated route refuses its refund instructions once the family is `real`.
+
+All four families can now be switched to `real`. The simulated Payments sender
+stays only as a test double in simulation mode and refuses every message of a
+`real` family.
 
 ## Scale rehearsal
 
