@@ -130,6 +130,9 @@ func (s refundClaims) guardRiskScore(next refundEndpoint) http.HandlerFunc {
 			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		case !refundRiskReader(actor):
 			err := domain.NewForbidden(domain.ReasonRoleMissing, "/roles", refundRiskScoreAccess.Description)
+			if actor.HasRole(auth.RoleApplicant) {
+				err = domain.ErrNotFound
+			}
 			api.WriteErrorProblem(w, r, s.refuse(r.Context(), actor, true, err))
 		default:
 			next(w, r, actor)

@@ -194,8 +194,8 @@ func assertRiskScoreAccess(t *testing.T, env *riskClaimEnv, reference string) {
 	t.Helper()
 	path := RefundRiskScorePathForTest(reference)
 	rec := payoutHTTP(t, env.handler, payoutOwner(), http.MethodGet, path, "")
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("owner risk score read = %d %s, want 403", rec.Code, rec.Body)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("owner risk score read = %d %s, want 404", rec.Code, rec.Body)
 	}
 	officer := auth.Principal{ID: "risk-reader", Roles: []auth.Role{RoleRefundOfficer}}
 	rec = payoutHTTP(t, env.handler, officer, http.MethodPost, path, `{}`)

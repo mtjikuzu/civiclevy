@@ -7222,7 +7222,7 @@ paths:
       operationId: get_api_v1_refund_claims_claim_risk_score
       tags: [Payments]
       summary: Read the recorded risk score for a refund claim
-      description: Returns the score, lane, pack edition and every configured rule with its weight, whether it fired and the fact used. Only an officer with a Payments staff role may read it. A claim with no recorded score returns 404.
+      description: Returns the score, lane, pack edition and every configured rule with its weight, whether it fired and the fact used. Only an officer with a Payments staff role may read it; the taxpayer owner receives 404. A claim with no recorded score returns 404.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
       x-access-policy:

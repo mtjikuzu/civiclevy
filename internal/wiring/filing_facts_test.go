@@ -181,3 +181,12 @@ func TestAddReturnMinorKeepsMissingDistinctFromZero(t *testing.T) {
 		t.Fatalf("summed return metric = %d present=%t", total, present)
 	}
 }
+
+func TestWithFilingFactsForTestAppliesOption(t *testing.T) {
+	t.Parallel()
+	facts := &FilingFacts{}
+	config := applyBuildOptions([]BuildOption{WithFilingFactsForTest(facts)})
+	if config.filingFacts != facts {
+		t.Fatalf("filing facts option = %#v, want the supplied port", config.filingFacts)
+	}
+}

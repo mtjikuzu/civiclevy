@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	simaccounting "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -208,6 +209,57 @@ func (r *toggleResolver) SetFailure(err error) {
 
 // mutableClock is the clock every production service in one app shares, so a
 // journey can move the day forward without restarting the service.
+// toggleFilingFacts wraps the production Filing facts port so a journey can
+// hold it unavailable for one attempt and restore it for the next.
+type toggleFilingFacts struct {
+	mu   sync.RWMutex
+	base paymentsmodule.FilingFacts
+	fail bool
+}
+
+func (f *toggleFilingFacts) SetFailure(fail bool) {
+	f.mu.Lock()
+	f.fail = fail
+	f.mu.Unlock()
+}
+
+func (f *toggleFilingFacts) failure() (paymentsmodule.FilingFacts, error) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if f.fail {
+		return nil, errors.New("filing facts unavailable")
+	}
+	if f.base == nil {
+		return nil, errors.New("filing facts unavailable")
+	}
+	return f.base, nil
+}
+
+func (f *toggleFilingFacts) OutstandingReturns(ctx context.Context,
+	query paymentsmodule.FilingQuery,
+) ([]paymentsmodule.OutstandingReturn, error) {
+	base, err := f.failure()
+	if err != nil {
+		return nil, err
+	}
+	return base.OutstandingReturns(ctx, query)
+}
+
+func (f *toggleFilingFacts) ReturnFacts(ctx context.Context,
+	query paymentsmodule.FilingReturnQuery,
+) (paymentsmodule.FilingReturnFacts, error) {
+	f.mu.RLock()
+	base, fail := f.base, f.fail
+	f.mu.RUnlock()
+	if base == nil {
+		return paymentsmodule.FilingReturnFacts{}, errors.New("filing facts unavailable")
+	}
+	if fail && len(query.Returns) > 0 {
+		return paymentsmodule.FilingReturnFacts{}, errors.New("filing facts unavailable")
+	}
+	return base.ReturnFacts(ctx, query)
+}
+
 type mutableClock struct {
 	mu sync.RWMutex
 	at time.Time
@@ -255,6 +307,7 @@ type app struct {
 	enforcementStore *store.Store
 	pack             *countrypack.Pack
 	packAdjust       func(*countrypack.Pack)
+	filingFacts      *toggleFilingFacts
 	environment      map[string]string
 	server           *http.Server
 	listener         net.Listener
@@ -395,9 +448,11 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		return ""
 	}
 	logger := slog.New(slog.DiscardHandler)
+	filingFacts := &toggleFilingFacts{base: wiring.NewFilingFacts(filingStore)}
 	opts := []wiring.BuildOption{
 		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingStore),
 		wiring.WithEnforcementStore(enforcementStore), wiring.WithPaymentsStore(paymentsStore), wiring.WithAuditStore(auditStore),
+		wiring.WithFilingFactsForTest(filingFacts),
 	}
 	if dir, ok := environment[accountingFixtureDir]; ok {
 		if err := storetest.EnableAccountingSimulation(t.Context(), accountingStore); err != nil {
@@ -441,6 +496,7 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		enforcementStore: enforcementStore,
 		pack:             pack,
 		packAdjust:       adjust,
+		filingFacts:      filingFacts,
 		environment:      environment,
 		server:           srv,
 		listener:         listener,

@@ -3,6 +3,7 @@ package wiring
 import (
 	"context"
 	"errors"
+	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
@@ -25,6 +26,23 @@ func NewFilingFacts(st *store.Store) *FilingFacts {
 		query:   &filing.OutstandingReturnsQuery{Store: st},
 		returns: &filing.ReturnFactsQuery{Store: st},
 	}
+}
+
+// WithFilingFactsForTest replaces the Filing facts port used by Payments so a
+// test can control when filing facts are available. Production builds use the
+// real adapter.
+func WithFilingFactsForTest(facts payments.FilingFacts) BuildOption {
+	if !testing.Testing() {
+		panic("filing facts doubles require a test binary")
+	}
+	return func(o *buildOptions) { o.filingFacts = facts }
+}
+
+func (o buildOptions) paymentsFilingFacts() payments.FilingFacts {
+	if o.filingFacts != nil {
+		return o.filingFacts
+	}
+	return NewFilingFacts(o.filingStore)
 }
 
 // OutstandingReturns lists the obligations due on or before query.Through that

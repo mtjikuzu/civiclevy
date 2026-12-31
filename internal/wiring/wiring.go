@@ -103,6 +103,7 @@ type buildOptions struct {
 	filingMode       FilingMode
 	accountingMode   AccountingMode
 	handoffDouble    delivery.EventSender
+	filingFacts      paymentsmodule.FilingFacts
 }
 
 // An unavailable database leaves readiness down. Once the stores are ready,
@@ -380,13 +381,14 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, planRoutes(config.paymentsStore, config.accountingStore, config.filingStore,
 		registryFacts, pack, c)...)
 	snapshotReader := newFilingSnapshotReader(regSvc, pack)
+	paymentsFilingFacts := config.paymentsFilingFacts()
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{
 			filing: config.filingStore, accounting: config.accountingStore,
 			enforcement: config.enforcementStore, payments: config.paymentsStore, audit: config.auditStore,
 			registrations: regSvc, paymentsRegistry: registryFacts,
 			handoffDouble: config.handoffDouble, paymentsJobs: paymentsJobs,
-			enrichment: localEnrichment(),
+			enrichment: localEnrichment(), filingFacts: paymentsFilingFacts,
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
@@ -427,7 +429,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		RefundRiskScoring: paymentsmodule.RefundRiskScoring{
 			Store: config.paymentsStore, Pack: pack, Clock: c,
 			Ledger: NewLedgerFacts(config.accountingStore, pack), Registry: registryFacts,
-			Filing: NewFilingFacts(config.filingStore),
+			Filing: paymentsFilingFacts,
 		},
 		ClosureRefundReadback: paymentsmodule.ClosureRefundReadback{
 			Store: config.paymentsStore, Pack: pack, Clock: c,

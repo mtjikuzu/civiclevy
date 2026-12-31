@@ -63,5 +63,5 @@ func TestRefundRiskScoreRoutesGreenClaimToSystemApproval(t *testing.T) {
 		t.Fatalf("risk score did not use registry registration day: %+v", score.Rules)
 	}
 	payoutHistoryRequest(t, env, "owner",
-		"/api/v1/refund-claims/"+claim.Reference+"/risk-score", "", http.StatusForbidden)
+		"/api/v1/refund-claims/"+claim.Reference+"/risk-score", "", http.StatusNotFound)
 }
