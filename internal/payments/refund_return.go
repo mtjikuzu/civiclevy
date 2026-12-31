@@ -136,6 +136,9 @@ func (c *RefundReturnConsumer) apply(ctx context.Context, tx pgx.Tx,
 	if err := publishRefundReturnedNotified(ctx, tx, before, after, reason, at); err != nil {
 		return err
 	}
+	if err := markReturnInstructionAnswered(ctx, tx, reference, eventID, at); err != nil {
+		return err
+	}
 	return WriteHistory(ctx, tx, c.writer, HistoryChange{
 		Record: audit.HistoryRecord{
 			Target: after.Reference, TargetKind: refundClaimKind, TargetRevision: after.Revision,
@@ -147,6 +150,43 @@ func (c *RefundReturnConsumer) apply(ctx context.Context, tx pgx.Tx,
 			CorrelationReference: eventID,
 		},
 		Before: before, After: after,
+	})
+}
+
+// Accounting answers a failed or recalled payout with refund_returned, so the
+// instruction that asked for it is answered once the ledger has returned the
+// money.
+func markReturnInstructionAnswered(ctx context.Context, tx pgx.Tx,
+	reference, eventID string, at time.Time,
+) error {
+	return markPayoutInstructionAnswered(ctx, tx, reference, eventID, at,
+		refundFailedMessage, refundRecalledMessage)
+}
+
+// Accounting answers a payout instruction with its own settlement or return
+// reply, so the matching instruction is answered once the ledger confirms it.
+func markPayoutInstructionAnswered(ctx context.Context, tx pgx.Tx,
+	reference, eventID string, at time.Time, messages ...string,
+) error {
+	record, err := scanInstruction(tx.QueryRow(ctx, `SELECT `+instructionColumns+` FROM `+instructionTable+`
+		WHERE reference=$1 AND message = ANY($2::text[]) AND state=$3
+		ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+		reference, messages, InstructionStateSent))
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	updated, err := applyInstructionAnswer(ctx, tx, record, InstructionStateAnswered, "", at)
+	if err != nil {
+		return err
+	}
+	return writeInstructionHistory(ctx, tx, at, instructionHistory{
+		Record: updated, Before: &record, Action: instructionAnsweredAction,
+		PreviousState: record.State, NextState: updated.State,
+		ChangedFields: answerChangedFields(InstructionStateAnswered),
+		Correlation:   eventID,
 	})
 }
 

@@ -80,7 +80,7 @@ var payoutAccountTransitions = map[string][]string{
 	PayoutAccountStateUnverified: {PayoutAccountStateVerifying},
 	PayoutAccountStateVerifying:  {PayoutAccountStateVerified, PayoutAccountStateRejected, PayoutAccountStateCoolingOff},
 	PayoutAccountStateCoolingOff: {PayoutAccountStateVerified, PayoutAccountStateSuspended},
-	PayoutAccountStateSuspended:  {PayoutAccountStateCoolingOff},
+	PayoutAccountStateSuspended:  {PayoutAccountStateCoolingOff, PayoutAccountStateVerified},
 	PayoutAccountStateVerified:   {PayoutAccountStateSuperseded},
 	PayoutAccountStateRejected:   {PayoutAccountStateVerifying},
 }

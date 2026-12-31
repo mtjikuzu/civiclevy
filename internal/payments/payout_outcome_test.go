@@ -289,6 +289,11 @@ func assertReturnConsumerOnce(t *testing.T, env payoutReleaseTestEnv) {
 		WHERE event_type=$1 AND subject=$2`, RefundReturnedNotifiedType, payoutBatchTestClaimOne); got != 1 {
 		t.Fatalf("return notices = %d, want 1", got)
 	}
+	if got := returnedOutcomeTestCount(t, env.store, `SELECT count(*) FROM payments.instruction
+		WHERE reference=$1 AND message IN ($2,$3) AND state=$4`, payoutBatchTestClaimOne,
+		refundFailedMessage, refundRecalledMessage, InstructionStateAnswered); got != 1 {
+		t.Fatalf("answered return instructions = %d, want 1", got)
+	}
 	if got := returnedOutcomeTestCount(t, env.store, `SELECT count(*) FROM core.history_record
 		WHERE target=$1 AND action=$2`, payoutBatchTestClaimOne, RefundClaimReturnedAction); got != 1 {
 		t.Fatalf("return claim history = %d, want 1", got)
@@ -445,6 +450,37 @@ func TestBankLineRecallMovesSettledPayoutToRecalled(t *testing.T) {
 	}
 	assertClaimReturnedAndAccountSuspended(t, env)
 	assertReturnConsumerOnce(t, env)
+}
+
+func TestMarkPayoutInstructionAnsweredReportsLookupErrors(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, true)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := env.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
+		return markPayoutInstructionAnswered(cancelled, tx, payoutBatchTestClaimOne, "cancelled",
+			env.clock.Now(), payoutRefundDisbursedAction)
+	})
+	if err == nil {
+		t.Fatal("cancelled instruction lookup succeeded")
+	}
+}
+
+func TestBankLineRecallMatchesEndToEndReference(t *testing.T) {
+	t.Parallel()
+	env := newPayoutReleaseTestEnv(t)
+	batch := releasedBatchForStatusTest(t, env)
+	loadStatusOutcome(t, env, batch.Reference, payoutStatusSettledCode, "")
+	reader := &returnTestReader{account: "refunds", lines: []StatementLine{{
+		ID: 1, EntryReference: "RET-E2E", ValueOn: paymentTestDay, AmountMinor: -1250000,
+		ReturnReasonCode:          payoutResultReason,
+		OriginalEndToEndReference: payoutBatchTestClaimOne, Returned: true,
+	}}}
+	jobs := problemTestJobs(t, env.store, env.pack, env.clock, reader)
+	runBankJob(t, jobs, "recall-e2e")
+	assertPayoutOutcomeInstructionState(t, env, batch.Reference, PayoutInstructionStateRecalled)
+	assertRefundInstructionSent(t, env, payoutResultRecalledType,
+		refundRecalledMessage, refundRecalledSchema)
 }
 
 func TestPayoutOutcomeHandlerRoutesAndRefusals(t *testing.T) {

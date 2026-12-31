@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 const (
@@ -567,6 +568,7 @@ func TestRefundSettlementConsumerMarksQueuedClaimPaidOnce(t *testing.T) {
 	claim := defaultPayoutBatchClaim(env)
 	claim.AmountMinor = claim.ResidualMinor
 	seedPayoutBatchQueuedClaim(t, env, claim)
+	seedRefundDisbursedInstruction(t, env)
 	consumer := NewRefundSettlementConsumer(env.store, env.clock)
 	if plain := NewRefundSettlementConsumer(env.store, nil); plain == nil || plain.clock == nil {
 		t.Fatal("consumer with nil clock did not get a real clock")
@@ -583,6 +585,12 @@ func TestRefundSettlementConsumerMarksQueuedClaimPaidOnce(t *testing.T) {
 		Scan(&state, &revision, &history)
 	if err != nil || state != RefundClaimStatePaid || revision != 2 || history != 1 {
 		t.Fatalf("paid claim = %s rev %d history %d, err %v", state, revision, history, err)
+	}
+	var instructionState string
+	if err := env.store.QueryRow(t.Context(), `SELECT state FROM payments.instruction
+		WHERE message=$1 AND reference=$2`, payoutRefundDisbursedAction, payoutBatchTestClaimOne).
+		Scan(&instructionState); err != nil || instructionState != InstructionStateAnswered {
+		t.Fatalf("disbursed instruction state = %q, err %v", instructionState, err)
 	}
 	if err := consumer.Consume(context.Background(), event); err != nil {
 		t.Fatal(err)
@@ -602,5 +610,26 @@ func TestRefundSettlementConsumerMarksQueuedClaimPaidOnce(t *testing.T) {
 	}
 	if err := (&RefundSettlementConsumer{}).Consume(context.Background(), event); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("unwired consumer = %v", err)
+	}
+}
+
+func seedRefundDisbursedInstruction(t *testing.T, env payoutBatchTestEnv) {
+	t.Helper()
+	err := env.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		payload := &paymentcontract.RefundDisbursed{
+			RefundAmount: paymentcontract.RefundAmount{
+				Refund: paymentcontract.Refund{RefundReference: payoutBatchTestClaimOne},
+				Amount: "12500.00",
+			},
+			BankAccount: "refunds",
+		}
+		*payload.Marker() = domain.VersionOne("RefundDisbursed")
+		_, err := AppendInstruction(ctx, tx, env.clock.Now(), InstructionRequest{
+			Message: payoutRefundDisbursedAction, Reference: payoutBatchTestClaimOne, Payload: payload,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed refund_disbursed instruction: %v", err)
 	}
 }

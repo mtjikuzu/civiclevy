@@ -2484,8 +2484,10 @@ The owner can call `POST /api/v1/payout-accounts/{account}/dispute` while the
 replacement cools. The replacement becomes `suspended` and further disputes
 return `409 account_suspended`. A payments officer can restart the full
 cooling period with `POST /api/v1/payout-accounts/{account}/suspension-lift`
-if the previous account remains verified. Both operations take no body
-and return the masked account. Only one replacement may cool at a time.
+if the previous account remains verified. When the suspended account has no
+verified predecessor, the same lift returns it to verified. Both operations
+take no body and return the masked account. Only one replacement may cool at a
+time.
 A competing confirmation returns `409 payout_account_cooling_off`.
 
 ## Plan requests

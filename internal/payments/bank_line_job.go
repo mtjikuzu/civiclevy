@@ -158,6 +158,7 @@ func (j *BankLineMatching) recallReturn(ctx context.Context, tx pgx.Tx,
 	}
 	references := []string{
 		strings.TrimSpace(line.OriginalEntryReference),
+		strings.TrimSpace(line.OriginalEndToEndReference),
 		strings.TrimSpace(line.CreditorReference),
 		strings.TrimSpace(line.ReferenceText),
 	}
