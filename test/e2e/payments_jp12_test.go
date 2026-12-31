@@ -581,7 +581,7 @@ func (j *jp12Journey) assertReleaseRefusalsAndHandoff() {
 		cast.TreasuryOfficer2.Token, nil)
 	jp12AssertProblem(t, "sign tampered file", tampered,
 		http.StatusConflict, jp12FilePart, "digest_mismatch")
-	if data := jp12ChannelFile(t, j.channelDir, j.batch.Reference); data != nil {
+	if jp12ChannelFile(t, j.channelDir, j.batch.Reference) != nil {
 		t.Fatal("tampered file was handed over")
 	}
 	jp12TamperPayoutFile(t, a, j.batch.Reference, j.golden)
