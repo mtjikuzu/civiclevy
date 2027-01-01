@@ -315,8 +315,8 @@ func (r *jp31Refunds) sampled() int64 {
 }
 
 // trustedPaidClaim takes a claim of the trusted taxpayer through the outside
-// cross-check and payment, and returns its reference.
-func (r *jp31Refunds) trustedPaidClaim() string {
+// cross-check and payment.
+func (r *jp31Refunds) trustedPaidClaim() {
 	r.t.Helper()
 	claim := r.openClaim(jp31ClaimAmount, "jp31-paid-claim")
 	r.assertScore(claim.Reference, jp31ScoreTier, risk.LaneGreen, true)
@@ -329,7 +329,6 @@ func (r *jp31Refunds) trustedPaidClaim() string {
 	r.pay(claim.Reference)
 	r.assertLedger(claim.Reference)
 	r.redeliverSettlement(claim.Reference)
-	return claim.Reference
 }
 
 // assertLedger compares the claim with the ledger's own reservation and
