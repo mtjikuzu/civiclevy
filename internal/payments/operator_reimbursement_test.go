@@ -597,6 +597,32 @@ func (rt *operatorReimbursementRuntime) interruptRelease(t *testing.T) (Operator
 	return view, claim, channel
 }
 
+func (rt *operatorReimbursementRuntime) applyOperatorReports(t *testing.T, view OperatorReimbursement, group, line string) {
+	t.Helper()
+	svc := NewPayoutStatusService(PayoutStatusDeps{Store: rt.store, Pack: rt.pack, Clock: rt.clock})
+	var lines []payoutStatusTestLine
+	if line != "" {
+		lines = append(lines, payoutStatusTestLine{endToEnd: view.Reference, status: line})
+	}
+	for _, id := range []string{"first", "second"} {
+		report := payoutStatusTestXML(id, view.PayoutBatchReference, "2026-12-20T12:00:00Z", group, lines...)
+		file, err := svc.Load(t.Context(), fundingOfficer(payoutReleaseTestActor), id, report)
+		if err != nil || file.Applied != (id == "first") {
+			t.Fatalf("%s report applied=%t, err=%v", id, file.Applied, err)
+		}
+	}
+}
+
+func (rt *operatorReimbursementRuntime) retryWithoutResend(t *testing.T, channel *releaseTestChannel) {
+	t.Helper()
+	if err := rt.batches.RetryHandoffs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls, _, _ := channel.counts(); calls != 1 {
+		t.Fatalf("channel calls = %d", calls)
+	}
+}
+
 func TestOperatorBankConfirmation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -613,30 +639,31 @@ func TestOperatorBankConfirmation(t *testing.T) {
 			t.Parallel()
 			rt := newOperatorReimbursementRuntime(t)
 			view, claim, channel := rt.interruptRelease(t)
-			svc := NewPayoutStatusService(PayoutStatusDeps{Store: rt.store, Pack: rt.pack, Clock: rt.clock})
-			var lines []payoutStatusTestLine
-			if tc.line != "" {
-				lines = append(lines, payoutStatusTestLine{endToEnd: view.Reference, status: tc.line})
-			}
-			for _, id := range []string{"first", "second"} {
-				report := payoutStatusTestXML(id, view.PayoutBatchReference, "2026-12-20T12:00:00Z", tc.group, lines...)
-				file, err := svc.Load(t.Context(), fundingOfficer(payoutReleaseTestActor), id, report)
-				if err != nil || file.Applied != (id == "first") {
-					t.Fatalf("%s report applied=%t, err=%v", id, file.Applied, err)
-				}
-			}
-			if err := rt.batches.RetryHandoffs(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if calls, _, _ := channel.counts(); calls != 1 {
-				t.Fatalf("channel calls = %d", calls)
-			}
+			rt.applyOperatorReports(t, view, tc.group, tc.line)
+			rt.retryWithoutResend(t, channel)
 			if tc.paid {
 				assertReimbursementConfirmed(t, rt, view.Reference, claim.Reference)
 			} else if countClaimsPaid(t, rt, claim.Reference) != 0 || countTouristRefundInstructions(t, rt, claim.Reference) != 0 {
 				t.Fatal("rejection paid an operator claim")
 			}
 		})
+	}
+}
+
+func (rt *operatorReimbursementRuntime) recordBankOutcome(t *testing.T, ref, batch, instruction, handoff string) {
+	t.Helper()
+	if _, err := rt.store.Exec(t.Context(), `UPDATE payments.payout_batch SET state=$2 WHERE reference=$1`, ref, batch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.store.Exec(t.Context(), `UPDATE payments.payout_instruction SET state=$2 WHERE batch_reference=$1`, ref, instruction); err != nil {
+		t.Fatal(err)
+	}
+	if handoff == payoutHandoffStateConfirmed {
+		if err := rt.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			return reconcilePayoutHandoff(ctx, tx, ref, rt.clock.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -651,27 +678,9 @@ func TestOperatorRecoveryFromBankOutcome(t *testing.T) {
 			t.Parallel()
 			rt := newOperatorReimbursementRuntime(t)
 			view, claim, channel := rt.interruptRelease(t)
-			ref := view.PayoutBatchReference
-			if _, err := rt.store.Exec(t.Context(), `UPDATE payments.payout_batch SET state=$2 WHERE reference=$1`, ref, tc.batch); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := rt.store.Exec(t.Context(), `UPDATE payments.payout_instruction SET state=$2 WHERE batch_reference=$1`, ref, tc.instruction); err != nil {
-				t.Fatal(err)
-			}
-			if tc.handoff == payoutHandoffStateConfirmed {
-				if err := rt.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-					return reconcilePayoutHandoff(ctx, tx, ref, rt.clock.Now())
-				}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := rt.batches.RetryHandoffs(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			rt.recordBankOutcome(t, view.PayoutBatchReference, tc.batch, tc.instruction, tc.handoff)
+			rt.retryWithoutResend(t, channel)
 			assertReimbursementConfirmed(t, rt, view.Reference, claim.Reference)
-			if calls, _, _ := channel.counts(); calls != 1 {
-				t.Fatalf("channel calls = %d", calls)
-			}
 		})
 	}
 }
