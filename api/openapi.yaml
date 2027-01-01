@@ -9520,9 +9520,10 @@ paths:
       operationId: post_api_v1_taxpayer_accounts_account_plans
       tags: [Payments]
       summary: Save a plan simulation as a draft request
-      description: Saves an eligible simulation as a draft plan. The plan pins the schedule, the covered past-due liabilities and amounts oldest due day first, the down payment with each covered liability's share, and the digest of the terms shown. A taxpayer self-service request must accept the terms shown; a missing or false acceptance answers 422 terms_not_accepted at /accepted_terms. A Payments officer requesting on behalf of a taxpayer must supply the SHA-256 digest of the taxpayer's acceptance evidence, which is recorded on the plan; a missing or malformed digest answers 422 evidence_required at /acceptance_evidence_sha256. A pack-invalid field answers its simulation validation reason; an active plan answers 409 plan_already_active, and the other simulation eligibility conflicts apply unchanged.
+      description: Saves an eligible simulation as a draft plan. The plan pins the schedule, the covered past-due liabilities and amounts oldest due day first, the down payment with each covered liability's share, and the digest of the terms shown. A taxpayer self-service request must accept the terms shown; a missing or false acceptance answers 422 terms_not_accepted at /accepted_terms. A Payments officer requesting on behalf of a taxpayer must supply the SHA-256 digest of the taxpayer's acceptance evidence, which is recorded on the plan; a missing or malformed digest answers 422 evidence_required at /acceptance_evidence_sha256. A pack-invalid field answers its simulation validation reason; an active plan answers 409 plan_already_active, and the other simulation eligibility conflicts apply unchanged. Supports Idempotency-Key: the same key and content replays the stored answer and leaves one plan.
       parameters:
         - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: []
         ownership: owner_or_staff

@@ -7,6 +7,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 const (
@@ -40,8 +41,15 @@ type planHandler struct {
 // NewPlanHandler exposes plan request, submission, read, decision and withdrawal.
 func NewPlanHandler(svc *PlanService) http.Handler {
 	h := planHandler{svc: svc}
+	var db *Store
+	if svc != nil {
+		db = svc.store
+	}
+	// A plan request repeated with the same idempotency key replays the stored
+	// answer and leaves exactly one plan.
+	create := idempotency.New(db).Handler(http.HandlerFunc(h.handleCreate))
 	mux := httproute.NewMux()
-	mux.Handle(PlansPath, h.handleCreate, httproute.POST(planOwnerAccess))
+	mux.Handle(PlansPath, create.ServeHTTP, httproute.POST(planOwnerAccess))
 	mux.Handle(TaxpayerPlansPath, h.handleList, httproute.GET(planListAccess))
 	mux.Handle(PlanPath, h.handleGet, httproute.GET(planOwnerAccess))
 	mux.Handle(PlanSubmissionPath, h.handleSubmit, httproute.POST(planOwnerAccess))

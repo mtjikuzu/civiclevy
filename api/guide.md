@@ -2503,7 +2503,9 @@ A competing confirmation returns `409 payout_account_cooling_off`.
 ## Plan requests
 
 Use `POST /api/v1/taxpayer-accounts/{account}/plans` to save an eligible
-simulation as a `draft` plan. The request repeats the simulation inputs. A
+simulation as a `draft` plan. The request repeats the simulation inputs and
+honours `Idempotency-Key`: repeating it with the same key and content returns
+the stored answer and leaves one plan. A
 taxpayer self-service request must set `accepted_terms` to true; otherwise the
 answer is `422` `terms_not_accepted` at `/accepted_terms`. A Payments officer
 requesting a plan for a taxpayer must instead send the SHA-256 digest of the
