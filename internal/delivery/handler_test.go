@@ -199,3 +199,50 @@ func TestSeparateSourceWithoutAssignmentStaysHidden(t *testing.T) {
 	view := deliveryRequest(t, d, auth.RoleAuditor, http.MethodGet, subjectPath, 200)
 	requireEqual(t, "hidden", len(view.Deliveries), 0)
 }
+
+func TestSourceWithoutScopeCannotGrantAccessFromPayload(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistryAdmin(t)
+	createSecondSourceTables(t, st)
+	source := secondSource()
+	commitSecondEvent(t, st, secondEnvelope{ID: "untrusted-office", Subject: "draft-one", Type: "notice",
+		SpecVersion: "1.0", Source: source.CloudEventsSource, Time: testInstant, Sequence: 1, Revision: 1, Data: json.RawMessage(`{"office":"A"}`)})
+	d := NewDispatcher(st, newTestClock(testInstant), testConfig(), nil, WithSource(source))
+	registerDestination(t, d.registry, Destination{ID: "second", Subscriptions: []Subscription{{Source: source.Name}}})
+	view := deliveryRequest(t, d, auth.RoleAuditor, http.MethodGet, subjectPath, 200)
+	requireEqual(t, "hidden", len(view.Deliveries), 0)
+}
+
+func TestDeliveryStatusWithholdsResultsOnAuditFailure(t *testing.T) {
+	t.Parallel()
+	d, _, _ := failedApplication(t, false, false)
+	createFailTrigger(t, d.store, "audit_record", "INSERT", "reject_status_audit")
+	deliveryRequest(t, d, auth.RoleAuditor, http.MethodGet, subjectPath, http.StatusInternalServerError)
+}
+
+func TestDeliveryScopeCannotImportFromAnotherDatabase(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistryAdmin(t)
+	source := RegistrySource()
+	source.Store = storetest.NewRegistryAdmin(t)
+	d := NewDispatcher(st, newTestClock(testInstant), testConfig(), nil, WithSource(source))
+	deliveryRequest(t, d, auth.RoleAuditor, http.MethodGet, subjectPath, http.StatusInternalServerError)
+}
+
+func TestDeliveryScopeAcrossPoolsUsesCommittedLetter(t *testing.T) {
+	t.Parallel()
+	original, _, events := failedApplication(t, false, false)
+	source := RegistrySource()
+	pool, err := original.store.WorkerPool(t.Context(), 1)
+	requireNoError(t, "open independent source pool", err)
+	source.Store = pool
+	d := NewDispatcher(original.store, original.clock, original.cfg, original.registry, WithSource(source))
+	view := deliveryRequest(t, d, auth.RoleSupervisor, http.MethodGet, subjectPath, http.StatusOK)
+	requireEqual(t, "letter count", len(view.Deliveries), 1)
+	requireEqual(t, "event", view.Deliveries[0].EventID, events[0])
+	letter := view.Deliveries[0].DeadLetter
+	requireTrue(t, "unresolved", letter != nil)
+	deliveryRequest(t, d, auth.RoleSupervisor, http.MethodPost, fmt.Sprintf(recoveryPath, letter.ID), http.StatusOK)
+	after := deliveryRequest(t, d, auth.RoleSupervisor, http.MethodGet, subjectPath, http.StatusOK)
+	requireEqual(t, "requeued", after.Deliveries[0].State, StatePending)
+}

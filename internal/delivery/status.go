@@ -71,32 +71,40 @@ func (d *Dispatcher) status(ctx context.Context, p auth.Principal, requestID, su
 	event := accessEvent(p, requestID, "read_deliveries")
 	var view StatusView
 	var refused error
-	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if !p.HasAnyRole(auth.RoleAuditor, auth.RoleSupervisor) || p.Office == "" || !p.OfficeAssigned() {
-			refused = domain.ErrForbidden
-			event.Reason = "delivery_access_denied"
-			return writer.RecordReadDenied(ctx, tx, event)
-		}
-		if subject == "" && destination == "" {
-			refused = domain.ErrInvalid
-			event.Reason = "missing_delivery_filter"
-			return writer.RecordActionFailed(ctx, tx, event)
-		}
-		if bounds.limit < 1 || bounds.limit > 200 || bounds.offset < 0 {
-			refused = domain.ErrInvalid
-			event.Reason = "invalid_delivery_page"
-			return writer.RecordActionFailed(ctx, tx, event)
-		}
-		var err error
-		view, err = d.deliveryViews(ctx, tx, event.Office, subject, destination, bounds)
-		if err != nil {
+	record := writer.RecordRead
+	switch {
+	case !p.HasAnyRole(auth.RoleAuditor, auth.RoleSupervisor) || p.Office == "" || !p.OfficeAssigned():
+		refused = domain.ErrForbidden
+		event.Reason = "delivery_access_denied"
+		record = writer.RecordReadDenied
+	case subject == "" && destination == "":
+		refused = domain.ErrInvalid
+		event.Reason = "missing_delivery_filter"
+		record = writer.RecordActionFailed
+	case bounds.limit < 1 || bounds.limit > 200 || bounds.offset < 0:
+		refused = domain.ErrInvalid
+		event.Reason = "invalid_delivery_page"
+		record = writer.RecordActionFailed
+	default:
+		err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, scopeIsolation+", READ ONLY"); err != nil {
+				return err
+			}
+			var err error
+			view, err = d.deliveryViews(ctx, tx, event.Office, subject, destination, bounds)
 			return err
+		})
+		if err != nil {
+			return StatusView{}, err
 		}
-
 		if subject != "" {
 			event.Target = subject
 		}
-		return writer.RecordRead(ctx, tx, event)
+	}
+	// Append to the shared audit chain at read committed, after releasing
+	// the read snapshot. Withhold the result unless the audit commits.
+	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return record(ctx, tx, event)
 	})
 	if err != nil {
 		return StatusView{}, err
