@@ -12,10 +12,13 @@ import (
 )
 
 // StatusView reports the whole subject's status even when the caller narrows
-// the detail to a single destination. Destination-only lists have no roll-up.
+// the detail to a single destination. Counts cover all matching details.
 type StatusView struct {
-	Status     string `json:"status,omitempty"`
-	Deliveries []View `json:"deliveries"`
+	Total      int            `json:"total"`
+	Counts     map[string]int `json:"counts"`
+	NextOffset *int           `json:"next_offset,omitempty"`
+	Status     string         `json:"status,omitempty"`
+	Deliveries []View         `json:"deliveries"`
 }
 
 // View deliberately excludes payloads, lease credentials and raw sender errors.
@@ -63,7 +66,7 @@ func accessEvent(p auth.Principal, requestID, purpose string) audit.Event {
 		Target: deliveryKind, TargetKind: deliveryKind, Purpose: purpose, Reason: purpose}
 }
 
-func (d *Dispatcher) status(ctx context.Context, p auth.Principal, requestID, subject, destination string) (StatusView, error) {
+func (d *Dispatcher) status(ctx context.Context, p auth.Principal, requestID, subject, destination string, bounds page) (StatusView, error) {
 	writer := audit.NewWriter(d.clock)
 	event := accessEvent(p, requestID, "read_deliveries")
 	var view StatusView
@@ -79,11 +82,17 @@ func (d *Dispatcher) status(ctx context.Context, p auth.Principal, requestID, su
 			event.Reason = "missing_delivery_filter"
 			return writer.RecordActionFailed(ctx, tx, event)
 		}
-		rows, err := d.deliveryViews(ctx, tx, event.Office, subject, destination)
+		if bounds.limit < 1 || bounds.limit > 200 || bounds.offset < 0 {
+			refused = domain.ErrInvalid
+			event.Reason = "invalid_delivery_page"
+			return writer.RecordActionFailed(ctx, tx, event)
+		}
+		var err error
+		view, err = d.deliveryViews(ctx, tx, event.Office, subject, destination, bounds)
 		if err != nil {
 			return err
 		}
-		view = buildView(rows, subject, destination)
+
 		if subject != "" {
 			event.Target = subject
 		}
@@ -95,23 +104,45 @@ func (d *Dispatcher) status(ctx context.Context, p auth.Principal, requestID, su
 	return view, refused
 }
 
-func buildView(rows []View, subject, destination string) StatusView {
-	view := StatusView{Deliveries: make([]View, 0, len(rows))}
-	// Ordering is local to one source, destination and subject.
-	states := make(map[string]string)
-	for _, row := range rows {
-		key := row.source + ":" + row.Destination
-		if state := states[key]; state == "" || state == StateAcknowledged {
-			states[key] = row.State
-		}
-		if destination == "" || row.Destination == destination {
-			view.Deliveries = append(view.Deliveries, row)
-		}
+type page struct{ limit, offset int }
+
+type statusPage struct {
+	StatusView
+	page
+	destination string
+	streams     map[string]string
+}
+
+// Select detail only after checking office and subscription. The offset is
+// shared across sources. Nonmatching destinations still affect subject status.
+func (p *statusPage) include(name string) bool {
+	if p.destination != "" && p.destination != name {
+		return false
 	}
-	if subject != "" {
-		view.Status = rollup(states)
+	pos := p.Total
+	p.Total++
+	if pos < p.offset {
+		return false
 	}
-	return view
+	if pos-p.offset < p.limit {
+		return true
+	}
+	if p.NextOffset == nil {
+		p.NextOffset = &pos
+	}
+	return false
+}
+
+func (p *statusPage) record(source, name, state string) {
+	if p.destination == "" || p.destination == name {
+		p.Counts[state]++
+	}
+	// Only the first unacknowledged event in a queue determines whether
+	// the stream is blocked. Pending successors cannot hide a dead letter.
+	key := source + ":" + name
+	if current := p.streams[key]; current == "" || current == StateAcknowledged {
+		p.streams[key] = state
+	}
 }
 
 func rollup(states map[string]string) string {

@@ -11544,6 +11544,8 @@ paths:
       parameters:
         - { name: subject, in: query, schema: { type: string }, example: draft-one }
         - { name: destination, in: query, schema: { type: string }, example: local }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
       x-access-policy:
         roles: [auditor, supervisor]
         ownership: own_office
@@ -11553,12 +11555,14 @@ paths:
         description: Auditors and supervisors may inspect deliveries in their assigned active office.
       responses:
         '200':
-          description: Office-scoped delivery details in subject order
+          description: One page ordered by configured source, subject, revision, sequence, outbox ID and destination. Counts cover the full office-scoped selection.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DeliveryStatus' }
               example:
                 status: failed
+                total: 1
+                counts: { pending: 0, claimed: 0, acknowledged: 0, dead_lettered: 1 }
                 deliveries:
                   - subject: draft-one
                     event_id: event-example
@@ -19795,9 +19799,20 @@ components:
       example: 'accounting:7'
     DeliveryStatus:
       type: object
-      required: [deliveries]
+      required: [deliveries, total, counts]
       properties:
         status: { type: string, enum: [complete, in_progress, partial, failed] }
+        total: { type: integer, minimum: 0, description: Number of matching deliveries across all pages. }
+        next_offset: { type: integer, minimum: 1, description: Offset for the next page. Omitted on the last page. }
+        counts:
+          type: object
+          description: All matches by state after subject and destination filters and before pagination.
+          required: [pending, claimed, acknowledged, dead_lettered]
+          properties:
+            pending: { type: integer, minimum: 0 }
+            claimed: { type: integer, minimum: 0 }
+            acknowledged: { type: integer, minimum: 0 }
+            dead_lettered: { type: integer, minimum: 0 }
         deliveries:
           type: array
           items:

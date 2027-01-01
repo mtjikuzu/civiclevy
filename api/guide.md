@@ -1428,6 +1428,19 @@ Operation families:
   `GET /api/v1/deliveries?subject=draft-one` with an application reference
   to see the status across subscribers in their active office. Use
   `destination=local` alone or alongside the subject to narrow the list.
+  Each page contains up to 100 deliveries by default. Set `limit` from 1
+  through 200 and start at `offset=0`. To continue, pass `next_offset` as
+  `offset` with the same filters until the response omits `next_offset`.
+  Invalid or repeated paging parameters return `422`. Results follow
+  configured source order, then subject, revision, sequence, outbox ID and
+  destination. Each request checks current access and data, so changes
+  between requests can shift page boundaries.
+
+  `total` and `counts` by state cover all matching deliveries across pages,
+  including pending events awaiting dispatch. With a subject, `status`
+  always covers all its visible subscribers, even with a destination filter.
+  Only the selected page includes attempts and dead-letter handles.
+
   Registry's current assignment applies as soon as a transfer is accepted,
   even when the recorded event or account still shows the former office.
   An application without a taxpayer or registration uses its recorded office.
