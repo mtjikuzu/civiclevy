@@ -8707,7 +8707,7 @@ paths:
       operationId: post_api_v1_tourist_claims_claim_payout
       tags: [Payments]
       summary: Pay a tourist claim
-      description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once; a cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
+      description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once; a cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim waiting for an inspection answers 409 inspection_pending, a claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
       x-access-policy:

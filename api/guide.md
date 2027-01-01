@@ -1769,8 +1769,9 @@ window to `expired` while they still await their exit check or inspection.
 A payments officer records the payout of an exit-validated claim with
 `POST /api/v1/tourist-claims/{claim}/payout`. The claim's configured payout
 mode selects the rail and the refundable amount is the claim's VAT total. A
-claim that has not been exit validated answers `409 exit_not_validated`; a
-claim already paid answers `409 claim_already_paid`.
+claim waiting for an inspection answers `409 inspection_pending`; a claim that
+has not been exit validated answers `409 exit_not_validated`; a claim already
+paid answers `409 claim_already_paid`.
 
 A `card` credit or `cash_desk` payment supplies the SHA-256 digest of the
 payment evidence in `evidence_sha256` and is confirmed at once. A cash desk

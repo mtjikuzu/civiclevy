@@ -29,6 +29,7 @@ const (
 	castTillSupervisorToken         = "till-supervisor-a"
 	castCustomsOfficerToken         = "customs-officer-a"
 	castRefundOperatorToken         = "refund-operator-a"
+	castRefundOperator2Token        = "refund-operator-b"
 	castLedgerMakerToken            = "accounting-a"
 	castLedgerApproverToken         = "accounting-supervisor-a"
 	castChiefAccountantToken        = "chief-accountant-a"
@@ -66,6 +67,7 @@ type paymentsCast struct {
 	TillSupervisor     castMember
 	CustomsOfficer     castMember
 	RefundOperator     castMember
+	RefundOperator2    castMember
 	LedgerMaker        castMember
 	LedgerApprover     castMember
 	ChiefAccountant    castMember
@@ -147,6 +149,10 @@ var cast = paymentsCast{
 		Token: castRefundOperatorToken,
 		Role:  paymentsmodule.RoleRefundOperator,
 	},
+	RefundOperator2: castMember{
+		Token: castRefundOperator2Token,
+		Role:  paymentsmodule.RoleRefundOperator,
+	},
 	LedgerMaker: castMember{
 		Token:    castLedgerMakerToken,
 		Role:     castRoleAccountingOfficer,
@@ -179,7 +185,7 @@ func paymentsCastMembers() []castMember {
 		cast.Taxpayer, cast.Representative, cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer,
 		cast.RefundOfficer2, cast.RefundApprover, cast.RefundApprover2, cast.Commissioner,
 		cast.TreasuryOfficer, cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor,
-		cast.CustomsOfficer, cast.RefundOperator, cast.LedgerMaker, cast.LedgerApprover,
+		cast.CustomsOfficer, cast.RefundOperator, cast.RefundOperator2, cast.LedgerMaker, cast.LedgerApprover,
 		cast.ChiefAccountant, cast.AccountingOfficerB, cast.Service,
 	}
 }
@@ -190,7 +196,7 @@ func paymentsCastPrincipals() map[string]auth.Principal {
 		cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer, cast.RefundOfficer2, cast.RefundApprover,
 		cast.RefundApprover2, cast.Commissioner, cast.TreasuryOfficer,
 		cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor, cast.CustomsOfficer, cast.RefundOperator,
-		cast.AccountingOfficerB,
+		cast.RefundOperator2, cast.AccountingOfficerB,
 	}
 	principals := make(map[string]auth.Principal, len(members))
 	for _, member := range members {

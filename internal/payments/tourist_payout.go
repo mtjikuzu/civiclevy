@@ -26,13 +26,14 @@ const (
 	touristPayoutAuditPurpose = "tourist_payout"
 	fieldPayingAccount        = "paying_account"
 
-	payoutAccountPointer = "/payout_account_reference"
-	payoutEvidenceDetail = "Supply the 64-digit hexadecimal SHA-256 hash of the payment evidence."
-	payoutAccountDetail  = "Supply a verified payout account."
-	payoutExitDetail     = "The claim's exit must be validated before payout."
-	payoutPaidDetail     = "The claim has already been paid."
-	payoutQueuedDetail   = "The claim already has a payout in progress."
-	payoutCashCapDetail  = "The cash desk payout exceeds the pack's cash cap."
+	payoutAccountPointer   = "/payout_account_reference"
+	payoutEvidenceDetail   = "Supply the 64-digit hexadecimal SHA-256 hash of the payment evidence."
+	payoutAccountDetail    = "Supply a verified payout account."
+	payoutExitDetail       = "The claim's exit must be validated before payout."
+	payoutInspectionDetail = "The claim waits for a customs inspection before it can be paid."
+	payoutPaidDetail       = "The claim has already been paid."
+	payoutQueuedDetail     = "The claim already has a payout in progress."
+	payoutCashCapDetail    = "The cash desk payout exceeds the pack's cash cap."
 )
 
 // TouristPayoutRequest records a payout confirmation or a bank destination.
@@ -133,6 +134,8 @@ func touristPayoutRefusal(row storedTouristClaim) error {
 		return domain.NewConflict(domain.ReasonClaimAlreadyPaid, borderStatePointer, payoutPaidDetail)
 	case TouristClaimStatePayoutQueued:
 		return domain.NewConflict(domain.ReasonInvalidState, borderStatePointer, payoutQueuedDetail)
+	case TouristClaimStateInspectionRequired:
+		return domain.NewConflict(domain.ReasonInspectionPending, borderStatePointer, payoutInspectionDetail)
 	default:
 		return domain.NewConflict(domain.ReasonExitNotValidated, borderStatePointer, payoutExitDetail)
 	}
