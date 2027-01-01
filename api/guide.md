@@ -2327,6 +2327,8 @@ identifier must match the pack's `payments.payoutAccounts.format`; otherwise
 the answer is `422` with `account_identifier_invalid` at
 `/account_identifier`. A missing holder name answers `422` with
 `holder_name_required` at `/holder_name`. A new account starts `unverified`.
+Repeating the request with the same `Idempotency-Key` and body replays the
+stored answer and registers no second account.
 
 ### Third-party accounts
 

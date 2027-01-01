@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,5 +255,36 @@ func assertRefundIntake(t *testing.T, svc *PayoutAccountService, ref string, sta
 	var claim RefundClaim
 	if rec.Code != status || json.Unmarshal(rec.Body.Bytes(), &claim) != nil || claim.PayoutAccountReference != ref {
 		t.Fatalf("refund claim = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestKeyedRegistrationReplaysWithoutSecondAccount(t *testing.T) {
+	t.Parallel()
+	st, pack, _ := payoutTestRuntime(t)
+	svc := NewPayoutAccountService(PayoutAccountDeps{
+		Store: st, Pack: pack, Clock: coolingClock(1), Registry: payoutRegistry(),
+		StepUp: payoutTestStepUp{valid: payoutTestCode},
+	})
+	h := NewPayoutAccountHandler(svc)
+	body, err := json.Marshal(payoutRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, PayoutAccountsPath, strings.NewReader(string(body)))
+		req = req.WithContext(auth.WithPrincipal(req.Context(), payoutOwner()))
+		req.Header.Set("Idempotency-Key", "register-once")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	first, second := post(), post()
+	if first.Code != http.StatusCreated || second.Code != http.StatusCreated ||
+		first.Body.String() != second.Body.String() {
+		t.Fatalf("keyed registrations = %d %s and %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	accounts, err := svc.ListByTaxpayer(t.Context(), payoutOwner(), "list", payoutTestTaxpayer)
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("accounts after a replayed registration = %+v, %v; want one", accounts, err)
 	}
 }
