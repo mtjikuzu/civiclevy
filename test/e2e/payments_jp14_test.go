@@ -248,7 +248,7 @@ func (j *jp14Journey) setupReturns(t *testing.T) {
 	j.sendPaymentCredit(t, "T6", "PAY-JP14-T6", j.t6.returnRef, jp14Amount250, jp14DayJan)
 	drainPaymentsDelivery(t, j.a)
 	j.t2Flag = j.flagEventID(t, j.t2.returnRef)
-	j.t2Cred = j.returnCredit(t, j.t2.returnRef, 1).CreditReference
+	j.t2Cred = j.returnCredit(t, j.t2.returnRef).CreditReference
 	credit := j.reservable(t, j.t6.account)
 	if credit.Free != jp14Amount250 || credit.Held != jp14Amount100 || len(credit.Credits) != 2 {
 		t.Fatalf("T6 reservable credit = %+v, want 250.00 free and 100.00 held", credit)
@@ -341,12 +341,12 @@ func (j *jp14Journey) reservable(t *testing.T, account string) accounting.Reserv
 	return credit
 }
 
-func (j *jp14Journey) returnCredit(t *testing.T, returnRef string, version int) accounting.ReturnCredit {
+func (j *jp14Journey) returnCredit(t *testing.T, returnRef string) accounting.ReturnCredit {
 	t.Helper()
 	credit, err := (accounting.ReturnCreditQuery{Store: j.a.accountingStore, Pack: j.a.pack}).
-		ReturnCredit(t.Context(), returnRef, version)
+		ReturnCredit(t.Context(), returnRef, 1)
 	if err != nil {
-		t.Fatalf("read return credit %s v%d: %v", returnRef, version, err)
+		t.Fatalf("read return credit %s: %v", returnRef, err)
 	}
 	return credit
 }
@@ -674,7 +674,7 @@ func (j *jp14Journey) assertReleasedClaim(t *testing.T) {
 		ledger.Reservation.Amount != jp14Amount100 {
 		t.Fatalf("T2 reservation after release = %+v, want active 100.00", ledger.Reservation)
 	}
-	returnCredit := j.returnCredit(t, j.t2.returnRef, 1)
+	returnCredit := j.returnCredit(t, j.t2.returnRef)
 	if returnCredit.Held {
 		t.Fatalf("T2 return credit %s is still held after release", returnCredit.CreditReference)
 	}
@@ -708,7 +708,7 @@ func (j *jp14Journey) declineThirdVerification(t *testing.T) {
 	if got := j.instructionCount(t, jp14EventCancelled, j.t3Claim); got != 0 {
 		t.Fatalf("refund_cancelled instructions for declined claim = %d, want 0", got)
 	}
-	credit := j.returnCredit(t, j.t3.returnRef, 1)
+	credit := j.returnCredit(t, j.t3.returnRef)
 	if !credit.Held {
 		t.Fatalf("T3 credit %s lost its hold on decline", credit.CreditReference)
 	}
@@ -725,8 +725,8 @@ func (j *jp14Journey) claimRestoredReturnHold(t *testing.T) {
 		filing.EventType(filing.ActionRefundClaimFlagged), j.t3.returnRef); got != 1 {
 		t.Fatalf("restored Filing flag events = %d, want only the original version", got)
 	}
-	j.t3RestoredCred = j.returnCredit(t, j.t3.returnRef, 1).CreditReference
-	credit := j.returnCredit(t, j.t3.returnRef, 1)
+	j.t3RestoredCred = j.returnCredit(t, j.t3.returnRef).CreditReference
+	credit := j.returnCredit(t, j.t3.returnRef)
 	if !credit.Held || credit.CreditReference != j.t3RestoredCred {
 		t.Fatalf("restored credit = %+v, want held at %s", credit, j.t3RestoredCred)
 	}
@@ -741,7 +741,7 @@ func (j *jp14Journey) claimRestoredReturnHold(t *testing.T) {
 		t.Fatalf("restored verification opened from ledger facts = %+v, want open for %s",
 			verification, j.t3RestoredCred)
 	}
-	if standing := j.returnCredit(t, j.t3.returnRef, 1); !standing.Held ||
+	if standing := j.returnCredit(t, j.t3.returnRef); !standing.Held ||
 		standing.CreditReference != j.t3RestoredCred {
 		t.Fatalf("restored credit after claim = %+v, want hold standing on %s",
 			standing, j.t3RestoredCred)
@@ -798,7 +798,7 @@ func (j *jp14Journey) finishDeferredHandoff(t *testing.T, eventID string) {
 	t.Helper()
 	redeliverOutboxEvent(t, j.a, j.a.filingStore, jp14FilingDelivery, eventID)
 	drainPaymentsDelivery(t, j.a)
-	posted := j.returnCredit(t, j.t9Return, 1)
+	posted := j.returnCredit(t, j.t9Return)
 	if posted.CreditReference == "" || !posted.Held {
 		t.Fatalf("T9 posted credit = %+v, want a held credit", posted)
 	}
