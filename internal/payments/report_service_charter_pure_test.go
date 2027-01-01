@@ -184,7 +184,7 @@ func assertServiceCharterTurnaroundRows(t *testing.T, withheld, visible serviceC
 		OutsideCount: 1, OutsideValue: "50.00",
 		WithinShareCount: "0.75", WithinShareValue: "0.375",
 		OutsideShareCount: "0.25", OutsideShareValue: "0.625",
-		LimitDays: 30, PausedDays: 6,
+		LimitDays: 30, PausedDays: 5,
 	}
 	if visible != wantVisible {
 		t.Fatalf("visible turnaround = %+v, want %+v", visible, wantVisible)

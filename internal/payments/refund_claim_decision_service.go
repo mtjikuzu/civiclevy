@@ -191,6 +191,9 @@ func (s refundClaims) decideTx(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if err != nil {
 		return RefundClaim{}, err
 	}
+	if err := claim.CheckDecision(); err != nil {
+		return RefundClaim{}, err
+	}
 	if claim.State != refundPendingApproval {
 		return RefundClaim{}, domain.NewConflict(domain.ReasonInvalidState,
 			refundStatePointer, refundStateDecisionDetail)

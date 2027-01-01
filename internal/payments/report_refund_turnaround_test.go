@@ -173,7 +173,7 @@ func TestReportBuildRefundTurnaroundShareWithinThirtyDays(t *testing.T) {
 		OutsideCount: 2, OutsideValue: "200.00",
 		WithinShareCount: "0.8", WithinShareValue: "0.8",
 		OutsideShareCount: "0.2", OutsideShareValue: "0.2",
-		LimitDays: 30, PausedDays: 5,
+		LimitDays: 30, PausedDays: 4,
 	}
 	if rows[0] != want {
 		t.Fatalf("refund turnaround row = %+v, want %+v", rows[0], want)

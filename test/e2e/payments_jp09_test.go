@@ -415,7 +415,7 @@ func jp09AssertClaimRead(t *testing.T, a *app, party *jp09Party, claim paymentsm
 	t.Helper()
 	detail := jp09ReadClaim(t, a, party.owner, claim.Reference)
 	if detail.Amount != jp09ClaimAmount || detail.State != claim.State ||
-		detail.DueDay != "2027-01-13" || detail.NetAgeDays != 1 {
+		detail.DueDay != "2027-01-14" || detail.NetAgeDays != 0 {
 		t.Fatalf("claim detail = %+v", detail)
 	}
 	items := jp09Claims(t, a, party)

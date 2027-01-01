@@ -198,10 +198,10 @@ func (s refundClaims) applyDecision(ctx context.Context, tx pgx.Tx, v *refundVer
 			return err
 		}
 		after := before
-		after.State, after.RefusalReason = refundRefused, "verification_declined"
+		after.State, after.RefusalReason = RefundClaimStateRejected, ""
 		after.CreditReference, after.PauseReason, after.VerificationReference = "", "", ""
 		after.Revision++
-		return s.saveClaimTransition(ctx, tx, before, after, audit.HistoryRecord{Actor: actor.ID, Channel: channelForPaymentActor(actor), Reason: after.RefusalReason})
+		return s.saveClaimTransition(ctx, tx, before, after, audit.HistoryRecord{Actor: actor.ID, Channel: channelForPaymentActor(actor), Reason: "verification_declined"})
 	}
 	return nil
 }

@@ -7160,7 +7160,7 @@ paths:
                 refundable_net_credit: '110.00'
                 state: submitted
                 created_at: '2026-12-15T12:00:00Z'
-                due_day: '2027-01-13'
+                due_day: '2027-01-14'
                 net_age_days: 1
                 pauses: []
                 revision: 1
@@ -7207,7 +7207,7 @@ paths:
                 refundable_net_credit: '110.00'
                 state: submitted
                 created_at: '2026-12-15T12:00:00Z'
-                due_day: '2027-01-13'
+                due_day: '2027-01-14'
                 net_age_days: 1
                 pauses: []
                 revision: 1
@@ -7340,7 +7340,7 @@ paths:
                 refundable_net_credit: '110.00'
                 state: withdrawn
                 created_at: '2026-12-15T12:00:00Z'
-                due_day: '2027-01-13'
+                due_day: '2027-01-14'
                 net_age_days: 1
                 pauses: []
                 revision: 2

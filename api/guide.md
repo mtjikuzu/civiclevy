@@ -2098,11 +2098,14 @@ another office receives `404`.
 
 The claim read also reports the refund clock: `due_day`, `net_age_days` and
 every `pauses` row with its `reason`, `opened_at` and optional
-`closed_at`. The clock starts on the day the claim is accepted. Net age is
-the elapsed days in the pack's calendar or working-day count less paused days,
-never below zero and never above the elapsed days. The due day is the day the
-net age reaches the pack limit. A pause opens once per claim and reason; a
-second request while it is open leaves the existing pause. The daily
+`closed_at`. The acceptance day is day zero and each later counted day moves
+the clock forward. Net age is the elapsed days in the pack's calendar or
+working-day count less paused days, never below zero and never above the
+elapsed days. A pause counts from its opening day up to the day before it
+closes, and an open pause counts through the evaluation day. The due day is
+the counted day on which the net age reaches the pack limit. A pause opens
+once per claim and reason; a second request while it is open leaves the
+existing pause. The daily
 `refund_clock` job closes claimant response pauses when the pack's claimant answer window
 has ended.
 
@@ -2162,8 +2165,9 @@ the new revision. The maker receives `403 maker_is_approver`.
 
 An approved release enters `releasing`. Only the ledger’s confirmation
 closes the pause and sends the reservation. An approved decline closes
-the claim as `refused` with reason `verification_declined`. No cancellation
-is needed because the ledger has no reservation to undo.
+the claim as `rejected`, recording `verification_declined` as the history
+reason. No cancellation is needed because the ledger has no reservation to
+undo.
 
 ### Refund funding
 
