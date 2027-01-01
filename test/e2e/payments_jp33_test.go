@@ -101,7 +101,7 @@ func jp33PackAdjust(pack *countrypack.Pack) {
 // with the switch on.
 func (j *jp33Journey) stepSwitchOffMountsNothing() {
 	t := j.t
-	body := j.claimRequest(jp33Agency, jp33AgencyClaim, jp33Basis)
+	body := j.claimRequest(jp33Agency, jp33Basis)
 	body["taxpayer_reference"] = "TPN-NONE"
 	resp := j.post(paymentsmodule.AgencyClaimsPath, cast.RefundOfficer.Token, body, "")
 	journeyProblemResponse(t, "record claim with the switch off", resp, http.StatusNotFound)
@@ -177,9 +177,9 @@ func (j *jp33Journey) reserveAndAdopt(reservations []jp33Reservation) {
 	}
 }
 
-func (j *jp33Journey) claimRequest(agency, amount, basis string) map[string]any {
+func (j *jp33Journey) claimRequest(agency, basis string) map[string]any {
 	return map[string]any{
-		"agency": agency, "amount_outstanding": amount, "basis": basis,
+		"agency": agency, "amount_outstanding": jp33AgencyClaim, "basis": basis,
 		"evidence_sha256": jp33EvidenceDigest,
 	}
 }
@@ -195,7 +195,7 @@ func (j *jp33Journey) post(path, token string, body any, key string) httpResult 
 }
 
 func (j *jp33Journey) recordAgencyClaim(tp *jp33Taxpayer, key string) httpResult {
-	body := j.claimRequest(jp33Agency, jp33AgencyClaim, jp33Basis)
+	body := j.claimRequest(jp33Agency, jp33Basis)
 	body["taxpayer_reference"] = tp.party.taxpayerRef
 	return j.post(paymentsmodule.AgencyClaimsPath, cast.RefundOfficer.Token, body, key)
 }
@@ -245,11 +245,11 @@ func (j *jp33Journey) stepRecordAndApproveAgencyClaim() {
 
 func (j *jp33Journey) agencyClaimRefusals() {
 	t := j.t
-	unknown := j.claimRequest(jp33UnlistedAgency, jp33AgencyClaim, jp33Basis)
+	unknown := j.claimRequest(jp33UnlistedAgency, jp33Basis)
 	unknown["taxpayer_reference"] = j.t1.party.taxpayerRef
 	jp10RequireProblem(t, "unlisted agency", j.post(paymentsmodule.AgencyClaimsPath, cast.RefundOfficer.Token, unknown, ""),
 		http.StatusUnprocessableEntity, "agency_unknown", "/agency")
-	noBasis := j.claimRequest(jp33Agency, jp33AgencyClaim, " ")
+	noBasis := j.claimRequest(jp33Agency, " ")
 	noBasis["taxpayer_reference"] = j.t1.party.taxpayerRef
 	jp10RequireProblem(t, "claim without basis", j.post(paymentsmodule.AgencyClaimsPath, cast.RefundOfficer.Token, noBasis, ""),
 		http.StatusUnprocessableEntity, "basis_required", "/basis")
