@@ -190,3 +190,11 @@ func TestWithFilingFactsForTestAppliesOption(t *testing.T) {
 		t.Fatalf("filing facts option = %#v, want the supplied port", config.filingFacts)
 	}
 }
+
+func TestPaymentsFilingFactsDefaultsToTheRealAdapter(t *testing.T) {
+	t.Parallel()
+	facts := buildOptions{filingStore: &store.Store{}}.paymentsFilingFacts()
+	if _, ok := facts.(*FilingFacts); !ok {
+		t.Fatalf("default Payments filing facts = %T, want *FilingFacts", facts)
+	}
+}
