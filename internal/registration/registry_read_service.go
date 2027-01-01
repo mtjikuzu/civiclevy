@@ -35,8 +35,12 @@ func (s *Service) registryRead(ctx context.Context, actor auth.Principal, tin, d
 		if !found {
 			return registryView{}, domain.ErrNotFound, nil
 		}
-		if err := s.authorizeDossierRead(ctx, tx, actor, info); err != nil {
+		err = s.authorizeDossierRead(ctx, tx, actor, info)
+		if isRefusal(err) {
 			return registryView{}, err, nil
+		}
+		if err != nil {
+			return registryView{}, nil, err
 		}
 		view, err := s.registryProjection(ctx, tx, taxpayer, at)
 		event.office, event.target = info.Office, info.Reference

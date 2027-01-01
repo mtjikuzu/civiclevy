@@ -61,9 +61,9 @@ func TestF1wAssessmentNoticeWaitsForAcknowledgementThroughHTTP(t *testing.T) {
 		t.Fatalf("version state before acknowledgement = %s, want handed_over", handedOver.State)
 	}
 
-	a.dispatchPass(t)
+	a.dispatchWhileAccountingUnavailable(t)
 	clk.atLocal("2027-01-05", "10:00:00")
-	a.dispatchPass(t)
+	a.dispatchWhileAccountingUnavailable(t)
 	filingF1wAssertNoNotice(t, a, opened.Reference)
 	stillHandedOver := journeyDecodeResponse[filing.ReturnVersionView](t, "read version after an hour",
 		a.filingSubmitCall(t, "read version after an hour", http.MethodGet,

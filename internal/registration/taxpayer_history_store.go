@@ -10,10 +10,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-func historySnapshot(ctx context.Context, tx pgx.Tx) error {
-	_, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-	return err
-}
+const (
+	snapshotIsolation      = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+	snapshotAuditIsolation = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+)
 
 // Take both the value and its provenance from the revision that changed it.
 // A backdated correction can otherwise carry a future bank from its base.

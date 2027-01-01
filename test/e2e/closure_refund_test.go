@@ -50,6 +50,9 @@ func TestClosureRefundClaimOpensFromRegistryTaskAndConfirmsSettlement(t *testing
 			registryRef, regRef, amount)
 	}
 
+	// Deliver the reservation acknowledgement before advancing the claim
+	// to the queued state for the settlement fixture.
+	a.dispatchPass(t)
 	if _, err := a.services.PaymentsStore.Exec(t.Context(), `UPDATE payments.refund_claim
 		SET state='queued', net_residual_minor=amount_minor, voucher_number='V-CLOSURE'
 		WHERE reference=$1`, claimRef); err != nil {
