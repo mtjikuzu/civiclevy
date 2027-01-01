@@ -1842,7 +1842,9 @@ A refund officer records a claim with `POST /api/v1/agency-claims`, naming the
 `evidence_sha256`. The claim starts `proposed`. An agency the pack does not
 list answers `422` with `agency_unknown` at `/agency`; a blank basis answers
 `422` with `basis_required` at `/basis`; a missing or malformed digest answers
-`422` with `evidence_required` at `/evidence_sha256`.
+`422` with `evidence_required` at `/evidence_sha256`. Repeating the request
+with the same `Idempotency-Key` returns the stored claim and records nothing
+new.
 
 `GET /api/v1/agency-claims/{agency_claim}` returns one claim. Only Payments
 officers may read claims; other authenticated callers receive `403` with

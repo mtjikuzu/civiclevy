@@ -7,6 +7,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 var agencyClaimCreateAccess = httproute.Access{
@@ -54,17 +55,29 @@ func (h agencyClaimHandler) handleCreate(w http.ResponseWriter, r *http.Request)
 		writeAgencyClaimForbidden(w, r)
 		return
 	}
-	var req CreateAgencyClaimRequest
-	if err := api.DecodeJSON(r, &req); err != nil {
-		api.WriteErrorProblem(w, r, err)
-		return
+	h.replayable(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req CreateAgencyClaimRequest
+		if err := api.DecodeJSON(r, &req); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+		claim, err := h.svc.Create(r.Context(), actor, api.RequestID(r.Context()), req)
+		if err != nil {
+			writePayoutError(w, r, err)
+			return
+		}
+		writePayoutJSON(w, http.StatusCreated, claim)
+	})).ServeHTTP(w, r)
+}
+
+// replayable stores the response under the caller's Idempotency-Key so a
+// repeated request records one claim, not two. Without a store there is
+// nothing to replay from and the request runs once.
+func (h agencyClaimHandler) replayable(next http.Handler) http.Handler {
+	if h.svc.store == nil {
+		return next
 	}
-	claim, err := h.svc.Create(r.Context(), actor, api.RequestID(r.Context()), req)
-	if err != nil {
-		writePayoutError(w, r, err)
-		return
-	}
-	writePayoutJSON(w, http.StatusCreated, claim)
+	return idempotency.New(h.svc.store).Handler(next)
 }
 
 func (h agencyClaimHandler) handleGet(w http.ResponseWriter, r *http.Request) {
