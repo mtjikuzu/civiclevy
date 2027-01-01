@@ -1,18 +1,12 @@
 package e2e
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/mtjikuzu/civiclevy/internal/accounting"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 )
@@ -43,72 +37,18 @@ type a1xReply struct {
 	BusinessReferences []string
 }
 
-type a1xRealRoute struct {
-	a        *app
-	receiver accounting.HandoffReceiver
-	inbox    *filing.Inbox
-}
-
-func newA1xRealRoute(t *testing.T, a *app) *a1xRealRoute {
+func a1xDeliver(t *testing.T, a *app, handoffRef string) []a1xReply {
 	t.Helper()
-	pack := a.pack
-	hasRule := func(kind string) bool {
-		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
-			return rule.Kind == kind
-		})
-	}
-	handlers := append(accounting.AssessmentHandlers(pack, a.clock), accounting.AllocationHandler())
-	handlers = append(handlers, accounting.ChargeHandlers(pack, a.clock)...)
-	service, err := accounting.NewService(hasRule, handlers...)
-	if err != nil {
-		t.Fatalf("build real accounting service: %v", err)
-	}
-	acks := filing.NewHandoffAcknowledgements(pack)
-	refusals := filing.NewHandoffRefusals()
-	inbox := filing.NewInbox(a.filingStore, a.clock, filing.WithInboxApply(
-		func(ctx context.Context, tx pgx.Tx, event filing.Event) error {
-			if event.Type == filing.EventTypeLiabilityHandoffRefused {
-				return refusals.Apply(ctx, tx, event)
-			}
-			return acks.Apply(ctx, tx, event)
-		}))
-	return &a1xRealRoute{
-		a: a,
-		receiver: accounting.HandoffReceiver{
-			Store:   a.accountingStore,
-			Intake:  accounting.HandoffIntake{Pack: pack, Clock: a.clock},
-			Service: service,
-		},
-		inbox: inbox,
-	}
+	marker := readJSONCount(t, a.accountingStore, `SELECT COALESCE(MAX(id),0) FROM accounting.outbox`)
+	a.finishDelivery(t)
+	return a1xReadReplies(t, a, handoffRef, marker)
 }
 
-func (r *a1xRealRoute) deliver(t *testing.T, handoffRef string) []a1xReply {
-	t.Helper()
-	marker := r.send(t, handoffRef)
-	return r.readReplies(t, handoffRef, marker)
-}
-
-func (r *a1xRealRoute) send(t *testing.T, handoffRef string) int64 {
+func a1xReadReplies(t *testing.T, a *app, handoffRef string, marker int64) []a1xReply {
 	t.Helper()
 	ctx := t.Context()
-	event := a1xLatestHandoffEvent(t, r.a, handoffRef)
-	var marker int64
-	if err := r.a.accountingStore.QueryRow(ctx,
-		`SELECT COALESCE(MAX(id), 0) FROM accounting.outbox`).Scan(&marker); err != nil {
-		t.Fatalf("read accounting outbox marker: %v", err)
-	}
-	if err := r.receiver.SendEvent(ctx, "accounting", event); err != nil {
-		t.Fatalf("deliver handoff %s to the real receiver: %v", handoffRef, err)
-	}
-	return marker
-}
-
-func (r *a1xRealRoute) readReplies(t *testing.T, handoffRef string, marker int64) []a1xReply {
-	t.Helper()
-	ctx := t.Context()
-	rows, err := r.a.accountingStore.Query(ctx,
-		`SELECT event_id, source, event_type, subject, event_time, data
+	rows, err := a.accountingStore.Query(ctx,
+		`SELECT event_id, event_type, event_time, data
 		 FROM accounting.outbox
 		 WHERE id > $1 AND event_type IN ($2, $3)
 		 ORDER BY id`, marker,
@@ -121,16 +61,12 @@ func (r *a1xRealRoute) readReplies(t *testing.T, handoffRef string, marker int64
 	var replies []a1xReply
 	for rows.Next() {
 		var reply a1xReply
-		var source, subject string
 		var data []byte
-		if err := rows.Scan(&reply.EventID, &source, &reply.Type, &subject, &reply.Time, &data); err != nil {
+		if err := rows.Scan(&reply.EventID, &reply.Type, &reply.Time, &data); err != nil {
 			t.Fatalf("scan accounting reply: %v", err)
 		}
-		if err := r.inbox.Receive(ctx, filing.Destination, filing.Event{
-			ID: reply.EventID, Source: source, Type: reply.Type,
-			Subject: subject, Time: reply.Time, Data: data,
-		}); err != nil {
-			t.Fatalf("apply accounting reply %s: %v", reply.EventID, err)
+		if got := a1xCountFilingInboxEvents(t, a, reply.EventID); got != 1 {
+			t.Fatalf("Filing received %s %d times", reply.EventID, got)
 		}
 		if reply.Type == filing.EventTypeLiabilityHandoffRefused {
 			refusal, err := filing.ReadLiabilityHandoffRefused(data)
@@ -309,15 +245,15 @@ type a1xReplacementSetup struct {
 	replacementEntry filing.LiabilityHandoffRequested
 }
 
-func a1xStageReplacement(t *testing.T, a *app, route *a1xRealRoute) a1xReplacementSetup {
+func a1xStageReplacement(t *testing.T, a *app) a1xReplacementSetup {
 	t.Helper()
 	returnRef := a1xStartReturn(t, a, a1xV1Fields)
 	a1xSubmitVersion(t, a, returnRef, "a1x-v1")
 	first := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseFirstPosting, 1)
-	a1xAssertAcknowledged(t, route.deliver(t, first))
+	a1xAssertAcknowledged(t, a1xDeliver(t, a, first))
 	a1xAmendVersion(t, a, returnRef, a1xV2Fields, "a1x-v2")
 	second := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseSupersede, 2)
-	a1xAssertAcknowledged(t, route.deliver(t, second))
+	a1xAssertAcknowledged(t, a1xDeliver(t, a, second))
 	a1xCancelStandingVersion(t, a, returnRef)
 	cancelRef := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseCancel, 1)
 	cancelPayload := a1xFilingHandoffPayload(t, a, cancelRef)
@@ -386,17 +322,22 @@ func a1xAssertJournalHoldsReplacement(t *testing.T, a *app,
 func TestA1xRefusedReplacementRetriedThroughFilingAPI(t *testing.T) {
 	t.Parallel()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "a1xreplacement").url)
-	route := newA1xRealRoute(t, a)
-	setup := a1xStageReplacement(t, a, route)
 
-	refused := a1xAssertRefused(t, route.deliver(t, setup.replacementRef),
+	setup := a1xStageReplacement(t, a)
+
+	// Hold only the cancellation to force the replacement to arrive
+	// first. Both requests and both replies still use the dispatcher.
+	cancel := a1xLatestHandoffEvent(t, a, setup.cancelRef)
+	holdFilingDelivery(t, a, cancel.ID)
+	refused := a1xAssertRefused(t, a1xDeliver(t, a, setup.replacementRef),
 		a1xReversalTargetNotPosted)
 	if got := a1xReadHandoff(t, a, setup.replacementRef); got.State != filing.HandoffStateRefused ||
 		got.RefusalReason != a1xReversalTargetNotPosted {
 		t.Fatalf("refused replacement view = %+v", got)
 	}
 
-	a1xAssertAcknowledged(t, route.deliver(t, setup.cancelRef))
+	redeliverOutboxEvent(t, a, a.filingStore, jp14FilingDelivery, cancel.ID)
+	a1xAssertAcknowledged(t, a1xDeliver(t, a, setup.cancelRef))
 	retryAt := a.clock.Now().Add(time.Hour)
 	a.clock.Set(retryAt)
 	retried := a1xRetryHandoff(t, a, setup.replacementRef)
@@ -427,13 +368,13 @@ func TestA1xRefusedReplacementRetriedThroughFilingAPI(t *testing.T) {
 	if got := a1xHandoffRef(t, a, setup.returnRef, filing.HandoffCauseSupersede, 3); got != setup.replacementRef {
 		t.Fatalf("replacement handoff reference changed to %s, want %s", got, setup.replacementRef)
 	}
-	a.finishDelivery(t)
+	finishMoneyJourney(t, a)
 }
 
 func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 	t.Parallel()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "a1xrefund").url)
-	route := newA1xRealRoute(t, a)
+
 	returnRef := a1xStartReturn(t, a, a1xRefundFields)
 	a1xSubmitVersion(t, a, returnRef, "a1x-refund-v1")
 	firstRef := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseFirstPosting, 1)
@@ -441,11 +382,11 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 	if !firstPayload.RefundVerifyHold {
 		t.Fatalf("original refund handoff refund_verify_hold = false, want true")
 	}
-	a1xAssertAcknowledged(t, route.deliver(t, firstRef))
+	a1xAssertAcknowledged(t, a1xDeliver(t, a, firstRef))
 
 	a1xAmendVersion(t, a, returnRef, a1xV1Fields, "a1x-refund-v2")
 	supersedeRef := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseSupersede, 2)
-	a1xAssertAcknowledged(t, route.deliver(t, supersedeRef))
+	a1xAssertAcknowledged(t, a1xDeliver(t, a, supersedeRef))
 
 	a1xCancelStandingVersion(t, a, returnRef)
 	cancelRef := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseCancel, 1)
@@ -467,7 +408,7 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 	if !refundFlag {
 		t.Fatalf("restored assessment refund_flag = false, want true")
 	}
-	ack := a1xAssertAcknowledged(t, route.deliver(t, cancelRef))
+	ack := a1xAssertAcknowledged(t, a1xDeliver(t, a, cancelRef))
 	if len(ack.BusinessReferences) != 2 ||
 		ack.BusinessReferences[1] != restored.Entries[1].BusinessReference {
 		t.Fatalf("restored handoff acknowledgement references = %v", ack.BusinessReferences)
@@ -492,10 +433,10 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 	if activeHolds != 1 {
 		t.Fatalf("restored refund credit active verification holds = %d, want 1", activeHolds)
 	}
-	a.finishDelivery(t)
+	finishMoneyJourney(t, a)
 }
 
-func a1xMismatchedCurrencyDelivery(t *testing.T, a *app, route *a1xRealRoute,
+func a1xMismatchedCurrencyDelivery(t *testing.T, a *app,
 	handoffRef, reason string,
 ) a1xReply {
 	t.Helper()
@@ -507,7 +448,7 @@ func a1xMismatchedCurrencyDelivery(t *testing.T, a *app, route *a1xRealRoute,
 	a.dispatchPass(t)
 	a.pack.Currency = currency
 	a.dispatchPass(t)
-	return a1xAssertRefused(t, route.readReplies(t, handoffRef, marker), reason)
+	return a1xAssertRefused(t, a1xReadReplies(t, a, handoffRef, marker), reason)
 }
 
 func a1xAssertRefusedView(t *testing.T, view filing.LiabilityHandoffView, reason string,
@@ -601,7 +542,7 @@ func a1xAccountingRefusalInstants(t *testing.T, a *app, handoffRef, reason strin
 func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 	t.Parallel()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "a1xsecond").url)
-	route := newA1xRealRoute(t, a)
+
 	returnRef := a1xStartReturn(t, a, a1xV1Fields)
 	a1xSubmitVersion(t, a, returnRef, "a1x-second-v1")
 	handoffRef := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseFirstPosting, 1)
@@ -611,7 +552,7 @@ func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 
 	firstAt := a.clock.Now().Add(time.Hour)
 	a.clock.Set(firstAt)
-	first := a1xMismatchedCurrencyDelivery(t, a, route, handoffRef, reason)
+	first := a1xMismatchedCurrencyDelivery(t, a, handoffRef, reason)
 	if !first.Time.Equal(firstAt) {
 		t.Fatalf("first refusal event time = %s, want %s", first.Time, firstAt)
 	}
@@ -626,7 +567,7 @@ func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 
 	secondAt := retryAt.Add(time.Hour)
 	a.clock.Set(secondAt)
-	second := a1xMismatchedCurrencyDelivery(t, a, route, handoffRef, reason)
+	second := a1xMismatchedCurrencyDelivery(t, a, handoffRef, reason)
 	if second.EventID == first.EventID {
 		t.Fatalf("second refusal reused event id %s", first.EventID)
 	}
@@ -645,5 +586,5 @@ func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 	if got := a1xAccountingRefusalInstants(t, a, handoffRef, reason); !reflect.DeepEqual(got, wantRefusedAt) {
 		t.Fatalf("accounting refusal instants = %v, want %v", got, wantRefusedAt)
 	}
-	a.finishDelivery(t)
+	finishMoneyJourney(t, a)
 }

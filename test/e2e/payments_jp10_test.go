@@ -175,7 +175,7 @@ func jp10Start(t *testing.T) *jp10Journey {
 		writeEIDAssertion(t, dir, fmt.Sprintf("jp10-%d", index), claims)
 	}
 	adjust := jp10PackAdjust(jp10BandFirstUntil, false)
-	a := startPaymentsAppWithEnv(t, "paymentsjp10", adjust, map[string]string{
+	a := startSimulatedPaymentsWithEnv(t, "paymentsjp10", adjust, map[string]string{
 		simaudit.ModeEnv: simaudit.ModeSimulated, "CIVICLEVY_EID_DIR": dir,
 	})
 	return &jp10Journey{t: t, a: a, eidDir: dir}

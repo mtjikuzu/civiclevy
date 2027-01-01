@@ -40,39 +40,43 @@ func TestLedgerBalanceScopeFollowsAcceptedTransfer(t *testing.T) {
 	transfer := a1sApproveTransfer(t, a, a1sOpenRelocation(t, a, party))
 	a.finishDelivery(t)
 
-	account := "/api/v1/taxpayer-accounts/" + party.vat.accountRef()
-	balance := a1sTaxpayersPath + party.taxpayerRef + "/account-balance"
-	check := func(step, projected string, wantA, wantB int) {
-		t.Helper()
-		if got := readJSONString(t, a.accountingStore,
-			`SELECT office FROM registration_view WHERE registration_reference=$1`, party.vat.reference); got != projected {
-			t.Fatalf("%s: projected office = %q, want %q", step, got, projected)
-		}
-		for token, status := range map[string]int{cast.LedgerMaker.Token: wantA, cast.AccountingOfficerB.Token: wantB} {
-			for _, path := range []string{balance, account} {
-				resp := journeyCall(t, a, step, http.MethodGet, path, token, "")
-				if err := expectStatus(step+" "+token+" "+path, resp, status); err != nil {
-					t.Error(err)
-				}
-			}
-		}
-		search := journeyCall(t, a, step, http.MethodGet, accounting.RefundableBalancesPath+"?minimum=0.00", cast.LedgerMaker.Token, "")
-		rows := journeyDecodeResponse[[]accounting.RefundableBalance](t, step, search, http.StatusOK)
-		wantRows := 0
-		if wantA == http.StatusOK {
-			wantRows = 1
-		}
-		if len(rows) != wantRows {
-			t.Errorf("%s: office A search returned %d rows", step, len(rows))
-		}
-	}
-	check("handed over", "A", http.StatusOK, http.StatusNotFound)
+	assertLedgerOfficeScope(t, party, "handed over", "A", http.StatusOK, http.StatusNotFound)
 	resp := journeyCall(t, a, "accept transfer", http.MethodPost,
 		j52TransferPath(transfer.Reference, "accept"), testTokenSupervisorB, "")
 	journeyStatus(t, "accept transfer", resp, http.StatusOK)
-	check("accepted before delivery", "A", http.StatusNotFound, http.StatusOK)
+	assertLedgerOfficeScope(t, party, "accepted before delivery", "A", http.StatusNotFound, http.StatusOK)
 	a.clock.Set(testInstant.Add(24 * time.Hour))
-	check("projection delayed", "A", http.StatusNotFound, http.StatusOK)
+	assertLedgerOfficeScope(t, party, "projection delayed", "A", http.StatusNotFound, http.StatusOK)
 	a.finishDelivery(t)
-	check("projection caught up", "B", http.StatusNotFound, http.StatusOK)
+	assertLedgerOfficeScope(t, party, "projection caught up", "B", http.StatusNotFound, http.StatusOK)
+}
+
+// The live office grant changes on acceptance, before the ledger projection catches up.
+func assertLedgerOfficeScope(t *testing.T, party *a1sParty, step, projected string, wantA, wantB int) {
+	t.Helper()
+	a := party.a
+	account := "/api/v1/taxpayer-accounts/" + party.vat.accountRef()
+	balance := a1sTaxpayersPath + party.taxpayerRef + "/account-balance"
+
+	if got := readJSONString(t, a.accountingStore,
+		`SELECT office FROM registration_view WHERE registration_reference=$1`, party.vat.reference); got != projected {
+		t.Fatalf("%s: projected office = %q, want %q", step, got, projected)
+	}
+	for token, status := range map[string]int{cast.LedgerMaker.Token: wantA, cast.AccountingOfficerB.Token: wantB} {
+		for _, path := range []string{balance, account} {
+			resp := journeyCall(t, a, step, http.MethodGet, path, token, "")
+			if err := expectStatus(step+" "+token+" "+path, resp, status); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	search := journeyCall(t, a, step, http.MethodGet, accounting.RefundableBalancesPath+"?minimum=0.00", cast.LedgerMaker.Token, "")
+	rows := journeyDecodeResponse[[]accounting.RefundableBalance](t, step, search, http.StatusOK)
+	wantRows := 0
+	if wantA == http.StatusOK {
+		wantRows = 1
+	}
+	if len(rows) != wantRows {
+		t.Errorf("%s: office A search returned %d rows", step, len(rows))
+	}
 }

@@ -46,7 +46,7 @@ func TestNotYetDueJourneyDeregistrationWaitsAndSuspensionAndTransferShowIt(t *te
 	moving := a1sRegisterOrganisation(t, a)
 	a.dispatchPass(t)
 
-	epFileReturn(t, a, testTokenApplicant1, closing.VAT.Reference, "ND-CLOSE")
+	period := epFileReturn(t, a, testTokenApplicant1, closing.VAT.Reference, "ND-CLOSE")
 	epFileReturn(t, a, testTokenApplicant2, moving.vat.reference, "ND-MOVE")
 	ndAssertWaiting(t, a, party.taxpayerRef, closing.VAT.Reference)
 	ndAssertWaiting(t, a, moving.taxpayerRef, moving.vat.reference)
@@ -97,7 +97,7 @@ func TestNotYetDueJourneyDeregistrationWaitsAndSuspensionAndTransferShowIt(t *te
 	}
 
 	// Once the tax is paid the same gate passes and approval completes.
-	epPayInFull(t, a, closing.VAT.Reference, "PAY-ND-CLOSE")
+	(&jp20World{a: a}).payReturn(t, party.vat.accountRef(), period, "PAY-ND-CLOSE", 1500000)
 	epAssertSettled(t, a, party.taxpayerRef, closing.VAT.Reference)
 	if got := ndAccount(t, a, party.taxpayerRef, closing.VAT.Reference).NotYetDue; got != epZero {
 		t.Fatalf("not yet due after payment = %s, want %s", got, epZero)

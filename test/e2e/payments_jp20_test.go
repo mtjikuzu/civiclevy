@@ -20,13 +20,12 @@ const (
 	jp20AccountPart   = "{account}"
 	jp20PlanOrigin    = "plan"
 	jp20Settled       = "settled"
-	jp20DueDay        = "2026-11-20"
+	jp20PlanDay       = "2027-01-21"
 	jp20PlanRate      = "0.01"
 	jp20Track         = "standard"
 	jp20Equal         = "equal_principal"
 	jp20Arrears       = 500000
 	jp20SmallArrears  = 80000
-	jp20FilingDay     = "2027-01-05"
 	jp20FirstPayment  = 55000
 	jp20RestPayment   = 472500
 	jp20DownPayment   = 100000
@@ -98,7 +97,7 @@ func jp20Pack(share string) func(*countrypack.Pack) {
 
 func jp20Start(t *testing.T, label, share string) *jp20World {
 	t.Helper()
-	return &jp20World{a: startPaymentsApp(t, label, jp20Pack(share))}
+	return &jp20World{a: startRealPayments(t, label, jp20Pack(share), nil)}
 }
 
 // registerT1 registers the standing company for VAT and income tax.
@@ -133,11 +132,25 @@ func (w *jp20World) registerOther(t *testing.T) jp20Taxpayer {
 	return jp20Taxpayer{party: party, account: party.vat.accountRef()}
 }
 
-// post assesses one VAT liability that fell due before the injected day.
-func (w *jp20World) post(t *testing.T, tp jp20Taxpayer, label string, minor int64) {
+// File the actual return through the owner routes and wait for Accounting.
+func fileVAT(t *testing.T, p *a1sParty, fields, key string) string {
 	t.Helper()
-	a1sApplyHandoff(t, w.a, tp.party.vat.firstPosting(label, minor, jp20DueDay))
-	paymentFamilyDrain(t, w.a)
+	a := p.a
+	ref := submitVAT(t, p, fields, key)
+	a.finishDelivery(t)
+	requireJourneyEqual(t, "filed VAT handoff", readJSONString(t, a.filingStore,
+		`SELECT state FROM filing.liability_handoff WHERE "return"=$1`, ref), "acknowledged")
+	return ref
+}
+
+func fileVATDebt(t *testing.T, p *a1sParty, key string, minor int64) {
+	t.Helper()
+	output := minor + 100000
+	fields := journeyBody(t, key, map[string]string{
+		"box_01_std_sales": jp20Money(output * 10), "box_02_output_vat": jp20Money(output),
+		"box_03_input_vat": "1000.00", "box_04_import_vat": epZero, "box_05_net_tax_due": jp20Money(minor),
+	})
+	fileVAT(t, p, fields, key)
 }
 
 func jp20Minor(t *testing.T, amount string) int64 {
@@ -271,9 +284,14 @@ func (w *jp20World) planFacts(t *testing.T, tp jp20Taxpayer) accounting.PlanFact
 // payPlan issues a plan order for amount and pays it by bank transfer.
 func (w *jp20World) payPlan(t *testing.T, plan, entry string, minor int64) {
 	t.Helper()
+	w.payPlanAs(t, cast.Taxpayer.Token, plan, entry, minor)
+}
+
+func (w *jp20World) payPlanAs(t *testing.T, owner, plan, entry string, minor int64) {
+	t.Helper()
 	order := journeyDecodeResponse[paymentsmodule.PaymentOrder](t, "T orders a plan payment",
 		journeyStepRequest(t, w.a, "T orders a plan payment", http.MethodPost,
-			paymentsmodule.PaymentOrdersPath, cast.Taxpayer.Token, paymentsmodule.CreatePaymentOrderRequest{
+			paymentsmodule.PaymentOrdersPath, owner, paymentsmodule.CreatePaymentOrderRequest{
 				Kind: paymentsmodule.PaymentOrderKindPlan, PlanReference: plan, Amount: jp20Money(minor),
 			}), http.StatusCreated)
 	if order.PlanReference != plan || order.Amount != jp20Money(minor) {
@@ -291,7 +309,7 @@ func (w *jp20World) payOrder(t *testing.T, order, entry string, minor int64) {
 		SequenceNo: w.statementNo, StatementOn: day, OpeningMinor: w.opening,
 		Lines: []paymentFileLine{{
 			Reference: entry, ValueOn: day, AmountMinor: minor,
-			Text: "Plan payment", CreditorReference: order,
+			Text: "Bank transfer", CreditorReference: order,
 		}},
 	})
 	w.opening += minor
@@ -339,15 +357,19 @@ func jp20WithDownPayment(t *testing.T) {
 	t.Helper()
 	w := jp20Start(t, "paymentsjp20down", jp20DownShare)
 	t2 := w.registerT1(t)
-	w.post(t, t2, jp20ArrearsLabel, jp20Arrears)
+	other := w.registerOther(t)
+	clk := newFilingClock(t, w.a)
+	clk.toDay(epFiledDay)
+	fileVATDebt(t, t2.party, jp20ArrearsLabel, jp20Arrears)
+	fileVATDebt(t, other.party, "jp20-other", jp20Arrears)
+	clk.toDay(jp20PlanDay)
 	plan := jp20DownPaymentRequest(t, w, t2)
 	order := jp20AwaitingDownPayment(t, w, t2, plan)
 	jp20DownPaymentCleared(t, w, t2, plan, order)
 
-	other := w.registerOther(t)
-	w.post(t, other, jp20ArrearsLabel, jp20Arrears)
 	jp20LapsedVariant(t, w, other)
 	jp20CoverChangedVariant(t, w, other)
+	finishMoneyJourney(t, w.a)
 }
 
 // jp20DownPaymentRequest is step 6 up to the order: the simulation shows the
@@ -471,14 +493,25 @@ func jp20WithoutDownPayment(t *testing.T) {
 	t.Helper()
 	w := jp20Start(t, "paymentsjp20plain", "")
 	t1 := w.registerT1(t)
-	w.post(t, t1, jp20ArrearsLabel, jp20Arrears)
+	late := w.registerOther(t)
+	clk := newFilingClock(t, w.a)
+	clk.toDay(epFiledDay)
+	fileVATDebt(t, t1.party, jp20ArrearsLabel, jp20Arrears)
+	fileVATDebt(t, late.party, "jp20-small", jp20SmallArrears)
+	clk.toDay(jp20PlanDay)
+	completeFiledPlan(t, w, t1)
+	jp20EligibilityRefusals(t, w, late)
+	finishMoneyJourney(t, w.a)
+}
+
+func completeFiledPlan(t *testing.T, w *jp20World, t1 jp20Taxpayer) {
+	t.Helper()
 	jp20SimulateStep(t, w, t1)
 	plan := jp20ApproveStep(t, w, t1)
 	active := jp20ActivateStep(t, w, t1, plan)
 	jp20ActiveRefusals(t, w, t1)
 	jp20FirstInstalmentStep(t, w, t1, active)
 	jp20CompleteStep(t, w, t1, active)
-	jp20EligibilityRefusals(t, w)
 }
 
 // jp20SimulateStep is step 1: the answer is eligible, stores nothing and is
@@ -702,17 +735,15 @@ func jp20ActiveRefusals(t *testing.T, w *jp20World, tp jp20Taxpayer) {
 
 // jp20EligibilityRefusals refuses a taxpayer whose arrears are under the
 // plan floor and one with a return outstanding.
-func jp20EligibilityRefusals(t *testing.T, w *jp20World) {
+func jp20EligibilityRefusals(t *testing.T, w *jp20World, late jp20Taxpayer) {
 	t.Helper()
-	late := w.registerOther(t)
-	w.post(t, late, "jp20_small", jp20SmallArrears)
 	journeyConflict(t, "arrears of 800.00",
 		w.simulate(t, late, jp20Request(10, jp20Equal, jp20NoDown)), "/arrears", "arrears_below_plan_floor")
 
-	w.post(t, late, "jp20_late", jp20Arrears)
 	clk := newFilingClock(t, w.a)
-	clk.atLocal(jp20FilingDay, "09:00:00")
-	clk.runDailyWork()
+	clk.toDay("2027-02-05")
+	fileVATDebt(t, late.party, "jp20-late", jp20Arrears)
+	clk.toDay("2027-03-05")
 	obligation := filingOpenObligation(t, w.a, cast.Taxpayer.Token, late.party.vat.reference)
 	clk.atLocal(obligation.EffectiveDueDate, "09:00:00")
 	refused := w.simulate(t, late, jp20Request(10, jp20Equal, jp20NoDown))
@@ -758,7 +789,7 @@ func jp20CoverChangedVariant(t *testing.T, w *jp20World, tp jp20Taxpayer) {
 		jp20PlanRequest(jp20Money(jp20DownPayment), true))
 	order := jp20PlanOrder(t, w, tp, plan.Reference)
 	original := plan.CoveredLiabilities[0].LiabilityReference
-	jp20OtherPayment(t, w, tp, original)
+	jp20OtherPayment(t, w, original)
 	w.payOrder(t, order.Reference, "JP20-D2", jp20DownPayment)
 	paymentFamilyDrain(t, w.a)
 	var refused paymentsmodule.PlanSummary
@@ -789,16 +820,9 @@ func jp20CoverChangedVariant(t *testing.T, w *jp20World, tp jp20Taxpayer) {
 
 // jp20OtherPayment is another posting on the covered liability: a payment
 // that names the liability itself.
-func jp20OtherPayment(t *testing.T, w *jp20World, tp jp20Taxpayer, liability string) {
+func jp20OtherPayment(t *testing.T, w *jp20World, liability string) {
 	t.Helper()
-	sendPaymentsMessage(t, w.a, "jp20-other-payment", paymentMessage(paymentsmodule.ActionPaymentCleared, map[string]any{
-		"payment_reference": "PAY-JP20-OTHER", "amount": jp20Money(jp20OtherPaid),
-		"currency": w.a.pack.Currency, "value_date": countrypack.StatutoryDay(w.a.pack, w.a.clock.Now()), "channel": "bank_transfer",
-		"bank_account": bankFileAccount,
-		"target": map[string]any{
-			"registration_reference": tp.party.vat.reference, "tax_type": a1sVAT,
-			"liability_reference": liability,
-		},
-	}))
+	order := paymentFamilyOrder(t, w.a, liability)
+	w.payOrder(t, order, "JP20-OTHER", jp20OtherPaid)
 	paymentFamilyDrain(t, w.a)
 }

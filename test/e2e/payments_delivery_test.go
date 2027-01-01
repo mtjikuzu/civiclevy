@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,15 +13,43 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
+// Start before registration so even the first liability is routed to Payments.
+func startRealPayments(t *testing.T, label string, adjust func(*countrypack.Pack), env map[string]string) *app {
+	t.Helper()
+	a := startPaymentsAppWithEnv(t, label, adjust, env)
+	if a.environment[payments.ModeEnv] == payments.ModeSimulated || a.environment[accountingFixtureDir] != "" {
+		t.Fatal("money journey requires Payments and Accounting with simulated intake disabled")
+	}
+	paymentFamilyBackfill(t, a)
+	for _, family := range paymentcontract.SenderFamilies() {
+		touristCutoverTakeover(t, a, family)
+	}
+	return a
+}
+
 func startPaymentsApp(t *testing.T, label string, adjust func(*countrypack.Pack)) *app {
 	t.Helper()
 	return startPaymentsAppWithEnv(t, label, adjust, nil)
+}
+
+// Only tests that send simulated instructions opt in to the additional route.
+func startSimulatedPayments(t *testing.T, label string, adjust func(*countrypack.Pack)) *app {
+	t.Helper()
+	return startSimulatedPaymentsWithEnv(t, label, adjust, nil)
+}
+
+func startSimulatedPaymentsWithEnv(t *testing.T, label string, adjust func(*countrypack.Pack), extra map[string]string) *app {
+	t.Helper()
+	env := map[string]string{payments.ModeEnv: payments.ModeSimulated}
+	maps.Copy(env, extra)
+	return startPaymentsAppWithEnv(t, label, adjust, env)
 }
 
 func startPaymentsAppWithEnv(t *testing.T, label string, adjust func(*countrypack.Pack),
@@ -28,12 +57,9 @@ func startPaymentsAppWithEnv(t *testing.T, label string, adjust func(*countrypac
 ) *app {
 	t.Helper()
 	environment := map[string]string{
-		payments.ModeEnv:           payments.ModeSimulated,
 		wiring.PayoutChannelDirEnv: t.TempDir(),
 	}
-	for key, value := range extra {
-		environment[key] = value
-	}
+	maps.Copy(environment, extra)
 	return startAppWithClock(t, newTestDatabase(t, label).url, adjust, deliveryStepped,
 		environment, newMutableClock(testInstant))
 }

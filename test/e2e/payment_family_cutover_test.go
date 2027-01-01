@@ -260,7 +260,7 @@ func paymentFamilySeedParity(t *testing.T, a *app,
 
 func runPaymentFamilyParity(t *testing.T, label string, module bool) paymentFamilySnapshot {
 	t.Helper()
-	a := startPaymentsApp(t, label, nil)
+	a := startSimulatedPayments(t, label, nil)
 	party := a1sRegisterIndividual(t, a)
 	paymentFamilyDrain(t, a)
 	seeds := paymentFamilySeedParity(t, a, party)
@@ -340,7 +340,7 @@ func TestPaymentFamilyProblemDeliveryBeforeTakeover(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
 			t.Parallel()
-			a := startPaymentsApp(t, "paymentfamilydelivery", nil)
+			a := startSimulatedPayments(t, "paymentfamilydelivery", nil)
 			party := a1sRegisterIndividual(t, a)
 			paymentFamilyDrain(t, a)
 			paymentFamilyPostAssessment(t, a, party, "vat_family_takeover", "1120.00")
@@ -381,7 +381,7 @@ func TestPaymentFamilyProblemDeliveryBeforeTakeover(t *testing.T) {
 
 func TestPaymentFamilyTakeoverWithPriorLiabilityAndOpenProblem(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "paymentfamilytakeover", nil)
+	a := startSimulatedPayments(t, "paymentfamilytakeover", nil)
 	party := a1sRegisterIndividual(t, a)
 	paymentFamilyDrain(t, a)
 	paymentFamilyPostAssessment(t, a, party, "vat_family_takeover", "1120.00")
@@ -444,7 +444,7 @@ func assertPaymentFamilySimulatedRefused(t *testing.T, a *app) {
 
 func TestPaymentFamilyDeregistrationGateReadsLedger(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "paymentfamilyderegister", nil)
+	a := startSimulatedPayments(t, "paymentfamilyderegister", nil)
 	paid := a1sRegisterIndividual(t, a)
 	unpaid := a1sRegisterOrganisation(t, a)
 	recordClosurePayoutBy(t, a, paid.taxpayerRef, "PAYOUT000011",

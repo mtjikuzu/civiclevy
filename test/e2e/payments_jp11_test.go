@@ -64,7 +64,7 @@ type jp11Fixture struct {
 
 func TestJP11ReduceClaimUnderLock(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "paymentsjp11", nil)
+	a := startSimulatedPayments(t, "paymentsjp11", nil)
 	f := jp11Setup(t, a)
 	f = jp11StepReduce(t, a, f)
 	jp11StepAdjustmentRefused(t, a, f)

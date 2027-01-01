@@ -127,7 +127,7 @@ func payRefundCutoverClaim(t *testing.T, a *app) {
 
 func TestRefundFamilyTakeoverAdoptsReservedRefundAndSettlesOnce(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "refundfamilycutover", nil)
+	a := startSimulatedPayments(t, "refundfamilycutover", nil)
 	party := a1sRegisterIndividual(t, a)
 	a.dispatchPass(t)
 	refundCutoverFacts(t, a, party)

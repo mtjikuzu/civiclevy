@@ -28,7 +28,7 @@ const (
 // simulated sender is silent once every family is real.
 func TestJP32TakePlanAndTouristFamiliesOver(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "paymentsjp32", nil)
+	a := startSimulatedPayments(t, "paymentsjp32", nil)
 	party := a1sRegisterIndividual(t, a)
 	a.dispatchPass(t)
 	a1sApplyHandoff(t, a, party.vat.firstPosting("jp32-posting", jp32Liability, jp32DueDay))

@@ -23,7 +23,7 @@ const (
 
 func TestPlanFamilyTakeoverAdoptsPlanAndCompletesOnce(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "planfamilycutover", nil)
+	a := startSimulatedPayments(t, "planfamilycutover", nil)
 	party := a1sRegisterIndividual(t, a)
 	a.dispatchPass(t)
 	a1sApplyHandoff(t, a, party.vat.firstPosting("plan-cutover", planCutoverLiability, planCutoverDueDay))

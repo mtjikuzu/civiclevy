@@ -21,7 +21,6 @@ import (
 
 const (
 	jp15Label            = "paymentsjp15"
-	jp15DueDay           = "2026-12-15"
 	jp15T1Amount         = "250.00"
 	jp15T2Amount         = "4.00"
 	jp15T3Amount         = "300.00"
@@ -57,9 +56,8 @@ const (
 )
 
 type jp15Party struct {
-	owner       string
-	taxpayerRef string
-	account     string
+	*a1sParty
+	account string
 }
 
 type jp15Fixture struct {
@@ -76,7 +74,7 @@ type jp15Fixture struct {
 func TestJP15AssessedCreditBecomesClaimByItself(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	a := startPaymentsAppWithEnv(t, jp15Label, jp15Adjust, map[string]string{jp15EIDDirEnv: dir})
+	a := startRealPayments(t, jp15Label, jp15Adjust, map[string]string{jp15EIDDirEnv: dir})
 	f := jp15Setup(t, a, dir)
 	f.stepJobRun(t)
 	f.stepRefusal(t)
@@ -84,6 +82,7 @@ func TestJP15AssessedCreditBecomesClaimByItself(t *testing.T) {
 	f.stepResume(t)
 	f.stepRace(t)
 	f.assertLedger(t)
+	finishMoneyJourney(t, a)
 }
 
 func jp15Adjust(pack *countrypack.Pack) {
@@ -101,7 +100,7 @@ func jp15Setup(t *testing.T, a *app, eidDir string) *jp15Fixture {
 	f.t2 = jp15RegisterEID(t, a, eidDir, jp15EIDParty{
 		handle: "jp15-t2", owner: cast.Representative.Token,
 		claims: eidClaims("000000002", "Grace", "Hopper", "1985-05-05"),
-		label:  "jp15-t2", credit: jp15T2Credit,
+		label:  "jp15-t2",
 	})
 	recordClosurePayoutBy(t, a, f.t2.taxpayerRef, "PAYOUT000002",
 		paymentsmodule.PayoutAccountStateVerified, f.t2.owner)
@@ -109,10 +108,25 @@ func jp15Setup(t *testing.T, a *app, eidDir string) *jp15Fixture {
 	claims["principal"] = "principal-applicant-1"
 	f.t3 = jp15RegisterEID(t, a, eidDir, jp15EIDParty{
 		handle: "jp15-t3", owner: cast.Taxpayer.Token, claims: claims,
-		label: "jp15-t3", credit: jp15T3Credit,
+		label: "jp15-t3",
 	})
 	drainPaymentsDelivery(t, a)
+	clk := newFilingClock(t, a)
+	clk.toDay(epFiledDay)
+	fileVATCredit(t, f.t1.a1sParty, "jp15-t1", jp15T1Credit)
+	fileVATCredit(t, f.t2.a1sParty, "jp15-t2", jp15T2Credit)
+	fileVATCredit(t, f.t3.a1sParty, "jp15-t3", jp15T3Credit)
+	clk.atLocal(epDueDay, "09:00:00")
 	return f
+}
+
+func fileVATCredit(t *testing.T, p *a1sParty, key string, minor int64) {
+	t.Helper()
+	fields := journeyBody(t, key, map[string]string{
+		"box_01_std_sales": "1000.00", "box_02_output_vat": "100.00",
+		"box_03_input_vat": epZero, "box_04_import_vat": jp20Money(10000 - minor), "box_05_net_tax_due": "-" + jp20Money(-minor),
+	})
+	fileVAT(t, p, fields, key)
 }
 
 func jp15RegisterOrganisation(t *testing.T, a *app) jp15Party {
@@ -123,10 +137,7 @@ func jp15RegisterOrganisation(t *testing.T, a *app) jp15Party {
 	party := a1sNewParty(t, a, fx, cast.Taxpayer.Token)
 	activateSuspensionJourneyType(t, a, fx, "income_tax", false)
 	drainPaymentsDelivery(t, a)
-	p := jp15Party{owner: cast.Taxpayer.Token, taxpayerRef: party.taxpayerRef}
-	p.account = party.vat.accountRef()
-	a1sApplyHandoff(t, a, party.vat.firstPosting("jp15-t1", jp15T1Credit, jp15DueDay))
-	return p
+	return jp15Party{a1sParty: party, account: party.vat.accountRef()}
 }
 
 type jp15EIDParty struct {
@@ -134,7 +145,6 @@ type jp15EIDParty struct {
 	owner  string
 	claims map[string]any
 	label  string
-	credit int64
 }
 
 func jp15RegisterEID(t *testing.T, a *app, dir string, spec jp15EIDParty) jp15Party {
@@ -152,10 +162,7 @@ func jp15RegisterEID(t *testing.T, a *app, dir string, spec jp15EIDParty) jp15Pa
 	fx.VAT = activateVAT(t, a, fx, spec.owner, testTokenCheckerA)
 	party := a1sNewParty(t, a, fx, spec.owner)
 	drainPaymentsDelivery(t, a)
-	p := jp15Party{owner: spec.owner, taxpayerRef: party.taxpayerRef}
-	p.account = party.vat.accountRef()
-	a1sApplyHandoff(t, a, party.vat.firstPosting(spec.label, spec.credit, jp15DueDay))
-	return p
+	return jp15Party{a1sParty: party, account: party.vat.accountRef()}
 }
 
 func (f *jp15Fixture) runJob(t *testing.T) {

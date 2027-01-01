@@ -20,6 +20,11 @@ func a1tApp(t *testing.T, label string) *app {
 
 func a1tProposeDeregistration(t *testing.T, a *app, tin, support string) (string, registration.DeregistrationClearance) {
 	t.Helper()
+	return proposeClosure(t, a, tin, support, testTokenMakerA)
+}
+
+func proposeClosure(t *testing.T, a *app, tin, support, maker string) (string, registration.DeregistrationClearance) {
+	t.Helper()
 	day := a.clock.Now().UTC().Format(time.DateOnly)
 	body := journeyBody(t, "deregistration proposal", map[string]any{
 		"revision": 1, "proposed_state": "deregistered", "reason": "cessation confirmed",
@@ -30,7 +35,7 @@ func a1tProposeDeregistration(t *testing.T, a *app, tin, support string) (string
 		},
 	})
 	proposed := journeyCall(t, a, "propose deregistration", http.MethodPost,
-		"/api/v1/taxpayers/"+tin+"/status-requests", testTokenMakerA, body)
+		"/api/v1/taxpayers/"+tin+"/status-requests", maker, body)
 	journeyStatus(t, "propose deregistration", proposed, http.StatusOK)
 	var view struct{ Reference string }
 	if err := json.Unmarshal(proposed.Body, &view); err != nil || view.Reference == "" {

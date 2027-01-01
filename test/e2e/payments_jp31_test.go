@@ -643,7 +643,7 @@ func (r *jp31Refunds) crossCheck() {
 
 func TestJP31OptionalHooks(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsAppWithEnv(t, jp31Label, jp31Pack("1"), map[string]string{
+	a := startSimulatedPaymentsWithEnv(t, jp31Label, jp31Pack("1"), map[string]string{
 		wiring.PaymentProviderCallbackKeysEnv: fmt.Sprintf(`{%q:%q}`, jp31Provider, jp31Secret),
 	})
 	r := jp31StartRefunds(t, a)
@@ -668,7 +668,7 @@ func TestJP31OptionalHooks(t *testing.T) {
 
 func TestJP31SamplingRateZero(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsAppWithEnv(t, jp31ZeroLabel, jp31Pack("0"), nil)
+	a := startSimulatedPaymentsWithEnv(t, jp31ZeroLabel, jp31Pack("0"), nil)
 	r := jp31StartRefunds(t, a)
 	r.priorClaims()
 	r.recordTier()

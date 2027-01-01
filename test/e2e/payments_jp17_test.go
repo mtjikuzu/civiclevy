@@ -557,7 +557,7 @@ func jp17Setup(t *testing.T) *jp17Fixture {
 	for _, index := range []int{2, 3, 5, 6, 7} {
 		writeEIDAssertion(t, dir, "jp17-eid-"+itoa(index), jp17EIDClaims(index))
 	}
-	a := startPaymentsAppWithEnv(t, jp17Label, jp17Pack, map[string]string{"CIVICLEVY_EID_DIR": dir})
+	a := startSimulatedPaymentsWithEnv(t, jp17Label, jp17Pack, map[string]string{"CIVICLEVY_EID_DIR": dir})
 	f := &jp17Fixture{a: a}
 	jp17SetDay(t, a, jp17EarlyDay)
 	f.t1 = jp17Register(t, a, "organisation", 1, true)

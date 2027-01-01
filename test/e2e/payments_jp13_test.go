@@ -88,7 +88,7 @@ func TestJP13RejectedAndRecalledPayoutsReturnToCredit(t *testing.T) {
 
 func jp13Setup(t *testing.T) *jp13Fixture {
 	t.Helper()
-	a := startPaymentsApp(t, jp13Label, nil)
+	a := startSimulatedPayments(t, jp13Label, nil)
 	f := &jp13Fixture{a: a}
 	f.t1 = jp13RegisterTaxpayer(t, a, cast.Taxpayer.Token, jp13KindOrganisation, jp13C1Amount, "jp13-claim-1", true)
 	f.t2 = jp13RegisterTaxpayer(t, a, testTokenApplicant2, jp13KindIndividual, jp13C2Amount, "jp13-claim-2", false)

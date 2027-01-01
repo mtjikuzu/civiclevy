@@ -79,7 +79,7 @@ type jp33JournalView struct {
 // it, the payout is the remainder, and with the switch off nothing exists.
 func TestJP33OffsetAgencyClaimFromRefund(t *testing.T) {
 	t.Parallel()
-	j := &jp33Journey{t: t, a: startPaymentsApp(t, "paymentsjp33", nil)}
+	j := &jp33Journey{t: t, a: startSimulatedPayments(t, "paymentsjp33", nil)}
 	j.stepSwitchOffMountsNothing()
 	j.setup()
 	j.stepRecordAndApproveAgencyClaim()
