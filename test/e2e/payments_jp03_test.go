@@ -811,7 +811,7 @@ func jp03AssertVersionOnePosted(t *testing.T, a *app, vatAccount, liability stri
 
 func TestJP03PayDebtsInTwoTaxesWithOneTransfer(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsAppWithEnv(t, jp03AppLabel, nil, map[string]string{
+	a := startSimulatedPaymentsWithEnv(t, jp03AppLabel, nil, map[string]string{
 		wiring.PaymentProviderCallbackKeysEnv: jp03CallbackKeysJSON,
 	})
 	t1 := jp03RegisterBoth(t, a, registrationSetup{

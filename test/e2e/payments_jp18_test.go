@@ -102,7 +102,7 @@ func TestJP18RaiseAndLiftTheCircuitBreaker(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	jp18WriteEIDAssertions(t, dir)
-	a := startPaymentsAppWithEnv(t, jp18Label, jp18PackAdjust,
+	a := startSimulatedPaymentsWithEnv(t, jp18Label, jp18PackAdjust,
 		map[string]string{"CIVICLEVY_EID_DIR": dir})
 	parties := jp18Setup(t, a)
 	prepared := jp18PrepareQueuedBatch(t, a, parties[0])

@@ -82,7 +82,7 @@ func assertLoadedBankFile(t *testing.T, a *app, loaded accounting.BankStatement,
 
 func TestPaymentsHarnessSteppedDeliveryDecidesWhenLedgerSeesPayments(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "paymentsstepped", nil)
+	a := startSimulatedPayments(t, "paymentsstepped", nil)
 	sendPaymentsMessage(t, a, "step-payment", paymentMessage(simulatedpayments.ActionPaymentCleared, map[string]any{
 		"payment_reference": harnessPaymentReference,
 		harnessAmountField:  "125.20",
@@ -106,7 +106,7 @@ func TestPaymentsHarnessSteppedDeliveryDecidesWhenLedgerSeesPayments(t *testing.
 
 func TestPaymentsHarnessRefundLedgerReadsReservationAndPayable(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "paymentsrefundledger", nil)
+	a := startSimulatedPayments(t, "paymentsrefundledger", nil)
 	party := a1sRegisterIndividual(t, a)
 	a.dispatchPass(t)
 	a1sApplyHandoff(t, a, party.vat.firstPosting("refund-claim", harnessRefundCredit, harnessRefundDueDay))

@@ -20,25 +20,24 @@ import (
 )
 
 const (
-	jp21Label         = "paymentsjp21"
-	jp21Zero          = "0.00"
-	jp21ArrearsDueDay = "2026-11-30"
-	jp21PlanDay       = "2027-01-01"
-	jp21T2Arrears     = 2000000
-	jp21T3Arrears     = 500000
-	jp21Instalment    = "2000.00"
-	jp21T3Amount      = "5000.00"
-	jp21Accelerated   = "16000.00"
-	jp21Penalty       = "200.00"
-	jp21Standard      = "standard"
-	jp21Hardship      = "hardship"
-	jp21EqualPrin     = "equal_principal"
-	jp21Approve       = "approve"
-	jp21EvidenceHash  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	jp21MakerPointer  = "/maker"
-	jp21MakerReason   = "maker_is_approver"
-	jp21DefaultDay    = "2027-04-16"
-	jp21SupervisorOK  = "supervisor approves"
+	jp21Label        = "paymentsjp21"
+	jp21Zero         = "0.00"
+	jp21PlanDay      = "2027-01-01"
+	jp21T2Arrears    = 2000000
+	jp21T3Arrears    = 500000
+	jp21Instalment   = "2000.00"
+	jp21T3Amount     = "5000.00"
+	jp21Accelerated  = "16000.00"
+	jp21Penalty      = "200.00"
+	jp21Standard     = "standard"
+	jp21Hardship     = "hardship"
+	jp21EqualPrin    = "equal_principal"
+	jp21Approve      = "approve"
+	jp21EvidenceHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	jp21MakerPointer = "/maker"
+	jp21MakerReason  = "maker_is_approver"
+	jp21DefaultDay   = "2027-04-16"
+	jp21SupervisorOK = "supervisor approves"
 
 	jp21AccountsPath  = "/api/v1/taxpayer-accounts/"
 	jp21PlansSuffix   = "/plans"
@@ -55,6 +54,7 @@ const (
 // jp21Adjust pins the plan interest rate at zero so the capital is the whole
 // instalment.
 func jp21Adjust(pack *countrypack.Pack) {
+	acceptCamtCollections(pack)
 	zero, err := domain.ParseDecimal(jp21Zero, 2)
 	if err != nil {
 		panic(err)
@@ -74,8 +74,9 @@ func jp21AdjustPropose(pack *countrypack.Pack) {
 }
 
 type jp21Journey struct {
-	t *testing.T
-	a *app
+	bank *jp20World
+	t    *testing.T
+	a    *app
 
 	t2        *a1sParty
 	t3        *a1sParty
@@ -85,8 +86,10 @@ type jp21Journey struct {
 
 func jp21Start(t *testing.T, adjust func(*countrypack.Pack), withT3 bool) *jp21Journey {
 	t.Helper()
-	a := startPaymentsApp(t, jp21Label, adjust)
-	j := &jp21Journey{t: t, a: a}
+	a := startRealPayments(t, jp21Label, adjust, nil)
+	clk := newFilingClock(t, a)
+	clk.atLocal("2026-11-15", "09:00:00")
+	j := &jp21Journey{t: t, a: a, bank: &jp20World{a: a}}
 	j.t2 = a1sRegisterIndividual(t, a)
 	if withT3 {
 		j.t3 = a1sRegisterOrganisation(t, a)
@@ -96,9 +99,10 @@ func jp21Start(t *testing.T, adjust func(*countrypack.Pack), withT3 bool) *jp21J
 	if withT3 {
 		j.t3Account = j.t3.vat.accountRef()
 	}
-	a1sApplyHandoff(t, a, j.t2.vat.firstPosting("jp21-t2", jp21T2Arrears, jp21ArrearsDueDay))
+	clk.toDay("2026-12-05")
+	fileVATDebt(t, j.t2, "jp21-t2", jp21T2Arrears)
 	if withT3 {
-		a1sApplyHandoff(t, a, j.t3.vat.firstPosting("jp21-t3", jp21T3Arrears, jp21ArrearsDueDay))
+		fileVATDebt(t, j.t3, "jp21-t3", jp21T3Arrears)
 	}
 	drainPaymentsDelivery(t, a)
 	j.setDay(jp21PlanDay)
@@ -250,14 +254,7 @@ func (j *jp21Journey) runWatch(day string) {
 // payInstalment clears one payment against a plan and lets the ledger apply it.
 func (j *jp21Journey) payInstalment(party *a1sParty, plan, reference, amount string) {
 	j.t.Helper()
-	sendPaymentsMessage(j.t, j.a, reference, paymentMessage("payment_cleared", map[string]any{
-		"payment_reference": reference, "amount": amount, "currency": j.a.pack.Currency,
-		"value_date": j.a.clock.Now().UTC().Format(time.DateOnly),
-		"channel":    "bank_transfer", "bank_account": "collections",
-		"target": map[string]any{
-			"registration_reference": party.vat.reference, "tax_type": "vat", "plan_reference": plan,
-		},
-	}))
+	j.bank.payPlanAs(j.t, party.owner, plan, reference, jp20Minor(j.t, amount))
 	drainPaymentsDelivery(j.t, j.a)
 }
 
@@ -345,6 +342,7 @@ func TestJP21ReviewedPlanDefaultsAndAcceleratesOnce(t *testing.T) {
 	j.stepHardshipAndRefusals()
 	j.stepLateInstalmentGraceAndReminder(plan)
 	j.stepDefaultAccelerates(plan)
+	finishMoneyJourney(t, j.a)
 }
 
 // Simulate before activation while the account is eligible. A 14000.00 down
@@ -391,6 +389,7 @@ func TestJP21VariablePlansSettleAfterReview(t *testing.T) {
 				t.Fatalf("booked %s plan = %+v", method, active)
 			}
 			j.settleVariablePlan(active)
+			finishMoneyJourney(t, j.a)
 		})
 	}
 }
@@ -725,6 +724,7 @@ func TestJP21ProposedDefaultWaitsForTwoOfficers(t *testing.T) {
 		t.Fatalf("terminations = %+v, want a second open proposal", items)
 	}
 	j.decideProposedDefault(plan, items[1].Reference)
+	finishMoneyJourney(t, j.a)
 }
 
 // decideProposedDefault walks the two officers through a proposed default.

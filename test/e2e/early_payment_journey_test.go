@@ -9,7 +9,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 )
 
 const (
@@ -19,28 +18,15 @@ const (
 	epZero      = "0.00"
 )
 
-// epStartApp starts the production build with the registry reading the real
-// Accounting ledger and Payments simulated, stepping delivery by hand.
 func epStartApp(t *testing.T, label string) *app {
 	t.Helper()
-	env := map[string]string{payments.ModeEnv: payments.ModeSimulated}
-	return startAppWithClock(t, newTestDatabase(t, label).url, nil, deliveryStepped, env, newMutableClock(testInstant))
-}
-
-// epSendPayments sends one simulated Payments message and delivers it.
-func epSendPayments(t *testing.T, a *app, key string, message map[string]any) {
-	t.Helper()
-	step := "payments " + key
-	resp := a.filingSubmitCall(t, step, http.MethodPost, payments.Path, testTokenService, journeyBody(t, step, message), key)
-	journeyStatus(t, step, resp, http.StatusCreated)
-	a.dispatchPass(t)
-	a.dispatchPass(t)
+	return startRealPayments(t, label, acceptCamtCollections, nil)
 }
 
 // epFileReturn files the clean VAT return of the filing journeys, due on the
 // 20th, and waits for Accounting to acknowledge the handoff. The tax is posted
 // and not paid.
-func epFileReturn(t *testing.T, a *app, token, registrationRef, key string) {
+func epFileReturn(t *testing.T, a *app, token, registrationRef, key string) filing.ObligationView {
 	t.Helper()
 	clk := newFilingClock(t, a)
 	clk.atLocal(epFiledDay, "09:00:00")
@@ -53,36 +39,28 @@ func epFileReturn(t *testing.T, a *app, token, registrationRef, key string) {
 	submitted := a.filingSubmitCall(t, "file return", http.MethodPost,
 		"/api/v1/returns/"+opened.Reference+"/submission", token, `{"acknowledged_warnings":[]}`, "ep-file-"+key)
 	journeyStatus(t, "file return", submitted, http.StatusCreated)
-	a.dispatchPass(t)
-	a.dispatchPass(t)
+	a.finishDelivery(t)
 	handoff := readJSONString(t, a.filingStore,
 		`SELECT state FROM filing.liability_handoff WHERE "return" = $1`, opened.Reference)
 	if handoff != filing.HandoffStateAcknowledged {
 		t.Fatalf("handoff state = %s, want acknowledged", handoff)
 	}
+	return obligation
 }
 
-// epPayInFull clears the whole tax with a value date of the filing day.
-func epPayInFull(t *testing.T, a *app, registrationRef, paymentRef string) {
+// Pay against the order issued for this exact return period.
+func (w *jp20World) payReturn(t *testing.T, account string, obligation filing.ObligationView, entry string, minor int64) {
 	t.Helper()
-	epSendPayments(t, a, "ep-pay-"+paymentRef, map[string]any{
-		"message": payments.ActionPaymentCleared, "payment_reference": paymentRef,
-		"amount": epTaxAmount, "currency": a.pack.Currency, "value_date": epFiledDay,
-		"channel": "bank_transfer", "bank_account": "collections",
-		"target": map[string]any{"registration_reference": registrationRef, "tax_type": "vat"},
-	})
-	if got := readJSONCount(t, a.accountingStore,
-		`SELECT count(*) FROM receipt WHERE payment_reference = $1`, paymentRef); got != 1 {
-		t.Fatalf("receipts for %s = %d, want 1", paymentRef, got)
+	order := jp02OrderForObligation(t, w.a, account, obligation)
+	requireJourneyEqual(t, "issued order amount", order.Amount, epTaxAmount)
+	w.payOrder(t, order.Reference, entry, minor)
+	w.a.finishDelivery(t)
+	ref := readJSONString(t, w.a.services.PaymentsStore,
+		`SELECT p.reference FROM payments.payment p JOIN payments.payment_part x ON x.payment_reference=p.reference
+		 WHERE p.payment_reference=$1 AND p.state='cleared' AND x.entry_reference=$2 AND p.amount_minor=$3`, order.Reference, entry, minor)
+	if got := readJSONCount(t, w.a.accountingStore, `SELECT count(*) FROM accounting.receipt WHERE payment_reference=$1`, ref+"-1"); got != 1 {
+		t.Fatalf("receipts for %s = %d, want 1", ref, got)
 	}
-}
-
-// epFileAndPayEarly files the return and clears the whole tax on the day it
-// is filed.
-func epFileAndPayEarly(t *testing.T, a *app, token, registrationRef, paymentRef string) {
-	t.Helper()
-	epFileReturn(t, a, token, registrationRef, paymentRef)
-	epPayInFull(t, a, registrationRef, paymentRef)
 }
 
 // epAssertSettled reads the balance answer the registry and the office read
@@ -131,8 +109,11 @@ func TestEarlyPaymentJourneyFileAndPayThenTransferAndDeregister(t *testing.T) {
 	closingRef := readJSONString(t, a.store, `SELECT reference FROM taxpayer WHERE tin = $1`, closing.TIN)
 	verifyClosurePayout(t, a, closingRef)
 
-	epFileAndPayEarly(t, a, testTokenApplicant1, closingVAT.Reference, "PAY-EP-CLOSE")
-	epFileAndPayEarly(t, a, testTokenApplicant2, moving.vat.reference, "PAY-EP-MOVE")
+	w := &jp20World{a: a}
+	closingPeriod := epFileReturn(t, a, testTokenApplicant1, closingVAT.Reference, "PAY-EP-CLOSE")
+	w.payReturn(t, jp02RegistrationAccount(t, a, closingVAT.Reference), closingPeriod, "PAY-EP-CLOSE", 1500000)
+	movingPeriod := epFileReturn(t, a, moving.owner, moving.vat.reference, "PAY-EP-MOVE")
+	w.payReturn(t, moving.vat.accountRef(), movingPeriod, "PAY-EP-MOVE", 1500000)
 	epAssertSettled(t, a, closingRef, closingVAT.Reference)
 	epAssertSettled(t, a, moving.taxpayerRef, moving.vat.reference)
 
@@ -180,7 +161,7 @@ func TestEarlyPaymentJourneyFileAndPayThenTransferAndDeregister(t *testing.T) {
 	if requests, tasks := epRefundRequests(t, a), epRefundTasks(t, a); requests != 0 || tasks != 0 {
 		t.Fatalf("after approval refund requests = %d, refund tasks = %d, want none", requests, tasks)
 	}
-	a.finishDelivery(t)
+	finishMoneyJourney(t, a)
 }
 
 func epConsolidatedBalance(t *testing.T, a *app, taxpayerRef string) accounting.ConsolidatedBalance {
@@ -216,24 +197,28 @@ func epAssertRefundedClean(t *testing.T, a *app, taxpayerRef, registrationRef, w
 // collectable arrears, before or after that day.
 func TestEarlyRefundJourneyNeverShowsADebit(t *testing.T) {
 	t.Parallel()
-	a := epStartApp(t, "early-refund-journey")
-	party := a1sRegisterIndividual(t, a)
-	a.dispatchPass(t)
-	newFilingClock(t, a).atLocal(epFiledDay, "09:00:00")
-
-	// A refund return assessed on the 5th takes effect on the 20th.
-	a1sApplyHandoff(t, a, party.vat.firstPosting("refund-claim", -6000000, epDueDay))
-	account := party.vat.accountRef()
-	epSendPayments(t, a, "ep-reserve", map[string]any{
+	a := startSimulatedPayments(t, "early-refund-journey", nil)
+	// Real Payments rejects early claims and never requests a held lot.
+	// Inject those instructions only here to test both ledger safeguards.
+	party, in, ref := filedRefund(t, a)
+	reserve := map[string]any{
 		"message": "refund_reservation_requested", "refund_reference": "REF-EARLY",
-		"account_reference": account, "amount": "60000.00",
-	})
-	epSendPayments(t, a, "ep-approve", map[string]any{
+		"account_reference": in.Account, "amount": mpCredit,
+	}
+	sendPaymentsMessage(t, a, "ep-held", reserve)
+	a.finishDelivery(t)
+	requireJourneyEqual(t, "held reservation", mpRefundOutcome(t, a, "REF-EARLY"), "instruction_refused:refund_hold_active")
+	releaseFiledHold(t, a, ref)
+	sendPaymentsMessage(t, a, "ep-reserve", reserve)
+	a.finishDelivery(t)
+	sendPaymentsMessage(t, a, "ep-approve", map[string]any{
 		"message": "refund_approved", "refund_reference": "REF-EARLY", "amount": "60000.00",
 	})
-	epSendPayments(t, a, "ep-disburse", map[string]any{
+	a.finishDelivery(t)
+	sendPaymentsMessage(t, a, "ep-disburse", map[string]any{
 		"message": "refund_disbursed", "refund_reference": "REF-EARLY", "amount": "60000.00", "bank_account": "refunds",
 	})
+	a.finishDelivery(t)
 	if got := readJSONCount(t, a.accountingStore, `SELECT count(*) FROM refund_payable WHERE refund_reference = 'REF-EARLY' AND state = 'settled'`); got != 1 {
 		t.Fatalf("settled refund payables = %d, want 1", got)
 	}
@@ -241,4 +226,7 @@ func TestEarlyRefundJourneyNeverShowsADebit(t *testing.T) {
 	epAssertRefundedClean(t, a, party.taxpayerRef, party.vat.reference, "before the credit takes effect")
 	newFilingClock(t, a).atLocal(epDueDay, "09:00:00")
 	epAssertRefundedClean(t, a, party.taxpayerRef, party.vat.reference, "on the day the credit takes effect")
+	requireJourneyEqual(t, "early refund ledger replies", mpRefundOutcome(t, a, "REF-EARLY"),
+		"instruction_refused:refund_hold_active,refund_reserved:,refund_ready:,refund_settled:")
+	finishMoneyJourney(t, a)
 }

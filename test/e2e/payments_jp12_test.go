@@ -16,7 +16,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
-	simulatedpayments "github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
@@ -27,7 +26,6 @@ const (
 	jp12StatusCreatedOne   = "2027-01-05T10:00:00Z"
 	jp12StatusCreatedTwo   = "2027-01-05T10:05:00Z"
 	jp12StatusCreatedOld   = "2027-01-05T09:30:00Z"
-	jp12StatusCreatedT4    = "2027-01-05T11:00:00Z"
 	jp12StatusAccepted     = "ACSC"
 	jp12StatusPending      = "PDNG"
 	jp12ClaimAmountOne     = "20000.00"
@@ -57,6 +55,7 @@ type jp12Party struct {
 }
 
 type jp12Journey struct {
+	bank       *jp20World
 	t          *testing.T
 	a          *app
 	channelDir string
@@ -124,7 +123,7 @@ func TestJP12FundSignSettlePayoutFile(t *testing.T) {
 	j.assertReadbackOpensOneClaim()
 	j.assertNotYetDueStopsClosure()
 	j.assertLedgerAndPayables()
-	j.a.finishDelivery(t)
+	finishMoneyJourney(t, j.a)
 }
 
 func jp12StartApp(t *testing.T) (*app, string, string) {
@@ -132,22 +131,21 @@ func jp12StartApp(t *testing.T) (*app, string, string) {
 	dir := t.TempDir()
 	eidDir := t.TempDir()
 	env := map[string]string{
-		simulatedpayments.ModeEnv:  simulatedpayments.ModeSimulated,
 		wiring.PayoutChannelDirEnv: dir,
 		"CIVICLEVY_EID_DIR":        eidDir,
 	}
 	adjust := func(pack *countrypack.Pack) {
+		acceptCamtCollections(pack)
 		pack.Payments.Payouts.MaxInstructions = 2
 	}
-	a := startAppWithClock(t, newTestDatabase(t, "paymentsjp12").url, adjust,
-		deliveryStepped, env, newMutableClock(testInstant))
+	a := startRealPayments(t, "paymentsjp12", adjust, env)
 	return a, dir, eidDir
 }
 
 func jp12Setup(t *testing.T) *jp12Journey {
 	t.Helper()
 	a, dir, eidDir := jp12StartApp(t)
-	j := &jp12Journey{t: t, a: a, channelDir: dir, eidDir: eidDir}
+	j := &jp12Journey{t: t, a: a, bank: &jp20World{a: a}, channelDir: dir, eidDir: eidDir}
 	j.setupParties()
 	j.setupPayouts()
 	j.setupLedgerAndClaims()
@@ -183,11 +181,11 @@ func (j *jp12Journey) setupLedgerAndClaims() {
 	t, a := j.t, j.a
 	newFilingClock(t, a).atLocal(jp12Day, "09:00:00")
 	jp12DailyWork(t, a)
-	jp12FileIncomeReturn(t, a, j.t1)
-	jp12Credit(t, a, "T1", j.t1.vat.reference, jp12ClaimAmountOne)
-	jp12Credit(t, a, "T2", j.t2.vat.reference, jp12ClaimAmountTwo)
-	jp12Credit(t, a, "T3", j.t3.vat.reference, jp12ClaimAmountThree)
-	jp12Credit(t, a, "T4", j.t4.vat.reference, jp12ClosureCredit)
+	fileIncomeReturn(t, j.t1.income, "91666.67", jp12SetOffAmount)
+	j.bank.creditAccount(t, j.t1.a1sParty, "PAY-JP12-T1", jp12ClaimAmountOne)
+	j.bank.creditAccount(t, j.t2.a1sParty, "PAY-JP12-T2", jp12ClaimAmountTwo)
+	j.bank.creditAccount(t, j.t3.a1sParty, "PAY-JP12-T3", jp12ClaimAmountThree)
+	j.bank.creditAccount(t, j.t4.a1sParty, "PAY-JP12-T4", jp12ClosureCredit)
 	paymentFamilyDrain(t, a)
 	requests := []jp12ClaimRequest{
 		{Owner: j.t1.owner, Account: j.t1.vat.accountRef(), Payout: j.t1Payout,
@@ -390,13 +388,15 @@ func jp12DailyWork(t *testing.T, a *app) {
 	journeyStatus(t, "daily work", resp, http.StatusOK)
 }
 
-func jp12FileIncomeReturn(t *testing.T, a *app, party *jp12Party) {
+func fileIncomeReturn(t *testing.T, income *a1sRegistration, taxable, due string) {
 	t.Helper()
-	obligation := filingOpenObligation(t, a, party.owner, party.income.reference)
+	party := income.party
+	a := party.a
+	obligation := filingOpenObligation(t, a, party.owner, income.reference)
 	opened := filingOpenReturn(t, a, party.owner, obligation.Reference)
 	fields := map[string]any{
-		"box_01_taxable_income": "91666.67",
-		"box_02_tax_due":        jp12SetOffAmount,
+		"box_01_taxable_income": taxable,
+		"box_02_tax_due":        due,
 	}
 	saved := journeyStepRequest(t, a, "save income draft", http.MethodPut,
 		jp12ReturnsPath+opened.Reference+"/draft", party.owner,
@@ -404,22 +404,25 @@ func jp12FileIncomeReturn(t *testing.T, a *app, party *jp12Party) {
 	journeyStatus(t, "save income draft", saved, http.StatusOK)
 	submitted := a.filingSubmitCall(t, "file income return", http.MethodPost,
 		jp12ReturnsPath+opened.Reference+"/submission", party.owner,
-		`{"acknowledged_warnings":[]}`, "jp12-t1-income")
+		`{"acknowledged_warnings":[]}`, "income-"+opened.Reference)
 	journeyStatus(t, "file income return", submitted, http.StatusCreated)
 }
 
-func jp12Credit(t *testing.T, a *app, label, registration, amount string) {
+// Account orders can be reused for additional unallocated collections.
+func (w *jp20World) creditAccount(t *testing.T, p *a1sParty, entry, amount string) {
 	t.Helper()
-	step := "payments jp12-credit-" + label
-	body := journeyBody(t, step, map[string]any{
-		"message": simulatedpayments.ActionPaymentCleared, "payment_reference": "PAY-JP12-" + label,
-		"amount": amount, "currency": a.pack.Currency, "value_date": jp12Day,
-		"channel": "bank_transfer", "bank_account": "collections",
-		"target": map[string]any{"registration_reference": registration, "tax_type": countrypack.TaxTypeVAT},
-	})
-	resp := a.filingSubmitCall(t, step, http.MethodPost, simulatedpayments.Path,
-		testTokenService, body, "jp12-credit-"+label)
-	journeyStatus(t, step, resp, http.StatusCreated)
+	account := p.vat.accountRef()
+	var reference string
+	for _, order := range jp02AccountOrders(t, w.a, account) {
+		if order.Kind == paymentsmodule.PaymentOrderKindAccount && order.State == paymentsmodule.PaymentOrderStateIssued {
+			reference = order.Reference
+		}
+	}
+	if reference == "" {
+		reference = jp01CreateAccountOrder(t, w.a, p.owner, account)
+	}
+	w.payOrder(t, reference, entry, jp20Minor(t, amount))
+	w.a.finishDelivery(t)
 }
 
 func jp12ApproveVerifyingClaim(t *testing.T, a *app, owner, reference string) paymentsmodule.RefundClaim {
@@ -431,20 +434,30 @@ func jp12ApproveVerifyingClaim(t *testing.T, a *app, owner, reference string) pa
 
 func jp12SubmitApproval(t *testing.T, a *app, reference string) {
 	t.Helper()
+	approved := reviewClaim(t, a, reference)
+	if approved.State != "approved" {
+		t.Fatalf("claim after approval = %+v, want approved", approved)
+	}
+}
+
+func reviewClaim(t *testing.T, a *app, reference string) paymentsmodule.RefundClaim {
+	t.Helper()
 	base := "/api/v1/refund-claims/" + reference
 	outcome := journeyStepRequest(t, a, "record verification outcome", http.MethodPost,
 		base+"/verification-outcome", cast.RefundOfficer.Token,
 		map[string]any{"recommendation": "approve", "evidence_sha256": jp12EvidenceHash})
 	journeyDecodeResponse[paymentsmodule.RefundClaim](t, "record verification outcome",
 		outcome, http.StatusOK)
+	return approveClaim(t, a, reference, cast.RefundApprover.Token)
+}
+
+func approveClaim(t *testing.T, a *app, reference, token string) paymentsmodule.RefundClaim {
+	t.Helper()
+	base := "/api/v1/refund-claims/" + reference
 	decision := journeyStepRequest(t, a, "approve refund claim", http.MethodPost,
-		base+"/decision", cast.RefundApprover.Token,
+		base+"/decision", token,
 		map[string]any{"decision": "approve", "rationale": "Evidence and destination checked."})
-	approved := journeyDecodeResponse[paymentsmodule.RefundClaim](t, "approve refund claim",
-		decision, http.StatusOK)
-	if approved.State != "approved" {
-		t.Fatalf("claim after approval = %+v, want approved", approved)
-	}
+	return journeyDecodeResponse[paymentsmodule.RefundClaim](t, "approve refund claim", decision, http.StatusOK)
 }
 
 func jp12ReadClaim(t *testing.T, a *app, token, reference string) paymentsmodule.RefundClaim {
@@ -746,7 +759,7 @@ func (j *jp12Journey) assertClosureRefund() {
 		approved.Amount != jp12ClosureCredit || approved.NetResidual != jp12ClosureCredit {
 		t.Fatalf("T4 claim after approval = %+v", approved)
 	}
-	j.payClosureClaim(claimRef)
+	paySingleClaim(t, a, j.t4.owner, claimRef, jp12ClosureCredit, jp12Day)
 	j.assertRegistryConfirmed()
 }
 
@@ -810,40 +823,48 @@ func jp12RegistryTaskKey(t *testing.T, a *app, caseRef string) string {
 	return key
 }
 
-func (j *jp12Journey) payClosureClaim(claimRef string) {
-	t, a := j.t, j.a
-	funded := journeyStepRequest(t, a, "fund T4 claim", http.MethodPost,
+func paySingleClaim(t *testing.T, a *app, owner, claimRef, amount, day string) {
+	t.Helper()
+	funded := journeyStepRequest(t, a, "fund claim", http.MethodPost,
 		paymentsmodule.RefundFundingsPath, cast.TreasuryOfficer.Token,
 		map[string]any{jp12ClaimsField: []string{claimRef}})
-	journeyDecodeResponse[paymentsmodule.RefundFunding](t, "fund T4 claim",
+	funding := journeyDecodeResponse[paymentsmodule.RefundFunding](t, "fund claim",
 		funded, http.StatusCreated)
-	prepared := journeyStepRequest(t, a, "prepare T4 batch", http.MethodPost,
+	requireJourneyEqual(t, "funding total", funding.Total, amount)
+	prepared := journeyStepRequest(t, a, "prepare batch", http.MethodPost,
 		paymentsmodule.PayoutBatchesPath, cast.TreasuryOfficer.Token,
 		map[string]any{jp12ClaimsField: []string{claimRef}})
-	batch := journeyDecodeResponse[paymentsmodule.PayoutBatch](t, "prepare T4 batch",
+	batch := journeyDecodeResponse[paymentsmodule.PayoutBatch](t, "prepare batch",
 		prepared, http.StatusCreated)
-	signed := journeyStepRequest(t, a, "sign T4 batch", http.MethodPost,
+	if batch.InstructionCount != 1 || len(batch.Instructions) != 1 || batch.Total != amount ||
+		batch.Instructions[0].Amount != amount || batch.Instructions[0].ClaimReference != claimRef {
+		t.Fatalf("expected one %s instruction for %s, got %+v", amount, claimRef, batch)
+	}
+	signed := journeyStepRequest(t, a, "sign batch", http.MethodPost,
 		paymentsmodule.PayoutBatchesPath+"/"+batch.Reference+"/signature",
 		cast.TreasuryOfficer2.Token, nil)
-	journeyDecodeResponse[paymentsmodule.PayoutBatch](t, "sign T4 batch",
+	released := journeyDecodeResponse[paymentsmodule.PayoutBatch](t, "sign batch",
 		signed, http.StatusOK)
+	if released.ReleasedBy == "" || released.ReleasedBy == batch.PreparedBy {
+		t.Fatalf("payout signer = %s, preparer = %s", released.ReleasedBy, batch.PreparedBy)
+	}
 	status := pain002Status(a.pack, pain002Spec{
-		MessageID: "JP12-STATUS-T4", CreatedOn: jp12StatusCreatedT4,
+		MessageID: "STATUS-" + claimRef, CreatedOn: day + "T11:00:00Z",
 		OriginalMessageID: batch.Reference,
 		Lines: []paymentFileLine{{
-			Reference: claimRef, AmountMinor: 15000,
-			ValueOn: jp12Day, Status: jp12StatusAccepted,
+			Reference: claimRef, AmountMinor: jp20Minor(t, amount),
+			ValueOn: day, Status: jp12StatusAccepted,
 		}},
 	})
 	loaded := a.doStatusFile(t, status)
-	file := journeyDecodeResponse[paymentsmodule.PayoutStatusFile](t, "load T4 status",
+	file := journeyDecodeResponse[paymentsmodule.PayoutStatusFile](t, "load status",
 		loaded, http.StatusCreated)
 	if !file.Applied || file.BatchReference != batch.Reference {
-		t.Fatalf("T4 status file = %+v", file)
+		t.Fatalf("status file = %+v", file)
 	}
 	paymentFamilyDrain(t, a)
-	if claim := jp12ReadClaim(t, a, j.t4.owner, claimRef); claim.State != paymentsmodule.RefundClaimStatePaid {
-		t.Fatalf("T4 claim after settlement = %+v, want paid", claim)
+	if claim := jp12ReadClaim(t, a, owner, claimRef); claim.State != paymentsmodule.RefundClaimStatePaid {
+		t.Fatalf("claim after settlement = %+v, want paid", claim)
 	}
 }
 
@@ -881,7 +902,7 @@ func (j *jp12Journey) assertRegistryConfirmed() {
 
 func (j *jp12Journey) assertReadbackOpensOneClaim() {
 	t, a := j.t, j.a
-	jp12Credit(t, a, "T5", j.t1.vat.reference, jp12ClosureCredit)
+	j.bank.creditAccount(t, j.t1.a1sParty, "PAY-JP12-T5", jp12ClosureCredit)
 	paymentFamilyDrain(t, a)
 	caseRef, clearance := a1tProposeDeregistration(t, a, j.t1.tin, "CESS-JP12-T5")
 	gate := a1tBalanceGate(t, clearance)
@@ -953,9 +974,9 @@ func (j *jp12Journey) assertLedgerAndPayables() {
 	jp12AssertSettledPayable(t, a, j.c1.Reference, jp12ClaimResidualOne, jp12SetOffAmount)
 	jp12AssertSettledPayable(t, a, j.c2.Reference, jp12ClaimAmountTwo, "")
 	jp12AssertSettledPayable(t, a, j.t4Claim, jp12ClosureCredit, "")
-	jp12AssertDisbursement(t, a, j.c1.Reference, jp12ClaimResidualOne)
-	jp12AssertDisbursement(t, a, j.c2.Reference, jp12ClaimAmountTwo)
-	jp12AssertDisbursement(t, a, j.t4Claim, jp12ClosureCredit)
+	jp12AssertDisbursement(t, a, j.c1.Reference, jp12ClaimResidualOne, jp12Day)
+	jp12AssertDisbursement(t, a, j.c2.Reference, jp12ClaimAmountTwo, jp12Day)
+	jp12AssertDisbursement(t, a, j.t4Claim, jp12ClosureCredit, jp12Day)
 }
 
 func jp12AssertSettledPayable(t *testing.T, a *app, reference, amount, setOff string) {
@@ -985,34 +1006,34 @@ func jp12AssertSettledPayable(t *testing.T, a *app, reference, amount, setOff st
 	}
 }
 
-func jp12AssertDisbursement(t *testing.T, a *app, claimRef, amount string) {
+func jp12AssertDisbursement(t *testing.T, a *app, claimRef, amount, day string) {
 	t.Helper()
 	resp := journeyCall(t, a, "read refund cash journal", http.MethodGet,
 		"/api/v1/cash-journals/refunds", cast.TreasuryOfficer.Token, "")
 	journal := journeyDecodeResponse[jp12CashJournal](t, "read refund cash journal",
 		resp, http.StatusOK)
 	for _, line := range journal.Lines {
-		if line.Amount != amount || line.RecordedAt.UTC().Format(time.DateOnly) != jp12Day {
+		if line.Amount != amount || line.RecordedAt.UTC().Format(time.DateOnly) != day {
 			continue
 		}
 		detailResp := journeyCall(t, a, "read disbursement journal", http.MethodGet,
 			"/api/v1/journals/"+line.Journal, cast.TreasuryOfficer.Token, "")
 		detail := journeyDecodeResponse[jp12JournalView](t, "read disbursement journal",
 			detailResp, http.StatusOK)
-		if jp12AssertJournalEntry(t, detail, claimRef, amount) {
+		if jp12AssertJournalEntry(t, detail, claimRef, amount, day) {
 			return
 		}
 	}
 	t.Fatalf("no refund cash disbursement for %s of %s on %s in %+v",
-		claimRef, amount, jp12Day, journal.Lines)
+		claimRef, amount, day, journal.Lines)
 }
 
-func jp12AssertJournalEntry(t *testing.T, detail jp12JournalView, claimRef, amount string) bool {
+func jp12AssertJournalEntry(t *testing.T, detail jp12JournalView, claimRef, amount, day string) bool {
 	t.Helper()
 	want := "refund_disbursed:" + claimRef
 	for _, entry := range detail.Entries {
 		if entry.Kind != "refund" || entry.Source != paymentcontract.Source ||
-			entry.BusinessReference != want || entry.EffectiveOn != jp12Day {
+			entry.BusinessReference != want || entry.EffectiveOn != day {
 			continue
 		}
 		debit, credit := false, false

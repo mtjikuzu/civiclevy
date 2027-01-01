@@ -134,7 +134,7 @@ func touristCutoverAssertPaidClaimConflict(t *testing.T, a *app, claim paymentsm
 
 func TestTouristFamilyTakeoverRefusesSimulatedAndChangedClaimPayout(t *testing.T) {
 	t.Parallel()
-	a := startPaymentsApp(t, "touristfamilycutover", nil)
+	a := startSimulatedPayments(t, "touristfamilycutover", nil)
 	seller := a1sRegisterIndividual(t, a)
 	a.dispatchPass(t)
 	sellerFIN := readJSONString(t, a.store,

@@ -148,7 +148,7 @@ func TestJP14StartPauseAndResumeRefundClock(t *testing.T) {
 func jp14Start(t *testing.T) *jp14Journey {
 	t.Helper()
 	eidDir := t.TempDir()
-	a := startPaymentsAppWithEnv(t, jp14Label, jp14PackAdjust,
+	a := startSimulatedPaymentsWithEnv(t, jp14Label, jp14PackAdjust,
 		map[string]string{"CIVICLEVY_EID_DIR": eidDir})
 	j := &jp14Journey{t: t, a: a, eidDir: eidDir}
 	j.t1 = j.register(t, 1, true)
@@ -244,8 +244,8 @@ func (j *jp14Journey) setupReturns(t *testing.T) {
 	j.fileReturn(t, j.t6, jp14ReturnHeld100, "jp14-t6-held")
 	drainPaymentsDelivery(t, j.a)
 	j.resolveHolds(t)
-	j.sendPaymentCredit(t, "T1", "PAY-JP14-T1", j.t1.returnRef, jp14Amount600, "2026-12-15")
-	j.sendPaymentCredit(t, "T6", "PAY-JP14-T6", j.t6.returnRef, jp14Amount250, jp14DayJan)
+	sendSimulatedCredit(t, j.a, "T1", "PAY-JP14-T1", j.t1.returnRef, jp14Amount600, "2026-12-15")
+	sendSimulatedCredit(t, j.a, "T6", "PAY-JP14-T6", j.t6.returnRef, jp14Amount250, jp14DayJan)
 	drainPaymentsDelivery(t, j.a)
 	j.t2Flag = j.flagEventID(t, j.t2.returnRef)
 	j.t2Cred = j.returnCredit(t, j.t2.returnRef).CreditReference
@@ -266,19 +266,24 @@ func (j *jp14Journey) resolveHolds(t *testing.T) {
 
 func (j *jp14Journey) fileReturn(t *testing.T, tp *jp14Taxpayer, fields, key string) string {
 	t.Helper()
-	owner := tp.owner
-	obligation := filingOpenObligation(t, j.a, owner, tp.party.vat.reference)
-	opened := filingOpenReturn(t, j.a, owner, obligation.Reference)
-	j.saveDraft(t, owner, opened.Reference, fields)
-	submitted := j.a.filingSubmitCall(t, "submit return "+key, http.MethodPost,
+	return submitVAT(t, tp.party, fields, key)
+}
+
+func submitVAT(t *testing.T, p *a1sParty, fields, key string) string {
+	t.Helper()
+	a, owner := p.a, p.owner
+	obligation := filingOpenObligation(t, a, owner, p.vat.reference)
+	opened := filingOpenReturn(t, a, owner, obligation.Reference)
+	saveVATDraft(t, a, owner, opened.Reference, fields)
+	submitted := a.filingSubmitCall(t, "submit return "+key, http.MethodPost,
 		jp14ReturnsPath+opened.Reference+"/submission", owner, `{"acknowledged_warnings":[]}`, key)
 	journeyStatus(t, "submit return "+key, submitted, http.StatusCreated)
 	return opened.Reference
 }
 
-func (j *jp14Journey) saveDraft(t *testing.T, owner, returnRef, fields string) {
+func saveVATDraft(t *testing.T, a *app, owner, returnRef, fields string) {
 	t.Helper()
-	resp := journeyCall(t, j.a, "save return draft", http.MethodPut,
+	resp := journeyCall(t, a, "save return draft", http.MethodPut,
 		jp14ReturnsPath+returnRef+"/draft", owner,
 		`{"revision":1,"fields":`+fields+`}`)
 	journeyStatus(t, "save return draft", resp, http.StatusOK)
@@ -291,7 +296,7 @@ func (j *jp14Journey) amendReturn(t *testing.T, tp *jp14Taxpayer, fields, key st
 		jp14ReturnsPath+tp.returnRef+"/amendments", owner,
 		journeyBody(t, jp14StepStartAmend, map[string]any{"reason": "JP14 amendment"}))
 	journeyStatus(t, jp14StepStartAmend, started, http.StatusCreated)
-	j.saveDraft(t, owner, tp.returnRef, fields)
+	saveVATDraft(t, j.a, owner, tp.returnRef, fields)
 	resp := j.a.filingSubmitCall(t, "submit amendment "+key, http.MethodPost,
 		jp14ReturnsPath+tp.returnRef+"/submission", owner,
 		`{"acknowledged_warnings":[],"confirm_supersede":true}`, key)
@@ -315,10 +320,10 @@ func (j *jp14Journey) cancelStandingReturn(t *testing.T, returnRef string) {
 	}
 }
 
-func (j *jp14Journey) sendPaymentCredit(t *testing.T, label, reference, registration, amount, day string) {
+func sendSimulatedCredit(t *testing.T, a *app, label, reference, registration, amount, day string) {
 	t.Helper()
-	sendPaymentsMessage(t, j.a, "jp14-credit-"+label, paymentMessage("payment_cleared", map[string]any{
-		"payment_reference": reference, "amount": amount, "currency": j.a.pack.Currency,
+	sendPaymentsMessage(t, a, "credit-"+label, paymentMessage("payment_cleared", map[string]any{
+		"payment_reference": reference, "amount": amount, "currency": a.pack.Currency,
 		"value_date": day, "channel": "bank_transfer", "bank_account": "collections",
 		"target": map[string]any{"registration_reference": registration, "tax_type": "vat"},
 	}))
@@ -620,6 +625,18 @@ func (j *jp14Journey) releaseVerificationHold(t *testing.T) {
 	t.Helper()
 	claim := j.readClaim(t, j.t2Claim)
 	verification := j.readVerification(t, claim.VerificationReference)
+	j.approveHoldRelease(t, verification)
+	if got := j.instructionCount(t, jp14HoldReleaseKey, j.t2Cred); got != 1 {
+		t.Fatalf("refund_hold_released instructions for %s = %d, want 1", j.t2Cred, got)
+	}
+	stepPaymentsDelivery(t, j.a)
+	j.assertHoldAnswerHeld(t, verification.Reference)
+	drainPaymentsDelivery(t, j.a)
+	j.assertReleasedClaim(t)
+}
+
+func (j *jp14Journey) approveHoldRelease(t *testing.T, verification jp14Verification) {
+	t.Helper()
 	revision := verification.Revision
 	proposed := journeyDecodeResponse[jp14Verification](t, "record release outcome",
 		j.verificationDecision(t, verification.Reference, revision, "release", cast.RefundOfficer.Token),
@@ -635,13 +652,6 @@ func (j *jp14Journey) releaseVerificationHold(t *testing.T) {
 	if approved.State != "releasing" || approved.Revision != proposed.Revision+1 {
 		t.Fatalf("approved release = %+v", approved)
 	}
-	if got := j.instructionCount(t, jp14HoldReleaseKey, j.t2Cred); got != 1 {
-		t.Fatalf("refund_hold_released instructions for %s = %d, want 1", j.t2Cred, got)
-	}
-	stepPaymentsDelivery(t, j.a)
-	j.assertHoldAnswerHeld(t, verification.Reference)
-	drainPaymentsDelivery(t, j.a)
-	j.assertReleasedClaim(t)
 }
 
 func (j *jp14Journey) assertHoldAnswerHeld(t *testing.T, verificationRef string) {
@@ -753,7 +763,7 @@ func (j *jp14Journey) flagBeforeCreditPosting(t *testing.T) {
 	newFilingClock(t, j.a).runDailyWork()
 	j.t9Return = j.fileReturn(t, j.t1, jp14ReturnCredit, "jp14-t1-late-credit")
 	handoff := j.latestReturnHandoff(t, j.t9Return)
-	j.holdFilingDelivery(t, handoff)
+	holdFilingDelivery(t, j.a, handoff)
 	drainPaymentsDelivery(t, j.a)
 	j.t9Verif = readJSONString(t, j.a.services.PaymentsStore,
 		`SELECT reference FROM payments.refund_verification WHERE return_reference=$1 AND version=1`,
@@ -770,10 +780,10 @@ func (j *jp14Journey) latestReturnHandoff(t *testing.T, returnRef string) string
 		filing.EventType(filing.ActionLiabilityHandoffRequested), returnRef)
 }
 
-func (j *jp14Journey) holdFilingDelivery(t *testing.T, eventID string) {
+func holdFilingDelivery(t *testing.T, a *app, eventID string) {
 	t.Helper()
-	now := j.a.clock.Now().UTC()
-	_, err := j.a.filingStore.Exec(t.Context(), `INSERT INTO filing.event_delivery
+	now := a.clock.Now().UTC()
+	_, err := a.filingStore.Exec(t.Context(), `INSERT INTO filing.event_delivery
 		(destination,event_id,subject,revision,sequence,outbox_id,state,attempts,
 		 acknowledged_at,created_at,updated_at)
 		SELECT 'accounting',event_id,subject,revision,sequence,id,'acknowledged',1,$2,$2,$2

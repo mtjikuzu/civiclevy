@@ -146,7 +146,7 @@ func jp24Day(offset int) string {
 func jp24Setup(t *testing.T) *jp24Journey {
 	t.Helper()
 	eid := t.TempDir()
-	a := startPaymentsAppWithEnv(t, jp24Label, jp24AdjustPack(t),
+	a := startSimulatedPaymentsWithEnv(t, jp24Label, jp24AdjustPack(t),
 		map[string]string{"CIVICLEVY_EID_DIR": eid})
 	j := &jp24Journey{t: t, a: a, clock: newFilingClock(t, a), eidDir: eid}
 	j.registerParties()
@@ -175,12 +175,12 @@ func (j *jp24Journey) registerParties() {
 
 func (j *jp24Journey) grantCredits() {
 	t, a := j.t, j.a
-	jp12Credit(t, a, "jp24-t1a", j.t1.vat.reference, jp24AmountOne)
-	jp12Credit(t, a, "jp24-t1b", j.t1.vat.reference, jp24AmountTwo)
-	jp12Credit(t, a, "jp24-t2", j.t2.vat.reference, jp24AmountMid)
-	jp12Credit(t, a, "jp24-t3", j.t3.vat.reference, jp24AmountMid)
-	jp12Credit(t, a, "jp24-t5", j.t5.vat.reference, jp24VariantFund)
-	jp12Credit(t, a, "jp24-t1-rate", j.t1.vat.reference, jp24RateAmount)
+	jp24Credit(t, a, "jp24-t1a", j.t1.vat.reference, jp24AmountOne)
+	jp24Credit(t, a, "jp24-t1b", j.t1.vat.reference, jp24AmountTwo)
+	jp24Credit(t, a, "jp24-t2", j.t2.vat.reference, jp24AmountMid)
+	jp24Credit(t, a, "jp24-t3", j.t3.vat.reference, jp24AmountMid)
+	jp24Credit(t, a, "jp24-t5", j.t5.vat.reference, jp24VariantFund)
+	jp24Credit(t, a, "jp24-t1-rate", j.t1.vat.reference, jp24RateAmount)
 	paymentFamilyDrain(t, a)
 }
 
@@ -776,4 +776,10 @@ func (j *jp24Journey) assertVariants() {
 	j.at(jp24RateDay)
 	j.refundWithDelay(j.t1, rateRef, jp24RateAmount, 4)
 	j.assertAnswer(rateRef, 4, "15.07", "12515.07")
+}
+
+// Keep the value date fixed across the simulated delay-interest variants.
+func jp24Credit(t *testing.T, a *app, label, registration, amount string) {
+	t.Helper()
+	sendSimulatedCredit(t, a, label, "PAY-JP12-"+label, registration, amount, jp12Day)
 }

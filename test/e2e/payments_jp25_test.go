@@ -42,7 +42,7 @@ type jp25Journey struct {
 
 func TestJP25ReportsReconcileToTheirRows(t *testing.T) {
 	t.Parallel()
-	j := &jp25Journey{t: t, a: startPaymentsApp(t, jp25Label, nil), claims: map[string]string{}}
+	j := &jp25Journey{t: t, a: startSimulatedPayments(t, jp25Label, nil), claims: map[string]string{}}
 	j.registerCast()
 	j.paidClaims()
 	j.openClaim()

@@ -112,7 +112,7 @@ func TestJP16TakeOverPaymentAndRefundFamiliesWithWorkInFlight(t *testing.T) {
 
 func jp16Start(t *testing.T, label string) *jp16App {
 	t.Helper()
-	a := startPaymentsApp(t, label, acceptCamtCollections)
+	a := startSimulatedPayments(t, label, acceptCamtCollections)
 	fx := registerTaxpayerWithVAT(t, a, registrationSetup{
 		Kind: "organisation", Applicant: cast.Taxpayer.Token, Checker: testTokenCheckerA,
 	})

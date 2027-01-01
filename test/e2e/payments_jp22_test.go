@@ -21,12 +21,10 @@ const (
 	jp22HalfInstalment   = "500.00"
 	jp22Zero             = "0.00"
 	jp22OpenCapital      = "7500.00"
-	jp22DebtMinor        = 10000_00
 	jp22CreditMinor      = -2500_00
-	jp22DebtDueDay       = "2026-11-30"
-	jp22FirstDueDay      = "2027-01-15"
-	jp22GraceRunDay      = "2027-01-16"
-	jp22DefaultRunDay    = "2027-02-01"
+	jp22FirstDueDay      = "2027-08-15"
+	jp22GraceRunDay      = "2027-08-16"
+	jp22DefaultRunDay    = "2027-09-01"
 	jp22Refund           = "REF-JP22"
 	jp22Rationale        = "The reserved credit and supporting facts were checked."
 	jp22ClaimsRoot       = "/api/v1/refund-claims/"
@@ -63,11 +61,12 @@ func TestJP22RefundSetOffTakesPlanTailFirst(t *testing.T) {
 	j.assertSecondPlanRefused()
 	j.assertLedger()
 	j.assertDefault()
+	finishMoneyJourney(t, j.a)
 }
 
 func jp22Start(t *testing.T, planInstalments string) *jp22Journey {
 	t.Helper()
-	a := startPaymentsApp(t, "paymentsjp22", jp22PackAdjust(planInstalments))
+	a := startSimulatedPayments(t, "paymentsjp22", jp22PackAdjust(planInstalments))
 	return &jp22Journey{t: t, a: a}
 }
 
@@ -87,13 +86,19 @@ func jp22PackAdjust(planInstalments string) func(*countrypack.Pack) {
 func (j *jp22Journey) setup() {
 	t := j.t
 	t.Helper()
-	j.party = a1sRegisterOrganisation(t, j.a)
-	j.income = a1sActivateType(j.party, a1sIncomeTax, "income_annual")
+	org := jp12RegisterOrganisation(t, j.a)
+	j.party, j.income = org.a1sParty, org.income
 	j.drain()
 	recordClosurePayoutBy(t, j.a, j.party.taxpayerRef, "PAYOUTJP2201",
 		paymentsmodule.PayoutAccountStateVerified, j.party.owner)
-	a1sApplyHandoff(t, j.a, j.party.vat.firstPosting("jp22-credit", jp22CreditMinor, ""))
-	a1sApplyHandoff(t, j.a, j.income.firstPosting("jp22-debt", jp22DebtMinor, jp22DebtDueDay))
+	clk := newFilingClock(t, j.a)
+	clk.toDay(epFiledDay)
+	fileVATCredit(t, j.party, "jp22-credit", jp22CreditMinor)
+	fileIncomeReturn(t, j.income, "105555.56", "10000.00")
+	j.drain()
+	// The annual assessment falls due on 30 June. Start on the 15th
+	// of the next month so the first instalment is due on 15 August.
+	clk.atLocal("2027-07-15", "09:00:00")
 	j.openPlan()
 }
 
@@ -476,6 +481,7 @@ func TestJP22ExcludedPlanInstalmentsLeaveThePlanUntouched(t *testing.T) {
 	if ledger := refundLedger(t, j.a, jp22Refund); len(ledger.SetOffs) != 0 {
 		t.Fatalf("refund ledger set-offs = %+v, want none", ledger.SetOffs)
 	}
+	finishMoneyJourney(t, j.a)
 }
 
 // TestJP22UnknownPlanAllocationFailsToLoad shows a pack with an unknown plan
@@ -517,33 +523,42 @@ func TestJP22PlanPaymentFollowsTheAllocationOrder(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			a := startPaymentsApp(t, "paymentsjp22alloc", func(pack *countrypack.Pack) {
+			a := startRealPayments(t, "paymentsjp22alloc", func(pack *countrypack.Pack) {
+				acceptCamtCollections(pack)
 				pack.Accounting.Plans.Allocation = c.allocation
-			})
+				rate, err := domain.ParseDecimal("0.05", pack.FractionalDigits)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i := range pack.Payments.Plans.InterestRates {
+					pack.Payments.Plans.InterestRates[i].Value = rate
+				}
+			}, nil)
 			party := a1sRegisterIndividual(t, a)
-			drainPaymentsDelivery(t, a)
-			a1sApplyHandoff(t, a, party.vat.firstPosting("jp22-arrears", 2000_00, jp22DebtDueDay))
-			jp22BookInterestPlan(t, a, party)
-			jp22PayPlan(t, a, party)
-			instalments := jp22PlanFacts(t, a)
+			a.finishDelivery(t)
+			clk := newFilingClock(t, a)
+			clk.toDay(epFiledDay)
+			fileVATDebt(t, party, "jp22-arrears", 200000)
+			clk.toDay(jp20PlanDay)
+			plan := jp22BookInterestPlan(t, a, party)
+			// Declining interest is 100.00 then 50.00. Collect the
+			// principal plus 50.00 when both instalments have fallen due.
+			clk.atLocal("2027-03-22", "09:00:00")
+			(&jp20World{a: a}).payPlan(t, plan, "PAY-JP22-PLAN", 205000)
+			a.finishDelivery(t)
+			instalments := jp22PlanFacts(t, a, plan)
 			for index, want := range c.open {
 				got := jp22LiabilityOpen(t, a, instalments[index].LiabilityReference)
 				if got != want {
 					t.Fatalf("instalment %d open = %s, want %s under %s", index+1, got, want, c.allocation)
 				}
 			}
+			finishMoneyJourney(t, a)
 		})
 	}
 }
 
-const (
-	jp22PlanVariantRef = "plan-jp22-variant"
-	jp22PlanPayment    = "PAY-JP22-PLAN"
-)
-
-// jp22BookInterestPlan books a plan of two due instalments, each of 1,000.00
-// capital and 50.00 interest, over the party's 2,000.00 arrears.
-func jp22BookInterestPlan(t *testing.T, a *app, party *a1sParty) {
+func jp22BookInterestPlan(t *testing.T, a *app, party *a1sParty) string {
 	t.Helper()
 	account := party.vat.accountRef()
 	path := strings.Replace("/api/v1/taxpayer-accounts/{account}/liabilities", "{account}", account, 1)
@@ -552,43 +567,25 @@ func jp22BookInterestPlan(t *testing.T, a *app, party *a1sParty) {
 	if len(items) != 1 || items[0].Open != "2000.00" {
 		t.Fatalf("arrears = %+v, want one open liability of 2000.00", items)
 	}
-	sendPaymentsMessage(t, a, "jp22-plan-activated", paymentMessage("plan_activated", map[string]any{
-		"plan_reference":    jp22PlanVariantRef,
-		"account_reference": account,
-		"covered_liabilities": []any{map[string]any{
-			"liability_reference": items[0].LiabilityReference, "amount": "2000.00",
-		}},
-		"instalments": []any{
-			map[string]any{"number": 1, "due_date": "2026-12-01", "capital": jp22InstalmentAmount, "interest": "50.00"},
-			map[string]any{"number": 2, "due_date": "2026-12-10", "capital": jp22InstalmentAmount, "interest": "50.00"},
-		},
-	}))
-	drainPaymentsDelivery(t, a)
+	w := &jp20World{a: a}
+	req := jp20PlanRequest(jp22Zero, true)
+	req.Instalments = 2
+	plan := w.requestAndSubmit(t, jp20Taxpayer{party: party, account: account}, "jp22-plan", req)
+	a.finishDelivery(t)
+	active := w.onlyPlan(t, jp20Taxpayer{party: party, account: account})
+	requireJourneyEqual(t, "plan state", active.State, paymentsmodule.PlanStateActive)
+	requireJourneyEqual(t, "instalments", len(active.Schedule), 2)
+	for i, want := range []string{"100.00", "50.00"} {
+		requireJourneyEqual(t, "capital", active.Schedule[i].Capital, jp22InstalmentAmount)
+		requireJourneyEqual(t, "interest", active.Schedule[i].Interest, want)
+	}
+	return plan.Reference
 }
 
-// jp22PayPlan clears a 2,000.00 payment that names the plan.
-func jp22PayPlan(t *testing.T, a *app, party *a1sParty) {
-	t.Helper()
-	sendPaymentsMessage(t, a, "jp22-plan-payment", paymentMessage("payment_cleared", map[string]any{
-		"payment_reference": jp22PlanPayment,
-		"amount":            "2000.00",
-		"currency":          a.pack.Currency,
-		"value_date":        a.clock.Now().UTC().Format(time.DateOnly),
-		"channel":           "bank_transfer",
-		"bank_account":      bankFileAccount,
-		"target": map[string]any{
-			"registration_reference": party.vat.reference,
-			"tax_type":               a1sVAT,
-			"plan_reference":         jp22PlanVariantRef,
-		},
-	}))
-	drainPaymentsDelivery(t, a)
-}
-
-func jp22PlanFacts(t *testing.T, a *app) []accounting.PlanInstalment {
+func jp22PlanFacts(t *testing.T, a *app, plan string) []accounting.PlanInstalment {
 	t.Helper()
 	facts, err := (accounting.PlanFactsQuery{Store: a.accountingStore, Pack: a.pack}).
-		PlanInstalments(t.Context(), jp22PlanVariantRef)
+		PlanInstalments(t.Context(), plan)
 	if err != nil || len(facts) != 2 {
 		t.Fatalf("ledger plan instalments = %+v, %v", facts, err)
 	}
