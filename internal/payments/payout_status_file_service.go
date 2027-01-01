@@ -267,7 +267,29 @@ func (a *statusApplication) apply(ctx context.Context) error {
 			return err
 		}
 	}
+	// Process rejections first. An accepted group can contain a rejected
+	// operator instruction, which must never pay the underlying claims.
+	if payoutStatusGroupAccepted(a.in.report.GroupStatus) {
+		if err := a.confirmAcceptedOperators(ctx); err != nil {
+			return err
+		}
+	}
 	return a.advanceBatch(ctx)
+}
+
+func (a *statusApplication) confirmAcceptedOperators(ctx context.Context) error {
+	for _, instruction := range a.instructions {
+		if instruction.OperatorReimbursementReference == "" || instruction.State != PayoutInstructionStateSent {
+			continue
+		}
+		changed, err := confirmOperatorReimbursement(ctx, a.tx, a.svc.pack, a.svc.writer,
+			instruction.OperatorReimbursementReference, a.now)
+		if err != nil {
+			return err
+		}
+		a.applied = a.applied || changed
+	}
+	return nil
 }
 
 // Batch and transaction identities have been resolved under the batch lock.
@@ -336,6 +358,13 @@ func (a *statusApplication) rejectTransaction(ctx context.Context,
 	return nil
 }
 
+func (a *statusApplication) operatorRejected(endToEndID string) bool {
+	return a.in.report.GroupStatus == payoutStatusRejectedCode ||
+		slices.ContainsFunc(a.in.report.Transactions, func(item iso20022.TransactionStatus) bool {
+			return item.EndToEndID == endToEndID && payoutStatusTransactionRejected(item.Status)
+		})
+}
+
 func (a *statusApplication) settleTransaction(ctx context.Context,
 	item iso20022.TransactionStatus,
 ) error {
@@ -348,6 +377,14 @@ func (a *statusApplication) settleTransaction(ctx context.Context,
 		return nil
 	}
 	switch {
+	case before.OperatorReimbursementReference != "":
+		if a.operatorRejected(before.EndToEndID) {
+			return nil
+		}
+		if _, err := confirmOperatorReimbursement(ctx, a.tx, a.svc.pack, a.svc.writer,
+			before.OperatorReimbursementReference, a.now); err != nil {
+			return err
+		}
 	case before.VerificationDepositReference != "":
 		if err := a.svc.emitVerificationDepositPaid(ctx, a.tx, before, a.now); err != nil {
 			return err

@@ -535,15 +535,15 @@ func TestOperatorReimbursementConfirmationGuards(t *testing.T) {
 	view := rt.create(t, claim.Reference)
 	at := rt.clock.Now().UTC()
 	err := rt.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if err := confirmOperatorReimbursement(ctx, tx, nil, nil, view.Reference, at); !errors.Is(err, domain.ErrUnavailable) {
+		if _, err := confirmOperatorReimbursement(ctx, tx, nil, nil, view.Reference, at); !errors.Is(err, domain.ErrUnavailable) {
 			return fmt.Errorf("nil pack confirm: %w", err)
 		}
-		if err := confirmOperatorReimbursement(ctx, tx, rt.pack, rt.svc.writer, "missing", at); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := confirmOperatorReimbursement(ctx, tx, rt.pack, rt.svc.writer, "missing", at); !errors.Is(err, domain.ErrNotFound) {
 			return fmt.Errorf("missing confirm: %w", err)
 		}
 		badPack := *rt.pack
 		badPack.Accounting.BankAccounts = nil
-		if err := confirmOperatorReimbursement(ctx, tx, &badPack, rt.svc.writer,
+		if _, err := confirmOperatorReimbursement(ctx, tx, &badPack, rt.svc.writer,
 			view.Reference, at); !errors.Is(err, domain.ErrUnavailable) {
 			return fmt.Errorf("missing paying account confirm: %w", err)
 		}
@@ -565,7 +565,8 @@ func TestOperatorReimbursementConfirmationGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = rt.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		return confirmOperatorReimbursement(ctx, tx, rt.pack, rt.svc.writer, view.Reference, at)
+		_, err := confirmOperatorReimbursement(ctx, tx, rt.pack, rt.svc.writer, view.Reference, at)
+		return err
 	})
 	if conflictReason(err) != domain.ReasonInvalidState {
 		t.Fatalf("confirm on paid claim = %v", err)
@@ -576,9 +577,129 @@ func TestOperatorReimbursementConfirmationGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = rt.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		return confirmOperatorReimbursement(ctx, tx, nil, nil, view.Reference, at)
+		_, err := confirmOperatorReimbursement(ctx, tx, nil, nil, view.Reference, at)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("idempotent confirm = %v", err)
+	}
+}
+
+func (rt *operatorReimbursementRuntime) interruptRelease(t *testing.T) (OperatorReimbursement, TouristClaim, *releaseTestChannel) {
+	t.Helper()
+	claim := rt.validatedClaim(t, "INV-1", "100.00")
+	view := rt.create(t, claim.Reference)
+	channel := &releaseTestChannel{failRemaining: 1}
+	rt.batches.channel = channel
+	if _, err := rt.batches.Release(t.Context(), fundingOfficer(payoutReleaseTestActor), "release", view.PayoutBatchReference); err != nil {
+		t.Fatal(err)
+	}
+	return view, claim, channel
+}
+
+func (rt *operatorReimbursementRuntime) applyOperatorReports(t *testing.T, view OperatorReimbursement, group, line string) {
+	t.Helper()
+	svc := NewPayoutStatusService(PayoutStatusDeps{Store: rt.store, Pack: rt.pack, Clock: rt.clock})
+	var lines []payoutStatusTestLine
+	if line != "" {
+		lines = append(lines, payoutStatusTestLine{endToEnd: view.Reference, status: line})
+	}
+	for _, id := range []string{"first", "second"} {
+		report := payoutStatusTestXML(id, view.PayoutBatchReference, "2026-12-20T12:00:00Z", group, lines...)
+		file, err := svc.Load(t.Context(), fundingOfficer(payoutReleaseTestActor), id, report)
+		if err != nil || file.Applied != (id == "first") {
+			t.Fatalf("%s report applied=%t, err=%v", id, file.Applied, err)
+		}
+	}
+}
+
+func (rt *operatorReimbursementRuntime) retryWithoutResend(t *testing.T, channel *releaseTestChannel) {
+	t.Helper()
+	if err := rt.batches.RetryHandoffs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls, _, _ := channel.counts(); calls != 1 {
+		t.Fatalf("channel calls = %d", calls)
+	}
+}
+
+func TestOperatorBankConfirmation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, group, line string
+		paid              bool
+	}{
+		{"group acceptance", "ACCP", "", true},
+		{"line settlement", "PDNG", "ACSC", true},
+		{"rejected line", "ACCP", "RJCT", false},
+		{"rejected group", "RJCT", "", false},
+		{"settlement in rejected group", "RJCT", "ACSC", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := newOperatorReimbursementRuntime(t)
+			view, claim, channel := rt.interruptRelease(t)
+			rt.applyOperatorReports(t, view, tc.group, tc.line)
+			rt.retryWithoutResend(t, channel)
+			if tc.paid {
+				assertReimbursementConfirmed(t, rt, view.Reference, claim.Reference)
+			} else if countClaimsPaid(t, rt, claim.Reference) != 0 || countTouristRefundInstructions(t, rt, claim.Reference) != 0 {
+				t.Fatal("rejection paid an operator claim")
+			}
+		})
+	}
+}
+
+func (rt *operatorReimbursementRuntime) recordBankOutcome(t *testing.T, ref, batch, instruction, handoff string) {
+	t.Helper()
+	if _, err := rt.store.Exec(t.Context(), `UPDATE payments.payout_batch SET state=$2 WHERE reference=$1`, ref, batch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.store.Exec(t.Context(), `UPDATE payments.payout_instruction SET state=$2 WHERE batch_reference=$1`, ref, instruction); err != nil {
+		t.Fatal(err)
+	}
+	if handoff == payoutHandoffStateConfirmed {
+		if err := rt.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			return reconcilePayoutHandoff(ctx, tx, ref, rt.clock.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOperatorRecoveryFromBankOutcome(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, batch, instruction, handoff string }{
+		{"previous acceptance", "accepted", "sent", "confirmed"},
+		{"previous settlement", "settled", "settled", "confirmed"},
+		{"pending handoff", "accepted", "sent", "pending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rt := newOperatorReimbursementRuntime(t)
+			view, claim, channel := rt.interruptRelease(t)
+			rt.recordBankOutcome(t, view.PayoutBatchReference, tc.batch, tc.instruction, tc.handoff)
+			rt.retryWithoutResend(t, channel)
+			assertReimbursementConfirmed(t, rt, view.Reference, claim.Reference)
+		})
+	}
+}
+
+func TestOperatorBankConfirmationRequiresPayingAccount(t *testing.T) {
+	t.Parallel()
+	rt := newOperatorReimbursementRuntime(t)
+	view, claim, _ := rt.interruptRelease(t)
+	pack := *rt.pack
+	pack.Accounting.BankAccounts = nil
+	svc := NewPayoutStatusService(PayoutStatusDeps{Store: rt.store, Pack: &pack, Clock: rt.clock})
+	for _, lines := range [][]payoutStatusTestLine{nil, {{endToEnd: view.Reference, status: "ACSC"}}} {
+		report := payoutStatusTestXML("BANK", view.PayoutBatchReference, "2026-12-20T12:00:00Z", "ACCP", lines...)
+		if _, err := svc.Load(t.Context(), fundingOfficer(payoutReleaseTestActor), "report", report); !errors.Is(err, domain.ErrUnavailable) {
+			t.Fatalf("missing paying account: %v", err)
+		}
+		handoff, err := loadPayoutHandoff(t.Context(), rt.store, view.PayoutBatchReference)
+		if err != nil || handoff.State != payoutHandoffStatePending || countClaimsPaid(t, rt, claim.Reference) != 0 {
+			t.Fatalf("incomplete rollback: handoff=%+v, err=%v", handoff, err)
+		}
 	}
 }

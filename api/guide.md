@@ -1828,9 +1828,12 @@ One prepared payout batch holds a single instruction for the total of the
 listed claims, paid to the operator's account. The refundable amount is each
 claim's VAT total, and the operator's disclosed commission is only checked
 against the pack cap. A treasury officer releases the batch through the payout
-batch routes. On channel confirmation the reimbursement becomes `confirmed`,
-each claim becomes `paid` with a `tourist_claim_paid` event, and one
-`tourist_refund_paid` instruction is sent to the ledger for each claim.
+batch routes. The reimbursement becomes `confirmed` when the channel confirms
+delivery or the bank accepts or settles the payout. Each claim becomes `paid`
+with a `tourist_claim_paid` event and one `tourist_refund_paid` instruction to
+the ledger. A later settlement updates the instruction and batch without
+paying the claims again. A bank rejection confirms receipt of the file
+without paying claims.
 `GET /api/v1/operator-reimbursements/{reimbursement}` returns the
 reimbursement, its claim lines, total, state and payout batch reference to
 payments staff roles.
@@ -2315,13 +2318,14 @@ the channel attempt count and last error. Neither the retry job nor another
 signature sends the file after that confirmation.
 
 An accepted group moves a released batch to `accepted`. A settled transaction
-moves its `sent` instruction to `settled` and publishes `refund_disbursed` for
-the instruction payable amount; a batch with some instructions settled reads
-`part_settled` and one with every instruction settled reads `settled`. Once
-Accounting confirms the payout with `refund_settled`, the claim moves from
-`queued` to `paid`. A rejected transaction moves its `sent` instruction to
-`failed` and sends `refund_failed` to Accounting with the bank reason; a
-repeated rejection changes nothing and sends no second instruction. A status
+moves its `sent` instruction to `settled`. For ordinary refunds it publishes
+`refund_disbursed` for the instruction payable amount. A batch with some
+instructions settled reads `part_settled` and one with every instruction
+settled reads `settled`. Once Accounting confirms an ordinary refund with
+`refund_settled`, the claim moves from `queued` to `paid`. A rejected
+transaction moves its `sent` instruction to `failed`. For ordinary refunds
+this sends `refund_failed` to Accounting with the bank reason. A repeated
+rejection changes nothing and sends no second instruction. A status
 report created before the latest applied report for the batch, or one that
 would move an instruction backwards, is stored with `applied` false and
 changes nothing. A caller without the release payout role receives `403` with

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	simaccounting "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -71,6 +72,55 @@ func (a *app) checkDrained(ctx context.Context, t *testing.T) {
 		  SELECT 1 FROM payments.outbox o WHERE o.subject=i.reference
 		    AND o.event_type=$1 AND o.event_id='refund_settled_notified:' || i.reference))`,
 		paymentsmodule.RefundSettledNotifiedType)
+	a.checkOperatorPayouts(ctx, t)
+}
+
+// A rejected file also confirms receipt. Only a successful channel handoff,
+// accepted instruction or settlement requires a paid claim and a posting.
+func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
+	t.Helper()
+	rows, err := a.services.PaymentsStore.Query(ctx, `
+		SELECT r.reference, c.claim, r.state='confirmed' AND t.state='paid'
+		    AND (SELECT count(*) FROM payments.instruction
+		         WHERE message='tourist_refund_paid' AND reference=c.claim)=1
+		    AND (SELECT count(*) FROM payments.outbox
+		         WHERE event_type=$1 AND subject=c.claim)=1
+		FROM payments.operator_reimbursement r
+		JOIN payments.payout_instruction i ON i.operator_reimbursement_reference=r.reference
+		JOIN payments.payout_handoff h ON h.batch_reference=i.batch_reference
+		JOIN payments.payout_batch b ON b.reference=h.batch_reference
+		JOIN payments.operator_reimbursement_claim c ON c.reimbursement=r.reference
+		JOIN payments.tourist_claim t ON t.reference=c.claim
+		WHERE h.state='confirmed' AND (r.state='confirmed' OR i.state='settled'
+		    OR (i.state='sent' AND (b.state='accepted' OR (h.attempts>0 AND h.last_error=''))))`, paymentsmodule.TouristClaimPaidType)
+	if err != nil {
+		t.Errorf("check operator payouts: %v", err)
+		return
+	}
+	defer rows.Close()
+	var claims []string
+	for rows.Next() {
+		var reimbursement, claim string
+		var complete bool
+		if err := rows.Scan(&reimbursement, &claim, &complete); err != nil {
+			t.Errorf("read operator payout: %v", err)
+			return
+		}
+		if !complete {
+			t.Errorf("incomplete operator reimbursement %s for claim %s", reimbursement, claim)
+		}
+		claims = append(claims, claim)
+	}
+	if err := rows.Err(); err != nil {
+		t.Errorf("read operator payouts: %v", err)
+	}
+	if len(claims) > 0 {
+		checkInstructions(ctx, t, a.accountingStore, `
+			SELECT 'operator claim ' || claim || ' has ' || count(e.business_reference) || ' ledger entries'
+			FROM unnest($1::text[]) AS claim
+			LEFT JOIN ledger_entry e ON e.source=$2 AND e.kind='tourist_refund' AND e.business_reference=claim
+			GROUP BY claim HAVING count(e.business_reference)<>1`, claims, paymentcontract.Source)
+	}
 }
 
 func checkInstructions(ctx context.Context, t *testing.T, st *store.Store, query string, args ...any) {

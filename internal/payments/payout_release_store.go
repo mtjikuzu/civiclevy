@@ -80,16 +80,24 @@ func scanPayoutHandoff(row pgx.Row) (storedPayoutHandoff, error) {
 	return out, err
 }
 
-func listPendingPayoutHandoffs(ctx context.Context, db store.DBTX) ([]storedPayoutHandoff, error) {
-	rows, err := db.Query(ctx, `SELECT `+payoutHandoffColumns+`
-		FROM `+payoutHandoffTable+` WHERE state=$1 ORDER BY batch_reference`,
-		payoutHandoffStatePending)
+// An earlier bank import could confirm receipt without paying the operator.
+// A confirmed handoff alone is insufficient evidence, since rejection also
+// stops retries. Recheck the outcome under the batch lock before paying.
+func listPendingPayoutHandoffs(ctx context.Context, db store.DBTX) ([]string, error) {
+	rows, err := db.Query(ctx, `SELECT batch_reference FROM `+payoutHandoffTable+` h
+		WHERE h.state=$1 OR (h.state=$2 AND EXISTS (
+			SELECT 1 FROM `+operatorReimbursementTable+` r
+			JOIN `+payoutInstructionTable+` i ON i.operator_reimbursement_reference=r.reference
+			JOIN `+payoutBatchTable+` b ON b.reference=i.batch_reference
+			WHERE i.batch_reference=h.batch_reference AND r.state=$3
+			  AND (i.state=$4 OR (i.state=$5 AND b.state=$6))))
+		ORDER BY batch_reference`,
+		payoutHandoffStatePending, payoutHandoffStateConfirmed, OperatorReimbursementStatePending,
+		PayoutInstructionStateSettled, PayoutInstructionStateSent, PayoutBatchStateAccepted)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedPayoutHandoff, error) {
-		return scanPayoutHandoff(row)
-	})
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func recordPayoutHandoffFailure(ctx context.Context, db store.DBTX,

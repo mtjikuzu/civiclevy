@@ -364,7 +364,7 @@ func (j *jp29Journey) batchCount() int {
 }
 
 // Step 5: one instruction carries the three claims of the operator.
-func (j *jp29Journey) reimburseOperator() {
+func (j *jp29Journey) prepareOperatorReimbursement() paymentsmodule.OperatorReimbursement {
 	j.t.Helper()
 	for _, name := range []string{"D", "E", "F"} {
 		requireJourneyEqual(j.t, name+" after exit check", j.validateExitState(name),
@@ -384,6 +384,11 @@ func (j *jp29Journey) reimburseOperator() {
 		j.reimburse(op1, d, e, f), http.StatusCreated)
 	requireJourneyEqual(j.t, "reimbursement total", created.Total, jp29AmountTotal)
 	requireJourneyEqual(j.t, "reimbursement state", created.State, paymentsmodule.OperatorReimbursementStatePending)
+	return created
+}
+
+func (j *jp29Journey) releaseOperatorReimbursement(created paymentsmodule.OperatorReimbursement) {
+	j.t.Helper()
 	released := journeyDecodeResponse[paymentsmodule.PayoutBatch](j.t, jp29StepSign,
 		j.signBatch(created.PayoutBatchReference, cast.TreasuryOfficer2.Token), http.StatusOK)
 	if len(released.Instructions) != 1 || released.Instructions[0].Amount != jp29AmountTotal ||
@@ -391,11 +396,16 @@ func (j *jp29Journey) reimburseOperator() {
 		j.t.Fatalf("released reimbursement batch = %+v, want one sent instruction of %s",
 			released, jp29AmountTotal)
 	}
+}
+
+func (j *jp29Journey) reimburseOperator() {
+	j.t.Helper()
+	j.releaseOperatorReimbursement(j.prepareOperatorReimbursement())
 	for _, name := range []string{"D", "E", "F"} {
 		j.requireState(name, paymentsmodule.TouristClaimStatePaid)
 		j.assertPaidAnnouncements(name)
 	}
-	j.refused("reimbursement of paid claims", j.reimburse(op1, d), http.StatusConflict,
+	j.refused("reimbursement of paid claims", j.reimburse(cast.RefundOperator.Token, j.claims["D"].Reference), http.StatusConflict,
 		jp29ClaimsPointer+"/0", jp29ReasonPaid)
 }
 
