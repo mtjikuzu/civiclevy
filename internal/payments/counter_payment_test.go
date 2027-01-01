@@ -13,9 +13,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
@@ -479,5 +482,39 @@ func assertCounterExpectedCashRevisionConflict(t *testing.T, st *Store, session 
 	})
 	if !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("stale expected cash update = %v, want conflict", err)
+	}
+}
+
+func TestCounterPaymentReplaysAnswerForRepeatedIdempotencyKey(t *testing.T) {
+	t.Parallel()
+	st, pack, c := counterPaymentTestRuntime(t)
+	tillSvc, session := openCounterSession(t, st, pack, c)
+	_, h := counterPaymentTestService(t, st, pack, c)
+	body := counterPaymentBody(session.Reference, countrypack.CashOfficeModeCash, "100.00",
+		counterReferenceFor(t, pack, 1))
+	send := func(key string) *httptest.ResponseRecorder {
+		ctx := auth.WithPrincipal(api.WithRequestID(t.Context(), tillTestRequestID), tillCashier(tillCashierID))
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, CounterPaymentsPath, strings.NewReader(body))
+		req.Header.Set("Content-Type", tillTestJSONType)
+		req.Header.Set(idempotency.HeaderKey, key)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	first := send("counter-key-1")
+	again := send("counter-key-1")
+	if first.Code != http.StatusCreated || again.Code != first.Code ||
+		again.Body.String() != first.Body.String() {
+		t.Fatalf("replayed answer = %d %s, want %d %s", again.Code, again.Body, first.Code, first.Body)
+	}
+	if got := counterPaymentCount(t, st, `SELECT count(*) FROM payments.counter_payment`); got != 1 {
+		t.Fatalf("counter payments after the replay = %d, want 1", got)
+	}
+	assertExpectedCash(t, st, tillSvc, session.Reference, "350.00",
+		counterPaymentCount(t, st, `SELECT revision FROM payments.till_session WHERE reference = $1`,
+			session.Reference))
+	if other := send("counter-key-2"); other.Code != http.StatusCreated ||
+		counterPaymentCount(t, st, `SELECT count(*) FROM payments.counter_payment`) != 2 {
+		t.Fatalf("a new key recorded %d %s, want a second payment", other.Code, other.Body)
 	}
 }

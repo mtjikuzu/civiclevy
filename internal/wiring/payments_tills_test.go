@@ -17,6 +17,7 @@ func TestTillRoutesWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	enableCashOffice(pack)
 	if routes := tillRoutes(nil, pack, c); routes != nil {
 		t.Fatalf("nil store routes = %v", routes)
 	}
@@ -29,7 +30,11 @@ func TestTillRoutesWiring(t *testing.T) {
 	if routes := tillRoutes(new(store.Store), pack, c); len(routes) != 8 {
 		t.Fatalf("till routes = %d, want 8", len(routes))
 	}
-	if routes := tillRoutes(new(store.Store), &countrypack.Pack{}, c); len(routes) != 8 {
-		t.Fatalf("empty pack till routes = %d, want 8", len(routes))
+	if routes := tillRoutes(new(store.Store), &countrypack.Pack{}, c); routes != nil {
+		t.Fatalf("empty pack till routes = %v, want none while the cash office is disabled", routes)
+	}
+	pack.Payments.CashOffice.Enabled = false
+	if routes := tillRoutes(new(store.Store), pack, c); routes != nil {
+		t.Fatalf("disabled cash office till routes = %v, want none", routes)
 	}
 }

@@ -8,8 +8,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+// tillRoutes mounts till creation and the till session lifecycle only when
+// the country pack enables the cash office.
 func tillRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
-	if st == nil || pack == nil || c == nil {
+	if st == nil || pack == nil || c == nil || !pack.CashOfficeEnabled() {
 		return nil
 	}
 	handler := paymentsmodule.NewTillHandler(paymentsmodule.NewTillService(

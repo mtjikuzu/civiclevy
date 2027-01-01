@@ -163,9 +163,19 @@ func assertPackGatedOperationsMatchInventory(t *testing.T, ops map[string]specOp
 		paymentsmodule.NewAgencyClaimService(paymentsmodule.AgencyClaimDeps{Pack: pack, Clock: c}))
 	depositSlips := paymentsmodule.NewDepositSlipHandler(
 		paymentsmodule.NewDepositSlipService(paymentsmodule.DepositSlipDeps{Pack: pack, Clock: c}))
+	tills := paymentsmodule.NewTillHandler(paymentsmodule.NewTillService(
+		paymentsmodule.TillDeps{Pack: pack, Clock: c}))
 	logger := slog.New(slog.DiscardHandler)
 	resolver := auth.NewSyntheticResolver(wiring.DemoPrincipals())
 	inventory := server.New(c, nil, logger, resolver,
+		server.WithRoute(paymentsmodule.TillsPath, tills),
+		server.WithRoute(paymentsmodule.TillSessionsPath, tills),
+		server.WithRoute(paymentsmodule.TillSessionOpeningPath, tills),
+		server.WithRoute(paymentsmodule.TillSessionSuspensionPath, tills),
+		server.WithRoute(paymentsmodule.TillSessionResumptionPath, tills),
+		server.WithRoute(paymentsmodule.TillSessionClosePath, tills),
+		server.WithRoute(paymentsmodule.TillSessionReconciliationPath, tills),
+		server.WithRoute(paymentsmodule.TillSessionPath, tills),
 		server.WithRoute(paymentsmodule.CashOfficePaymentsPath, cashOffice),
 		server.WithRoute(paymentsmodule.CounterPaymentsPath, counterPayments),
 		server.WithRoute(paymentsmodule.DepositSlipsPath, depositSlips),

@@ -6568,8 +6568,10 @@ paths:
       operationId: post_api_v1_counter_payments
       tags: [Payments]
       summary: Record a counter payment at an open till session
-      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A cashier records a received payment at an open till session by cash, card or cheque against a payment reference number. A missing session reference answers 422 required at /session, an unknown session answers 404, and a session that is not open answers 409 till_not_open at /session. A mode at or past its sunset day answers 409 mode_sunset at /mode, a personal cheque from a drawer at the pack cheque dishonour limit inside the window answers 409 cheque_blocked at /mode while a bank cheque is still accepted, an unknown mode answers 422 mode_unknown at /mode, a malformed or non-positive amount answers 422 invalid_amount at /amount, and a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. A cheque payment may also supply drawer, drawer_bank, cheque_number, kind and maturity_day; when any are supplied, the cheque joins the counter payment's deposit slip as deposited. A malformed cheque number answers 422 cheque_number_invalid at /cheque_number, a duplicate drawer bank and cheque number answers 409 payment_reference_conflict at /cheque_number, missing cheque fields answer 422 required at their pointer and a malformed maturity day answers 422 invalid_date at /maturity_day. A cash payment raises the session's expected cash and the payment publishes no cleared evidence.
+      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A cashier records a received payment at an open till session by cash, card or cheque against a payment reference number. A missing session reference answers 422 required at /session, an unknown session answers 404, and a session that is not open answers 409 till_not_open at /session. A mode at or past its sunset day answers 409 mode_sunset at /mode, a personal cheque from a drawer at the pack cheque dishonour limit inside the window answers 409 cheque_blocked at /mode while a bank cheque is still accepted, an unknown mode answers 422 mode_unknown at /mode, a malformed or non-positive amount answers 422 invalid_amount at /amount, and a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. A cheque payment may also supply drawer, drawer_bank, cheque_number, kind and maturity_day; when any are supplied, the cheque joins the counter payment's deposit slip as deposited. A malformed cheque number answers 422 cheque_number_invalid at /cheque_number, a duplicate drawer bank and cheque number answers 409 payment_reference_conflict at /cheque_number, missing cheque fields answer 422 required at their pointer and a malformed maturity day answers 422 invalid_date at /maturity_day. A cash payment raises the session's expected cash and the payment publishes no cleared evidence. Supports Idempotency-Key.
       x-pack-feature: payments.cashOffice
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [cashier]
         ownership: none
@@ -9981,6 +9983,7 @@ paths:
       tags: [Payments]
       summary: Create a cash till
       description: Creates a cash till in the caller's office. Only a till supervisor may create a till and a caller without the till_supervisor role receives 403 role_missing.
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [till_supervisor]
         ownership: none
@@ -10016,6 +10019,7 @@ paths:
       description: Prepares a session in state prepared with an opening float that the cashier is not shown. Only a till supervisor may prepare a session. A till that already has an open session answers 409 till_already_open at /till, a missing till answers 404, and a malformed or negative float answers 422 invalid_amount at /float.
       parameters:
         - { name: till, in: path, required: true, schema: { type: string }, example: till-example1234 }
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [till_supervisor]
         ownership: none
@@ -10060,6 +10064,7 @@ paths:
       description: Opens a prepared session for the calling cashier and moves it to open. The cashier answer never includes the float. A till that already has an open session answers 409 till_already_open at /till, a cashier who already has an open session answers 409 cashier_has_open_till at /cashier, and the supervisor of the session answers 403 supervisor_is_cashier. Any other state answers 409 invalid_state at /state.
       parameters:
         - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [cashier]
         ownership: none
@@ -10105,6 +10110,7 @@ paths:
       description: Suspends an open session and moves it to suspended. The session's cashier suspends it with cause manual or logout, while a till supervisor may force-suspend it. An unknown cause answers 422 invalid_cause at /cause and any state other than open answers 409 invalid_state at /state. The cashier answer never includes the float.
       parameters:
         - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [cashier, till_supervisor]
         ownership: none
@@ -10152,6 +10158,7 @@ paths:
       description: Resumes a suspended session for its cashier and moves it back to open. A till that already has an open session answers 409 till_already_open at /till, a cashier who already has an open session answers 409 cashier_has_open_till at /cashier, and any state other than suspended answers 409 invalid_state at /state. The cashier answer never includes the float.
       parameters:
         - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [cashier]
         ownership: none
@@ -10197,6 +10204,7 @@ paths:
       description: Records the cashier's counted cash and cheques without revealing the expected amount and moves an open or suspended session to closed_blind. The variance is counted cash less expected cash; a negative variance records a shortage against the cashier. A missing counted cash answers 422 count_required at /counted_cash, a malformed or negative count answers 422 invalid_amount, a supervisor of the session answers 403 supervisor_is_cashier, a caller without the cashier role receives 403 role_missing, and any other state answers 409 invalid_state at /state.
       parameters:
         - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [cashier]
         ownership: none
@@ -10245,6 +10253,7 @@ paths:
       description: A till supervisor who is not the session's cashier reconciles a closed_blind session and moves it to reconciled. Reconciliation clears the session's cash and card payments and sends their evidence, records a shortage recovery with the pack's recovery code, or records a surplus receipt with the pack's surplus code, and stores the officer adjustment journal voucher number supplied for a shortage. A supervisor who is the cashier answers 403 supervisor_is_cashier, a caller without the till_supervisor role receives 403 role_missing, and any state other than closed_blind answers 409 invalid_state at /state.
       parameters:
         - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [till_supervisor]
         ownership: none
@@ -10298,6 +10307,7 @@ paths:
       description: Returns one till session. The session's cashier reads it without the float; a till supervisor reads it with the float. Another cashier or any other caller receives 403 role_missing and a missing session answers 404.
       parameters:
         - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [cashier, till_supervisor]
         ownership: none
