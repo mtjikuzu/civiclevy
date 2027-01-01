@@ -17,10 +17,11 @@ func (d *Dispatcher) deliveryViews(ctx context.Context, tx pgx.Tx, office, subje
 	if d.sourceErr != nil {
 		return nil, d.sourceErr
 	}
+	filter := ScopeFilter{Office: office, Subject: subject}
 	result := make([]View, 0)
 	for i := range d.sources {
 		source := &d.sources[i]
-		rows, err := d.deliveryViewsFor(ctx, tx, source, office, subject, destination, names)
+		rows, err := d.deliveryViewsFor(ctx, tx, source, filter, destination, names)
 		if err != nil {
 			return nil, err
 		}
@@ -30,25 +31,25 @@ func (d *Dispatcher) deliveryViews(ctx context.Context, tx pgx.Tx, office, subje
 }
 
 func (d *Dispatcher) deliveryViewsFor(ctx context.Context, tx pgx.Tx, source *sourceBinding,
-	office, subject, destination string, names []string) ([]View, error) {
+	filter ScopeFilter, destination string, names []string) ([]View, error) {
 	if source.store == nil {
 		return nil, fmt.Errorf("source %q store unavailable", source.name())
 	}
 	if source.store == d.store {
-		return d.deliveryViewsForSource(ctx, tx, tx, source, office, subject, destination, names)
+		return d.deliveryViewsForSource(ctx, tx, tx, source, filter, destination, names)
 	}
 	var rows []View
 	err := source.store.WithTx(ctx, func(ctx context.Context, sourceTx pgx.Tx) error {
 		var err error
-		rows, err = d.deliveryViewsForSource(ctx, sourceTx, tx, source, office, subject, destination, names)
+		rows, err = d.deliveryViewsForSource(ctx, sourceTx, tx, source, filter, destination, names)
 		return err
 	})
 	return rows, err
 }
 
 func (d *Dispatcher) deliveryViewsForSource(ctx context.Context, tx, registryTx pgx.Tx,
-	source *sourceBinding, office, subject, destination string, names []string) ([]View, error) {
-	ids, err := source.visibleEvents(ctx, tx, registryTx, ScopeFilter{Office: office, Subject: subject})
+	source *sourceBinding, filter ScopeFilter, destination string, names []string) ([]View, error) {
+	ids, err := source.visibleEvents(ctx, tx, registryTx, filter)
 	if err != nil || len(ids) == 0 {
 		return nil, err
 	}
@@ -95,7 +96,7 @@ func (d *Dispatcher) deliveryViewsForSource(ctx context.Context, tx, registryTx 
 		}
 		meta.Source = source.name()
 		for _, name := range d.registry.subscribersFor(meta) {
-			if subject == "" && name != destination {
+			if filter.Subject == "" && name != destination {
 				continue
 			}
 			row, ok := stored[name]
