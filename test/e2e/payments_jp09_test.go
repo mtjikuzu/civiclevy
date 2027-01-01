@@ -239,25 +239,7 @@ func jp09OrganisationProfile() map[string]any {
 
 func jp09Drain(t *testing.T, a *app) {
 	t.Helper()
-	start := a.clock.Now()
-	defer a.clock.Set(start)
-	for range 30 {
-		result, err := a.services.DispatchPass(t.Context())
-		if err != nil {
-			t.Fatalf("delivery pass: %v", err)
-		}
-		if result.DeadLettered != 0 {
-			t.Fatalf("delivery dead-lettered: %+v", result)
-		}
-		if result.Failed != 0 {
-			a.clock.Set(a.clock.Now().Add(time.Minute))
-			continue
-		}
-		if result.Acknowledged == 0 {
-			return
-		}
-	}
-	t.Fatal("delivery did not become quiet")
+	a.drainDelivery(t, 30)
 }
 
 func jp09AssertRefusals(t *testing.T, a *app, f *jp09Fixture) {

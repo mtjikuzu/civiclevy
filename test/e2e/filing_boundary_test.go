@@ -48,6 +48,7 @@ func TestFilingBoundaryOnProductionBuild(t *testing.T) {
 	comparisons := journeyCall(t, a, "list derivation comparisons", http.MethodGet,
 		"/api/v1/filing-derivation-comparisons", testTokenCheckerA, "")
 	journeyStatus(t, "list derivation comparisons", comparisons, http.StatusOK)
+	a.finishDelivery(t)
 }
 
 func assertProductionStoreSession(t *testing.T, a *app, module string) {

@@ -220,16 +220,22 @@ func TestLocalSuspensionFilingReceivedRestoreInstructions(t *testing.T) {
 	restore := registration.FilingRestoreInstruction{
 		Reference: "restore-1", Targets: []registration.FilingRestoreTarget{{Registration: "reg-1"}},
 	}
-	adapter.ReceiveRestoreInstruction("restore-1", restore)
+	if err := adapter.ReceiveRestoreInstruction(t.Context(), "restore-1", restore); err != nil {
+		t.Fatal(err)
+	}
 	requireThat(t, adapter.DeliveryCount() == 1 && adapter.DeliveryOrder("restore-1") == 1 &&
 		adapter.DeliveryOrder("missing") == 0, "delivery order after restore = count %d, order %d",
 		adapter.DeliveryCount(), adapter.DeliveryOrder("restore-1"))
 	replayed := restore
 	replayed.Reference = "ignored"
-	adapter.ReceiveRestoreInstruction("restore-1", replayed)
+	if err := adapter.ReceiveRestoreInstruction(t.Context(), "restore-1", replayed); err != nil {
+		t.Fatal(err)
+	}
 	got := adapter.RestoreInstructions()
 	requireThat(t, len(got) == 1 && got[0].Reference == "restore-1", "replayed restore changed state: %+v", got)
-	adapter.ReceiveRestoreInstruction("restore-2", restore)
+	if err := adapter.ReceiveRestoreInstruction(t.Context(), "restore-2", restore); err != nil {
+		t.Fatal(err)
+	}
 	requireThat(t, adapter.DeliveryOrder("restore-2") == 2, "second restore order = %d, want 2",
 		adapter.DeliveryOrder("restore-2"))
 	got[0].Reference = "changed"

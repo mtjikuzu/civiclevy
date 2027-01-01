@@ -268,7 +268,19 @@ func sendFiltered(ctx context.Context, destination Destination, c claimedEvent) 
 // Run dispatches due events immediately and then at the configured poll
 // interval until ctx is cancelled.
 func (d *Dispatcher) Run(ctx context.Context, afterPoll ...func(context.Context) error) {
-	d.dispatchAndLog(ctx, afterPoll...)
+	d.RunObserved(ctx, nil, afterPoll...)
+}
+
+// RunObserved runs the same loop as Run and reports each completed poll,
+// including sender outcomes and any hook errors, on the loop goroutine.
+func (d *Dispatcher) RunObserved(ctx context.Context, observe func(Result, error), afterPoll ...func(context.Context) error) {
+	poll := func() {
+		result, err := d.dispatchAndLog(ctx, afterPoll...)
+		if observe != nil {
+			observe(result, err)
+		}
+	}
+	poll()
 	timer := time.NewTimer(d.cfg.PollInterval)
 	defer timer.Stop()
 	for {
@@ -276,21 +288,26 @@ func (d *Dispatcher) Run(ctx context.Context, afterPoll ...func(context.Context)
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			d.dispatchAndLog(ctx, afterPoll...)
+			poll()
 			timer.Reset(d.cfg.PollInterval)
 		}
 	}
 }
 
-func (d *Dispatcher) dispatchAndLog(ctx context.Context, afterPoll ...func(context.Context) error) {
-	if _, err := d.DispatchDue(ctx); err != nil && ctx.Err() == nil {
-		d.logger.ErrorContext(ctx, "event delivery pass failed", slog.Any("error", err))
+func (d *Dispatcher) dispatchAndLog(ctx context.Context, afterPoll ...func(context.Context) error) (Result, error) {
+	result, passErr := d.DispatchDue(ctx)
+	if passErr != nil && ctx.Err() == nil {
+		d.logger.ErrorContext(ctx, "event delivery pass failed", slog.Any("error", passErr))
 	}
 	for _, run := range afterPoll {
-		if err := run(ctx); err != nil && ctx.Err() == nil {
-			d.logger.ErrorContext(ctx, "post-delivery pass failed", slog.Any("error", err))
+		if err := run(ctx); err != nil {
+			passErr = errors.Join(passErr, err)
+			if ctx.Err() == nil {
+				d.logger.ErrorContext(ctx, "post-delivery pass failed", slog.Any("error", err))
+			}
 		}
 	}
+	return result, passErr
 }
 
 func randToken() string {

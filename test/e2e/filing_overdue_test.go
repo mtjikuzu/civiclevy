@@ -34,6 +34,7 @@ func TestFilingF2bOverdueStageThroughDueWork(t *testing.T) {
 	if after := readF2bE2ECounts(t, a.filingStore, vat.Reference); after != before {
 		t.Fatalf("repeat daily work on same local day changed state: before=%+v after=%+v", before, after)
 	}
+	a.finishDelivery(t)
 }
 
 func assertF2bE2EState(t *testing.T, st *store.Store, ref, wantState string, wantRevision int) {

@@ -1,0 +1,187 @@
+package e2e
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
+	simaccounting "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+// syncFiling delivers pending registry events through one production pass
+// when the app runs stepped delivery, so real Filing projects a registration
+// view before a registry check asks it to prepare returns. Apps that run
+// without a dispatcher have no pending deliveries to apply.
+func (a *app) syncFiling(t *testing.T) {
+	t.Helper()
+	if a.delivery == deliveryStepped {
+		a.dispatchPass(t)
+	}
+}
+
+func (a *app) drainDelivery(t *testing.T, limit int) {
+	t.Helper()
+	for range limit {
+		if a.dispatchPass(t).Acknowledged == 0 {
+			return
+		}
+	}
+	t.Fatal("delivery did not become quiet")
+}
+
+func (a *app) checkDrained(ctx context.Context, t *testing.T) {
+	t.Helper()
+	if err := a.services.Dispatcher.CheckDrained(ctx); err != nil {
+		t.Errorf("unfinished deliveries: %v", err)
+	}
+	checkInstructions(ctx, t, a.store, `
+		SELECT 'Filing ' || instruction || ' ' || reference
+		FROM deregistration_filing_instruction WHERE delivered_at IS NULL
+		UNION ALL
+		SELECT 'customs hold ' || target FROM customs_hold WHERE delivered_at IS NULL
+		UNION ALL
+		SELECT 'owner notice ' || channel || ' ' || event_id FROM owner_notice
+		WHERE channel IN ('email','sms') AND state IN ('pending','failed')
+		UNION ALL
+		SELECT 'risk alert ' || event_reference || ' ' || state FROM review_delivery
+		WHERE state IN ('pending','withheld')
+		UNION ALL
+		SELECT 'verification ' || c.application || ' ' || c.provider FROM verification_check c
+		JOIN party_application p ON p.reference=c.application AND p.revision=c.revision
+		WHERE p.state IN ('held','submitted')
+		  AND (c.next_retry IS NOT NULL OR (c.outcome='pending' AND c.deadline IS NOT NULL))
+		UNION ALL
+		SELECT 'company lookup ' || c.application FROM company_entry_attempt c
+		JOIN party_application p ON p.reference=c.application AND p.revision=c.revision
+		WHERE p.state='draft' AND c.retry_at IS NOT NULL AND NOT EXISTS (
+		  SELECT 1 FROM company_entry_attempt n
+		  WHERE n.application=c.application AND n.revision=c.revision AND n.attempt>c.attempt)`)
+	// A disbursement stays sent. Its answer is the paid claim's settlement
+	// notice, committed in the same transaction as the paid transition.
+	checkInstructions(ctx, t, a.services.PaymentsStore, `
+		SELECT 'Payments ' || message || ' ' || reference FROM payments.instruction i
+		WHERE state='sent' AND NOT (message='refund_disbursed' AND EXISTS (
+		  SELECT 1 FROM payments.outbox o WHERE o.subject=i.reference
+		    AND o.event_type=$1 AND o.event_id='refund_settled_notified:' || i.reference))`,
+		paymentsmodule.RefundSettledNotifiedType)
+}
+
+func checkInstructions(ctx context.Context, t *testing.T, st *store.Store, query string, args ...any) {
+	t.Helper()
+	rows, err := st.Query(ctx, query, args...)
+	if err != nil {
+		t.Errorf("check instructions: %v", err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Errorf("read instructions: %v", err)
+	}
+	for _, item := range items {
+		t.Errorf("pending instruction: %s", item)
+	}
+}
+
+// Finish in-flight work before cancelling the poll loop. testing cancels
+// t.Context before cleanup, which could otherwise strand an active lease.
+func (a *app) startBackground(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	finish, done := make(chan struct{}), make(chan struct{})
+	a.stopRuntime = func(shutdown context.Context) {
+		close(finish)
+		select {
+		case <-done:
+		case <-shutdown.Done():
+			t.Errorf("background delivery shutdown: %v", shutdown.Err())
+			cancel()
+			<-done
+		}
+	}
+	go func() {
+		defer close(done)
+		defer cancel()
+		finishing := false
+		observe := func(result delivery.Result, err error) {
+			if err != nil || result.Failed != 0 || result.DeadLettered != 0 {
+				t.Errorf("background delivery: %+v, error: %v", result, err)
+			}
+			// Require a complete idle poll that started after the server stopped.
+			if finishing && result.Acknowledged == 0 {
+				cancel()
+			}
+			select {
+			case <-finish:
+				finishing = true
+			default:
+			}
+		}
+		a.services.Dispatcher.RunObserved(ctx, observe, a.services.AfterPollHooks()...)
+	}()
+}
+
+// finishDelivery runs the remaining work published by a final action and its
+// receivers. Never move the clock here. Shutdown independently checks storage.
+func (a *app) finishDelivery(t *testing.T) {
+	t.Helper()
+	a.drainDelivery(t, 20)
+}
+
+func (a *app) dispatchPass(t *testing.T) delivery.Result {
+	t.Helper()
+	result := a.runDispatchPass(t)
+	if result.Failed != 0 || result.DeadLettered != 0 {
+		t.Fatalf("delivery result = %+v", result)
+	}
+	return result
+}
+
+func (a *app) dispatchWhileAccountingUnavailable(t *testing.T) time.Time {
+	t.Helper()
+	result := a.runDispatchPass(t)
+	_, deadline := a.expectAccountingFailure(t, result, simaccounting.ErrUnavailable)
+	return deadline
+}
+
+func (a *app) expectAccountingFailure(t *testing.T, result delivery.Result, reason error) (delivery.Outcome, time.Time) {
+	t.Helper()
+	if result.Failed == 1 && result.DeadLettered == 0 {
+		for _, d := range result.Deliveries {
+			if d.Outcome == delivery.OutcomeFailed && d.Destination == "accounting" && d.Error == reason.Error() {
+				return d, a.retryDeadline(t, d)
+			}
+		}
+	}
+	t.Fatalf("expected only Accounting to fail with %v, got %+v", reason, result)
+	return delivery.Outcome{}, time.Time{}
+}
+
+func (a *app) retryDeadline(t *testing.T, out delivery.Outcome) time.Time {
+	t.Helper()
+	row, ok, err := a.services.Dispatcher.Delivery(t.Context(), out.Destination, out.EventID)
+	if err != nil || !ok || row.State != delivery.StatePending || row.Attempts != out.Attempt ||
+		row.NextAttemptAt == nil || out.NextAttemptAt == nil || !row.NextAttemptAt.Equal(*out.NextAttemptAt) ||
+		!row.NextAttemptAt.After(a.clock.Now()) || row.LastError != out.Error {
+		t.Fatalf("retry for %+v = %+v, %v", out, row, err)
+	}
+	return *row.NextAttemptAt
+}
+
+// runDispatchPass runs exactly one production delivery pass, including the
+// after-poll hooks. Each caller must check the expected delivery outcomes.
+func (a *app) runDispatchPass(t *testing.T) delivery.Result {
+	t.Helper()
+	if a.delivery != deliveryStepped {
+		t.Fatal("dispatchPass requires stepped delivery mode")
+	}
+	result, err := a.services.DispatchPass(t.Context())
+	if err != nil {
+		t.Fatalf("delivery pass: %v, result = %+v", err, result)
+	}
+	return result
+}

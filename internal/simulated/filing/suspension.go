@@ -149,19 +149,20 @@ func (a *LocalSuspensionFilingAdapter) RestoreInstructions() []registration.Fili
 
 // ReceiveRestoreInstruction records one delivered restoration instruction
 // once. Replays with the same reference leave the recorded state unchanged.
-func (a *LocalSuspensionFilingAdapter) ReceiveRestoreInstruction(reference string,
+func (a *LocalSuspensionFilingAdapter) ReceiveRestoreInstruction(_ context.Context, reference string,
 	instruction registration.FilingRestoreInstruction,
-) {
+) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.received[reference] != 0 {
-		return
+		return nil
 	}
 	if a.received == nil {
 		a.received = make(map[string]int)
 	}
 	a.restores = append(a.restores, instruction)
 	a.received[reference] = len(a.received) + 1
+	return nil
 }
 
 // ReceiveFinalPeriodInstruction records one delivered final-period

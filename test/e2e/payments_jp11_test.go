@@ -467,13 +467,7 @@ func jp11HoldAccountingReply(t *testing.T, a *app, eventID string) {
 
 func jp11Dispatch(t *testing.T, a *app) {
 	t.Helper()
-	result, err := a.services.DispatchPass(t.Context())
-	if err != nil {
-		t.Fatalf("delivery pass: %v", err)
-	}
-	if result.Failed != 0 || result.DeadLettered != 0 {
-		t.Fatalf("delivery result = %+v", result)
-	}
+	a.dispatchPass(t)
 }
 
 func jp11RequireForbidden(t *testing.T, step string, resp httpResult, reason string) {

@@ -66,6 +66,7 @@ func TestFilingF1bRegistrationViewFromSnapshotThroughWiring(t *testing.T) {
 	if facts != 5 || assignmentFacts != 1 {
 		t.Fatalf("Filing view facts = %d (%d assignment), want 5 with one assignment", facts, assignmentFacts)
 	}
+	a.finishDelivery(t)
 }
 
 // TestFilingF1cRepairMissingViewFromSnapshotThroughWiring proves F1c on the
@@ -108,6 +109,7 @@ func TestFilingF1cRepairMissingViewFromSnapshotThroughWiring(t *testing.T) {
 	if err := a.filingStore.QueryRow(t.Context(), `SELECT count(*) FROM inbox_event`).Scan(&inboxRows); err != nil || inboxRows == 0 {
 		t.Fatalf("Filing inbox rows after delivery = %d, %v, want delivered old events", inboxRows, err)
 	}
+	a.finishDelivery(t)
 }
 
 type filingViewSnapshot struct {

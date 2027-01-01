@@ -122,6 +122,7 @@ func TestFilingJ02DraftOpenSaveAndRefuseThroughHTTP(t *testing.T) {
 	if obligation.State != "open" {
 		t.Fatalf("obligation after discarding draft = %+v, want open", obligation)
 	}
+	a.finishDelivery(t)
 }
 
 func journeyDecodeT(t *testing.T, step string, resp httpResult, want int) filing.ReturnView {

@@ -107,6 +107,7 @@ func TestJP16TakeOverPaymentAndRefundFamiliesWithWorkInFlight(t *testing.T) {
 	jp16PaymentTakeover(t, mod, state, modIDs)
 	jp16RefundSwitchAndSettlement(t, mod, state)
 	jp16DeregistrationGate(t, mod)
+	mod.app.finishDelivery(t)
 }
 
 func jp16Start(t *testing.T, label string) *jp16App {

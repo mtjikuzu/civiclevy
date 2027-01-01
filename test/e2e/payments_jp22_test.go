@@ -447,27 +447,8 @@ func (j *jp22Journey) recalculate() {
 
 // drain steps production delivery until quiet.
 func (j *jp22Journey) drain() {
-	t := j.t
-	t.Helper()
-	start := j.a.clock.Now()
-	defer j.a.clock.Set(start)
-	for range 30 {
-		result, err := j.a.services.DispatchPass(t.Context())
-		if err != nil {
-			t.Fatalf("payments delivery pass: %v", err)
-		}
-		if result.DeadLettered != 0 {
-			t.Fatalf("payments delivery dead-lettered %d events", result.DeadLettered)
-		}
-		if result.Failed != 0 {
-			j.a.clock.Set(j.a.clock.Now().Add(time.Minute))
-			continue
-		}
-		if result.Acknowledged == 0 {
-			return
-		}
-	}
-	t.Fatal("payments delivery did not become quiet")
+	j.t.Helper()
+	j.a.drainDelivery(j.t, 30)
 }
 
 // TestJP22ExcludedPlanInstalmentsLeaveThePlanUntouched runs the same refund

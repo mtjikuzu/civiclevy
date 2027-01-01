@@ -70,6 +70,7 @@ func TestFilingF2aDailyStagesThroughDueWork(t *testing.T) {
 		(SELECT count(*) FROM filing.outbox WHERE event_type = $1)`, eventType); got != before {
 		t.Fatalf("second run on same local day changed state: before=%+v after=%+v", before, got)
 	}
+	a.finishDelivery(t)
 }
 
 type dailyCounts struct {

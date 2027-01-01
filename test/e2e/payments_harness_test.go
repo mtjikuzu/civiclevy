@@ -43,6 +43,7 @@ func TestPaymentsHarnessLedgerIntakeAcceptsBuiltFiles(t *testing.T) {
 			{Reference: "INT-H1", ValueOn: "2026-02-15", AmountMinor: 50000, Text: "Intraday receipt"},
 		}}))
 	assertLoadedBankFile(t, a, intraday, bankfile.KindIntraday, 1)
+	a.finishDelivery(t)
 }
 
 func assertStoredStatement(t *testing.T, a *app, loaded accounting.BankStatement, lines []paymentFileLine) {
@@ -100,6 +101,7 @@ func TestPaymentsHarnessSteppedDeliveryDecidesWhenLedgerSeesPayments(t *testing.
 	if got := readJSONCount(t, a.accountingStore, harnessSuspenseCountSQL); got != 1 {
 		t.Fatalf("suspense items after stepping = %d, want 1", got)
 	}
+	a.finishDelivery(t)
 }
 
 func TestPaymentsHarnessRefundLedgerReadsReservationAndPayable(t *testing.T) {
@@ -124,6 +126,7 @@ func TestPaymentsHarnessRefundLedgerReadsReservationAndPayable(t *testing.T) {
 	stepPaymentsDelivery(t, a)
 	assertRefundLedger(t, refundLedger(t, a, harnessRefundReference),
 		"consumed", "raised", harnessRefundAmount)
+	a.finishDelivery(t)
 }
 
 func assertRefundLedger(t *testing.T, ledger accounting.RefundLedger, reservationState, payableState, amount string) {

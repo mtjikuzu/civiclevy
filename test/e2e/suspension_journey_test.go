@@ -772,4 +772,5 @@ func TestSuspendAndReinstateOneTaxTypeThroughProductionBuild(t *testing.T) {
 			t.Fatalf("after %q state = %+v, want %+v", step.name, got, step.want)
 		}
 	}
+	a.finishDelivery(t)
 }

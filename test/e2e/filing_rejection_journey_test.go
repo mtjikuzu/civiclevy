@@ -51,6 +51,7 @@ func TestFilingJ28RejectionAndCorrectionThroughHTTP(t *testing.T) {
 	if filingJ30VersionState(t, a, ref, 1) != filing.ReturnStateReplaced || readJSONCount(t, a.store, j28Notice) != 1 {
 		t.Fatal("expected the failed version to be replaced without another rejection notice")
 	}
+	a.finishDelivery(t)
 }
 
 func filingReceivePaperBatch(t *testing.T, a *app, o filing.ObligationView, tin, day string) paper.DocumentView {

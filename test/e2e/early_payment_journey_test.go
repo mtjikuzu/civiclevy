@@ -180,6 +180,7 @@ func TestEarlyPaymentJourneyFileAndPayThenTransferAndDeregister(t *testing.T) {
 	if requests, tasks := epRefundRequests(t, a), epRefundTasks(t, a); requests != 0 || tasks != 0 {
 		t.Fatalf("after approval refund requests = %d, refund tasks = %d, want none", requests, tasks)
 	}
+	a.finishDelivery(t)
 }
 
 func epConsolidatedBalance(t *testing.T, a *app, taxpayerRef string) accounting.ConsolidatedBalance {

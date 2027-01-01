@@ -60,4 +60,5 @@ func TestFilingF1dObligationsFromVATRegistrationThroughWiring(t *testing.T) {
 	if history != 12 || events != 12 {
 		t.Fatalf("obligation history=%d outbox events=%d, want 12 each", history, events)
 	}
+	a.finishDelivery(t)
 }

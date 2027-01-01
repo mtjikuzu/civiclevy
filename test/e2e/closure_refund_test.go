@@ -90,6 +90,7 @@ func TestClosureRefundClaimOpensFromRegistryTaskAndConfirmsSettlement(t *testing
 		gate.Reason != registration.DeregistrationReasonCreditRefundConfirmed {
 		t.Fatalf("balance gate after confirmation = %+v, want passed credit_refund_confirmed", gate)
 	}
+	a.finishDelivery(t)
 }
 
 // releaseClosureReservation returns the active credit reservation to the

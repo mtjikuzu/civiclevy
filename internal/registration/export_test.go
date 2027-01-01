@@ -37,7 +37,7 @@ type SuspensionFilingFixture interface {
 		caseRef string) (FilingFinalPeriodInstruction, error)
 	StoredRestoreInstruction(ctx context.Context, st *store.Store,
 		caseRef string) (FilingRestoreInstruction, error)
-	ReceiveRestoreInstruction(reference string, instruction FilingRestoreInstruction)
+	ReceiveRestoreInstruction(ctx context.Context, reference string, instruction FilingRestoreInstruction) error
 	ReceiveFinalPeriodInstruction(ctx context.Context, reference string,
 		instruction FilingFinalPeriodInstruction, prepare func(context.Context, FilingFinalPeriodInstruction) error) error
 	DeliveryCount() int

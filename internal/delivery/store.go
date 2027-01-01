@@ -223,11 +223,15 @@ func loadOutboxRows(ctx context.Context, tx pgx.Tx, source *sourceBinding) ([]ou
 	return pending, nil
 }
 
-func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, source *sourceBinding, row outboxRow, now time.Time) error {
-	meta := eventMeta{
+func (row outboxRow) meta(source *sourceBinding) eventMeta {
+	return eventMeta{
 		Source: source.name(), EventType: row.evType, Action: row.action,
 		TargetKind: row.targetKind, Destination: row.dest,
 	}
+}
+
+func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, source *sourceBinding, row outboxRow, now time.Time) error {
+	meta := row.meta(source)
 	for _, destination := range d.registry.subscribersFor(meta) {
 		if _, err := tx.Exec(ctx,
 			fmt.Sprintf(`INSERT INTO %s

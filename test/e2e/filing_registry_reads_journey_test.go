@@ -76,6 +76,7 @@ func TestFilingF2oOutstandingReturnsUseRealFilingThroughHTTP(t *testing.T) {
 		t.Fatalf("captured outstanding returns = %+v, want [%+v]",
 			response.OutstandingReturns, want)
 	}
+	a.finishDelivery(t)
 }
 
 // TestFilingF2oUnpostedReturnsUseRealFilingThroughHTTP proves a version in
@@ -131,6 +132,7 @@ func TestFilingF2oUnpostedReturnsUseRealFilingThroughHTTP(t *testing.T) {
 		t.Fatalf("unposted gate after acknowledgement = %+v, want passed without %s",
 			gate, obligation.Reference)
 	}
+	a.finishDelivery(t)
 }
 
 func filingSuspensionGate(t *testing.T, a *app, caseRef, kind string) journeySuspensionCheck {
@@ -193,4 +195,6 @@ func TestFilingF2oUnavailableStoreFailsClosedThroughHTTP(t *testing.T) {
 			"reason": "filing store unavailable", "event_date": "2026-12-15",
 		}))
 	journeyStatus(t, "propose suspension", resp, http.StatusInternalServerError)
+	restarted := restartApp(t, a)
+	restarted.finishDelivery(t)
 }

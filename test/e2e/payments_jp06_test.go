@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	simulatedpayments "github.com/mtjikuzu/civiclevy/internal/simulated/payments"
@@ -239,37 +241,7 @@ func jp06CreateAccountOrder(t *testing.T, a *app, account string) string {
 
 func jp06Drain(t *testing.T, a *app) {
 	t.Helper()
-	for range 30 {
-		result, err := a.services.DispatchPass(t.Context())
-		if err != nil {
-			t.Fatalf("JP06 delivery pass: %v", err)
-		}
-		if result.DeadLettered != 0 {
-			t.Fatalf("JP06 dead-lettered deliveries: %+v", result)
-		}
-		if result.Failed > 0 {
-			a.clock.Set(jp06RetryAt(t, result).UTC())
-			continue
-		}
-		if result.Acknowledged == 0 {
-			return
-		}
-	}
-	t.Fatal("JP06 delivery did not become quiet")
-}
-
-func jp06RetryAt(t *testing.T, result delivery.Result) time.Time {
-	t.Helper()
-	next := time.Time{}
-	for _, outcome := range result.Deliveries {
-		if outcome.NextAttemptAt != nil && outcome.NextAttemptAt.After(next) {
-			next = *outcome.NextAttemptAt
-		}
-	}
-	if next.IsZero() {
-		t.Fatalf("JP06 failed delivery without retry time: %+v", result)
-	}
-	return next
+	a.drainDelivery(t, 30)
 }
 
 func jp06CreditEntry(index int) string {
@@ -306,7 +278,35 @@ func jp06LoadMainStatement(t *testing.T, a *app, world *jp06World) {
 	if len(world.statement.Lines) != len(lines) {
 		t.Fatalf("JP06 main statement lines = %d, want %d", len(world.statement.Lines), len(lines))
 	}
+	jp06DeliverReturnedCredit(t, a)
+}
+
+// The same statement contains a credit and its return. The two instructions
+// have different subjects, so Accounting can see the return before the credit.
+func jp06DeliverReturnedCredit(t *testing.T, a *app) {
+	t.Helper()
+	a.dispatchPass(t)
+	result := a.runDispatchPass(t)
+	if result.Failed != 0 || result.DeadLettered != 0 {
+		failed, deadline := a.expectAccountingFailure(t, result, domain.ErrNotFound)
+		ref := readJSONString(t, a.services.PaymentsStore,
+			`SELECT reference FROM payments.instruction WHERE message=$1 AND state='sent'`, paymentcontract.ActionPaymentProblemReported)
+		if failed.EventID != "instruction:"+paymentcontract.ActionPaymentProblemReported+":"+ref ||
+			!jp06Acknowledged(result, "instruction:"+jp06PaymentCleared+":"+ref) {
+			t.Fatalf("expected only the return ahead of its matching credit: %+v", result)
+		}
+		a.clock.Set(deadline)
+		if retried := a.dispatchPass(t); !jp06Acknowledged(retried, failed.EventID) {
+			t.Fatalf("missing acknowledgement for %s: %+v", failed.EventID, retried)
+		}
+	}
 	jp06Drain(t, a)
+}
+
+func jp06Acknowledged(result delivery.Result, eventID string) bool {
+	return slices.ContainsFunc(result.Deliveries, func(out delivery.Outcome) bool {
+		return out.Destination == "accounting" && out.EventID == eventID && out.Outcome == delivery.OutcomeAcknowledged
+	})
 }
 
 func jp06LineTotal(lines []paymentFileLine) int64 {

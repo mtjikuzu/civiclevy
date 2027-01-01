@@ -87,6 +87,7 @@ func TestFilingJ08ExtensionRequestThroughHTTP(t *testing.T) {
 	if got := readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.request_history`); got != 2 {
 		t.Fatalf("stored request history = %d, want 2", got)
 	}
+	a.finishDelivery(t)
 }
 
 func filingJ08DecemberObligation(t *testing.T, page filing.ObligationPage,
@@ -185,6 +186,7 @@ func TestFilingJ08ExtensionDecisionThroughHTTP(t *testing.T) {
 		filing.EventType(filing.ActionObligationOverdue)); got != 0 {
 		t.Fatalf("overdue events after extension = %d, want 0", got)
 	}
+	a.finishDelivery(t)
 }
 
 func filingJ08Obligations(t *testing.T, a *app, registration string) filing.ObligationPage {
@@ -253,6 +255,7 @@ func TestFilingJ32GroupExtensionThroughHTTP(t *testing.T) {
 	}
 	f5kAssertMemberReadRefusals(t, a, membersPath)
 	f5kAssertGroupDecisionThroughHTTP(t, a, view.Reference, obligation.Reference, membersPath)
+	a.finishDelivery(t)
 }
 
 func f5kAssertGroupDecisionThroughHTTP(t *testing.T, a *app, requestRef, obligation,
@@ -577,6 +580,7 @@ func TestFilingJ23ExtensionLimitOverrideThroughHTTP(t *testing.T) {
 	if got := filingSnapshot(t, a); got != before {
 		t.Fatalf("refused proposer vote changed snapshot: before=%+v after=%+v", before, got)
 	}
+	a.finishDelivery(t)
 }
 
 func assertFilingJ23Obligation(t *testing.T, a *app, obligation, due string,

@@ -282,4 +282,5 @@ func TestFilingJ37PerformanceReportThroughHTTP(t *testing.T) {
 	supervisor := j37ReadReport(t, a, testTokenSupervisorB, "?period=2027-Q1")
 	journeyDecodeResponse[filing.PerformanceReport](t,
 		"supervisor reads report", supervisor, http.StatusOK)
+	a.finishDelivery(t)
 }

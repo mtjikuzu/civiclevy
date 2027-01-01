@@ -22,7 +22,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
@@ -319,8 +318,7 @@ type app struct {
 	clock            *mutableClock
 	errc             chan error
 	stopOnce         sync.Once
-	cancelRuntime    context.CancelFunc
-	runtimeDone      chan struct{}
+	stopRuntime      func(context.Context)
 }
 
 func startApp(t *testing.T, dbURL string) *app {
@@ -511,15 +509,7 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		errc:             make(chan error, 1),
 	}
 	if mode == deliveryBackground {
-		runtimeCtx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		a.cancelRuntime = cancel
-		a.runtimeDone = done
-		hooks := services.AfterPollHooks()
-		go func() {
-			defer close(done)
-			services.Dispatcher.Run(runtimeCtx, hooks...)
-		}()
+		a.startBackground(t)
 	}
 	go func() {
 		err := srv.Serve(listener)
@@ -565,52 +555,6 @@ func journeyPrincipals() map[string]auth.Principal {
 	return principals
 }
 
-// syncFiling delivers pending registry events through one production pass
-// when the app runs stepped delivery, so real Filing projects a registration
-// view before a registry check asks it to prepare returns. Apps that run
-// without a dispatcher have no pending deliveries to apply.
-func (a *app) syncFiling(t *testing.T) {
-	t.Helper()
-	if a.delivery == deliveryStepped {
-		a.dispatchPass(t)
-	}
-}
-
-func (a *app) dispatchPass(t *testing.T) {
-	t.Helper()
-	result := a.runDispatchPass(t)
-	if result.Failed != 0 || result.DeadLettered != 0 {
-		t.Fatalf("delivery result = %+v", result)
-	}
-}
-
-func (a *app) dispatchWhileAccountingUnavailable(t *testing.T) {
-	t.Helper()
-	result := a.runDispatchPass(t)
-	if result.Failed == 1 && result.DeadLettered == 0 {
-		for _, d := range result.Deliveries {
-			if d.Outcome == delivery.OutcomeFailed && d.Destination == "accounting" && d.Error == simaccounting.ErrUnavailable.Error() {
-				return
-			}
-		}
-	}
-	t.Fatalf("expected only the unavailable Accounting handoff to fail, got %+v", result)
-}
-
-// runDispatchPass runs exactly one production delivery pass, including the
-// after-poll hooks. Each caller must check the expected delivery outcomes.
-func (a *app) runDispatchPass(t *testing.T) delivery.Result {
-	t.Helper()
-	if a.delivery != deliveryStepped {
-		t.Fatal("dispatchPass requires stepped delivery mode")
-	}
-	result, err := a.services.DispatchPass(t.Context())
-	if err != nil {
-		t.Fatalf("delivery pass: %v", err)
-	}
-	return result
-}
-
 func (a *app) waitReady(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -633,6 +577,17 @@ func (a *app) waitReady(t *testing.T) {
 
 func (a *app) stop(t *testing.T) {
 	t.Helper()
+	a.shutdown(t, true)
+}
+
+// A restart preserves the queues. The last instance checks them at teardown.
+func (a *app) stopForRestart(t *testing.T) {
+	t.Helper()
+	a.shutdown(t, false)
+}
+
+func (a *app) shutdown(t *testing.T, final bool) {
+	t.Helper()
 	a.stopOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -647,9 +602,11 @@ func (a *app) stop(t *testing.T) {
 		case <-ctx.Done():
 			t.Errorf("wait for application shutdown: %v", ctx.Err())
 		}
-		if a.cancelRuntime != nil {
-			a.cancelRuntime()
-			<-a.runtimeDone
+		if a.stopRuntime != nil {
+			a.stopRuntime(ctx)
+		}
+		if final && a.delivery != deliveryOff {
+			a.checkDrained(ctx, t)
 		}
 		a.store.Close()
 		if a.filingStore != nil {
@@ -984,4 +941,16 @@ type progressView struct {
 // snapshotBody returns a compact comparable representation of a response.
 func snapshotBody(resp httpResult) string {
 	return string(bytes.TrimSpace(resp.Body))
+}
+
+func execAsOwner(t *testing.T, a *app, query string, args ...any) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), a.dbURL)
+	if err != nil {
+		t.Fatalf("connect as owner: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	if _, err := conn.Exec(t.Context(), query, args...); err != nil {
+		t.Fatalf("owner statement: %v", err)
+	}
 }

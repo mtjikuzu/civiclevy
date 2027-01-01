@@ -204,7 +204,7 @@ func restartApp(t *testing.T, old *app, opts ...restartOption) *app {
 	for _, opt := range opts {
 		opt(&settings)
 	}
-	old.stop(t)
+	old.stopForRestart(t)
 	if err := old.store.Ready(t.Context()); err == nil {
 		t.Fatal("stopped application store is still ready")
 	}
@@ -287,6 +287,7 @@ func TestHarnessFilingSnapshotReadsRoutesAndNeighbourCounts(t *testing.T) {
 	if got := filingSnapshot(t, a); got != after {
 		t.Fatalf("refusal changed Filing snapshot: got=%+v want=%+v", got, after)
 	}
+	a.finishDelivery(t)
 }
 
 // TestHarnessRestartPreservesStateClockAndChangesPack proves a restart on the
