@@ -44,39 +44,17 @@ func paymentsOutboxSource(st *store.Store) delivery.Source {
 	}
 }
 
-var paymentsOutboxActions = map[string]struct{}{
-	paymentsmodule.ActionPaymentCleared:         {},
-	paymentsmodule.PaymentReceiptedAction:       {},
-	paymentsmodule.TouristClaimIssuedAction:     {},
-	paymentsmodule.PaymentOrderIssuedAction:     {},
-	paymentsmodule.PayoutAccountChangedAction:   {},
-	paymentsmodule.RefundSetOffNotifiedAction:   {},
-	paymentsmodule.RefundSettledNotifiedAction:  {},
-	paymentsmodule.RefundClaimDecidedAction:     {},
-	paymentsmodule.RefundAuditSampledAction:     {},
-	paymentsmodule.PayoutAccountRequiredAction:  {},
-	paymentsmodule.PlanCompletedAction:          {},
-	paymentsmodule.PlanInstalmentReminderAction: {},
-	paymentsmodule.PlanInGraceAction:            {},
-	paymentsmodule.PlanReducedAction:            {},
-	paymentsmodule.PlanDefaultedAction:          {},
-	paymentsmodule.PaymentReturnNotifiedAction:  {},
-	paymentsmodule.ChequeDishonouredAction:      {},
-	paymentsmodule.RefundReturnedNotifiedAction: {},
-}
+var paymentsOutboxActions = paymentsmodule.OutboxSchemas()
 
 func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
 	event, err := decodeSenderEnvelope(raw, paymentcontract.TypePrefix)
-	if err != nil {
-		return delivery.Event{}, err
+	if err != nil || event.PayloadError != nil {
+		return event, err
 	}
-	_, instruction := paymentcontract.Instructions()[event.Action]
-	_, knownOutbox := paymentsOutboxActions[event.Action]
-	switch {
-	case instruction && event.Source != paymentsmodule.Source:
-		event.PayloadError = accounting.ErrSourceNotAuthorised
-	case !instruction && !knownOutbox:
+	if _, known := paymentsOutboxActions[event.Action]; !known {
 		event.PayloadError = domain.ErrMalformedPayload
+	} else if event.Source != paymentsmodule.Source {
+		event.PayloadError = accounting.ErrSourceNotAuthorised
 	}
 	return event, nil
 }

@@ -65,3 +65,15 @@ func TestModuleBuildMessageReportsContractErrors(t *testing.T) {
 		t.Fatalf("unknown message issues = %v, err = %v", issues, err)
 	}
 }
+
+func TestOutboxSchemasIncludeSharedMessageVersions(t *testing.T) {
+	t.Parallel()
+	published := payments.OutboxSchemas()
+	for action, versions := range paymentcontract.Schemas() {
+		for version, def := range versions {
+			if published[action] != def.Schema {
+				t.Errorf("%s version %d: outbox schema = %q, want %q", action, version, published[action], def.Schema)
+			}
+		}
+	}
+}

@@ -113,30 +113,13 @@ func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[st
 func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpec map[string]any) []paymentMessage {
 	t.Helper()
 	messages := []paymentMessage{
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountChangedAction, paymentsmodule.SchemaPayoutAccountChanged},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountRequiredAction, paymentsmodule.SchemaPayoutAccountRequired},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimIssuedAction, paymentsmodule.SchemaTouristClaimIssued},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimPaidAction, paymentsmodule.SchemaTouristClaimPaid},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundSetOffNotifiedAction, paymentsmodule.SchemaRefundSetOffNotified},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundSettledNotifiedAction, paymentsmodule.SchemaRefundSettledNotified},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundReturnedNotifiedAction, paymentsmodule.SchemaRefundReturnedNotified},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentReturnNotifiedAction, paymentsmodule.SchemaPaymentReturnNotified},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.ChequeDishonouredAction, paymentsmodule.SchemaChequeDishonoured},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentReceiptedAction, paymentsmodule.SchemaPaymentReceipted},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentOrderIssuedAction, paymentsmodule.SchemaPaymentOrderIssued},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundAuditReferredAction, paymentsmodule.SchemaRefundAuditReferred},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundAuditSampledAction, paymentsmodule.SchemaRefundAuditSampled},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanApprovedAction, paymentsmodule.SchemaPlanApproved},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanRejectedAction, paymentsmodule.SchemaPlanRejected},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanCompletedAction, paymentsmodule.SchemaPlanCompleted},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanInstalmentReminderAction, paymentsmodule.SchemaPlanInstalmentReminder},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanInGraceAction, paymentsmodule.SchemaPlanInGrace},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanReducedAction, paymentsmodule.SchemaPlanReduced},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanDefaultedAction, paymentsmodule.SchemaPlanDefaulted},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "instructions", "receive", accountingcontract.Source, accountingcontract.ActionInstructionRefused, accountingcontract.SchemaInstructionRefused},
+	}
+	instructions := paymentcontract.Instructions()
+	for action, schema := range paymentsmodule.OutboxSchemas() {
+		if _, instruction := instructions[action]; !instruction {
+			messages = append(messages, paymentMessage{paymentsCatalogue, "payments", "send", paymentcontract.Source, action, schema})
+		}
 	}
 	schemas := paymentcontract.Schemas()
 	actions := make([]string, 0, len(schemas))
@@ -229,6 +212,29 @@ func assertPaymentCatalogueEntries(t *testing.T, specs map[string]map[string]any
 			!slices.Equal(messagePayloadRefs(t, message), wantPayload) {
 			t.Errorf("incorrect catalogue entry for %s", tc.action)
 		}
+	}
+}
+
+func TestPaymentsOutboxMatchesPublishedActions(t *testing.T) {
+	t.Parallel()
+	spec := readEventCatalogue(t, paymentsCatalogue)
+	remaining := paymentsmodule.OutboxSchemas()
+	for _, raw := range asMap(t, spec["channels"]) {
+		channel := asMap(t, raw)
+		if channel["x-source"] != paymentcontract.Source {
+			continue
+		}
+		for _, entry := range asMap(t, channel["messages"]) {
+			for _, action := range stringList(t, asMap(t, entry)["x-actions"]) {
+				if _, ok := remaining[action]; !ok {
+					t.Errorf("duplicate or unsupported Payments action %q", action)
+				}
+				delete(remaining, action)
+			}
+		}
+	}
+	for action := range remaining {
+		t.Errorf("Payments decoder accepts uncatalogued action %q", action)
 	}
 }
 
