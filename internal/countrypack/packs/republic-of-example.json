@@ -471,7 +471,9 @@
         "standard": { "maxTermMonths": 12 },
         "hardship": { "maxTermMonths": 36 }
       },
-      "methods": [ "annuity", "equal_principal" ],
+      "methods": [ "annuity", "equal_principal", "seasonal", "step_up" ],
+      "stepUpRate": "0.05",
+      "seasonalWeights": [ 1, 1, 1, 2, 2, 2, 3, 3, 3, 2, 2, 2 ],
       "downPaymentShare": "0.00",
       "interestRates": [
         { "id": "plan-interest", "from": "2026-01-01", "value": "0.10" }

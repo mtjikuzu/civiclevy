@@ -41,8 +41,11 @@ func TestReferencePackSetsPlanEligibility(t *testing.T) {
 	if plans.Tracks[PlanTrackStandard].MaxTermMonths != 12 || plans.Tracks[PlanTrackHardship].MaxTermMonths != 36 {
 		t.Fatalf("tracks = %+v", plans.Tracks)
 	}
-	if !slices.Equal(plans.Methods, []string{PlanMethodAnnuity, PlanMethodEqualPrincipal}) {
+	if !slices.Equal(plans.Methods, planMethods) {
 		t.Fatalf("methods = %v", plans.Methods)
+	}
+	if plans.StepUpRate.String() != "0.05" || !slices.Equal(plans.SeasonalWeights, []int{1, 1, 1, 2, 2, 2, 3, 3, 3, 2, 2, 2}) {
+		t.Fatalf("step = %s, weights = %v", plans.StepUpRate, plans.SeasonalWeights)
 	}
 }
 
@@ -123,6 +126,12 @@ func TestPaymentsPlansAcceptsValidVariants(t *testing.T) {
 		{"all methods", func(m map[string]any) {
 			paymentsPlans(m)["methods"] = planMethods
 		}},
+		{"only fixed methods", func(m map[string]any) {
+			plans := paymentsPlans(m)
+			plans["methods"] = []string{PlanMethodAnnuity, PlanMethodEqualPrincipal}
+			delete(plans, "stepUpRate")
+			delete(plans, "seasonalWeights")
+		}},
 		{"full down payment", func(m map[string]any) {
 			paymentsPlans(m)["downPaymentShare"] = "1.00"
 		}},
@@ -202,6 +211,15 @@ func paymentsPlansInvalidCases() []validationCase {
 		}},
 		{"unknown method", planMethodsSetting, "balloon", func(m map[string]any) {
 			plan(m)["methods"] = []string{"balloon"}
+		}},
+		{"missing step", planStepUpSetting, "", func(m map[string]any) {
+			delete(plan(m), "stepUpRate")
+		}},
+		{"missing month", planWeightsSetting, "", func(m map[string]any) {
+			plan(m)["seasonalWeights"] = []int{1, 2, 3}
+		}},
+		{"zero weight", planWeightsSetting, "", func(m map[string]any) {
+			plan(m)["seasonalWeights"] = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0}
 		}},
 		{"share missing", planShareSetting, "", func(m map[string]any) {
 			delete(plan(m), "downPaymentShare")

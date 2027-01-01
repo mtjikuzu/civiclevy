@@ -70,7 +70,7 @@ func planConflictReason(err error) domain.Code {
 func TestValidatePlanSimulationAcceptsPackChoices(t *testing.T) {
 	t.Parallel()
 	pack, _ := planTestPack(t)
-	for _, method := range []string{PlanMethodAnnuity, PlanMethodEqualPrincipal} {
+	for _, method := range []string{PlanMethodAnnuity, PlanMethodEqualPrincipal, PlanMethodSeasonal, PlanMethodStepUp} {
 		input, err := validatePlanSimulation(pack, PlanSimulationRequest{
 			Track: countrypack.PlanTrackStandard, Instalments: 12, Method: method, DownPayment: "0.00",
 		})
@@ -142,17 +142,17 @@ func TestValidatePlanSimulationCollectsSeveralIssues(t *testing.T) {
 	}
 }
 
-func TestPlanMethodAllowedFollowsPackMethodsAndSupport(t *testing.T) {
+func TestValidatePlanSimulationRefusesDisabledMethods(t *testing.T) {
 	t.Parallel()
 	pack, _ := planTestPack(t)
-	if !planMethodAllowed(pack.Payments.Plans, PlanMethodAnnuity) ||
-		!planMethodAllowed(pack.Payments.Plans, PlanMethodEqualPrincipal) {
-		t.Fatal("reference pack methods refused")
-	}
-	pack.Payments.Plans.Methods = []string{countrypack.PlanMethodSeasonal, countrypack.PlanMethodStepUp}
-	for _, method := range []string{countrypack.PlanMethodSeasonal, countrypack.PlanMethodStepUp, PlanMethodAnnuity} {
-		if planMethodAllowed(pack.Payments.Plans, method) {
-			t.Fatalf("method %q allowed with mutation", method)
+	pack.Payments.Plans.Methods = []string{PlanMethodEqualPrincipal}
+	for _, method := range []string{PlanMethodSeasonal, PlanMethodStepUp, PlanMethodAnnuity} {
+		_, err := validatePlanSimulation(pack, PlanSimulationRequest{
+			Track: countrypack.PlanTrackStandard, Instalments: 3, Method: method, DownPayment: "0.00",
+		})
+		issue, ok := planValidationIssue(err)
+		if !ok || issue.Pointer != planSimMethodPointer || issue.Reason != planSimReasonMethodNotAllowed {
+			t.Fatalf("disabled %s: got %v, want method_not_allowed", method, err)
 		}
 	}
 }
@@ -382,6 +382,60 @@ func TestPlanScheduleComputesMonthlyInstalments(t *testing.T) {
 	}
 }
 
+func TestSeasonalScheduleFollowsDueMonthsAcrossYears(t *testing.T) {
+	t.Parallel()
+	pack, _ := planTestPack(t)
+	pack.Payments.Plans.SeasonalWeights = []int{3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2}
+	input := planSimulationInput{Method: PlanMethodSeasonal, Instalments: 13, DownPayment: planTestMoney(t, pack, "100.00")}
+	got, err := planSchedule(pack, input, planTestMoney(t, pack, "1800.00"), "2026-11-30")
+	if err != nil || len(got) != 13 {
+		t.Fatalf("seasonal schedule = %+v, %v", got, err)
+	}
+	for _, want := range []PlanSimulationInstalment{
+		{1, "2026-12-30", "200.00", "170.00"},
+		{2, "2027-01-30", "300.00", "150.00"},
+		{3, "2027-02-28", "100.00", "120.00"},
+		{13, "2027-12-30", "200.00", "20.00"},
+	} {
+		if item := got[want.Number-1]; item != want {
+			t.Fatalf("instalment = %+v, want %+v", item, want)
+		}
+	}
+}
+
+func TestStepUpScheduleUsesPackRate(t *testing.T) {
+	t.Parallel()
+	pack, _ := planTestPack(t)
+	step, err := domain.ParseDecimal("0.5", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.Plans.StepUpRate = step
+	input := planSimulationInput{Method: PlanMethodStepUp, Instalments: 3, DownPayment: planTestMoney(t, pack, "100.00")}
+	got, err := planSchedule(pack, input, planTestMoney(t, pack, "2000.00"), planTestDay)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("step_up schedule = %+v, %v", got, err)
+	}
+	for i, capital := range []string{"400.00", "600.00", "900.00"} {
+		if got[i].Capital != capital {
+			t.Fatalf("capital %d = %s, want %s", i+1, got[i].Capital, capital)
+		}
+	}
+}
+
+func TestVariableScheduleRequiresCapitalForEveryInstalment(t *testing.T) {
+	t.Parallel()
+	pack, _ := planTestPack(t)
+	for _, method := range []string{PlanMethodSeasonal, PlanMethodStepUp} {
+		input := planSimulationInput{Method: method, Instalments: 3, DownPayment: planTestMoney(t, pack, "1199.99")}
+		_, err := planSchedule(pack, input, planTestMoney(t, pack, "1200.00"), planTestDay)
+		issue, ok := planValidationIssue(err)
+		if !ok || issue.Pointer != planSimInstalmentsPointer || issue.Reason != planSimReasonInvalidInstalments {
+			t.Fatalf("%s with only one cent to distribute: %v", method, err)
+		}
+	}
+}
+
 func TestPlanScheduleRefusesUnsupportedMethodAndInvalidPolicy(t *testing.T) {
 	t.Parallel()
 	pack, _ := planTestPack(t)
@@ -391,12 +445,12 @@ func TestPlanScheduleRefusesUnsupportedMethodAndInvalidPolicy(t *testing.T) {
 		t.Fatalf("unsupported method = %v", err)
 	}
 	input.Method = PlanMethodAnnuity
+	if _, err := planSchedule(pack, input, arrears, "bad-day"); err == nil {
+		t.Fatal("invalid day accepted")
+	}
 	pack.Payments.Plans.InterestRates = nil
 	if _, err := planSchedule(pack, input, arrears, planTestDay); !errors.Is(err, countrypack.ErrMissingPolicy) {
 		t.Fatalf("missing rate = %v", err)
-	}
-	if _, err := planScheduleView(nil, "bad-day"); err == nil {
-		t.Fatal("invalid day accepted")
 	}
 }
 

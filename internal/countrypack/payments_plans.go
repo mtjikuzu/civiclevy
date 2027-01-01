@@ -26,6 +26,8 @@ const (
 	planArrearsRangeSetting    = PlanSetting + ".arrearsRange"
 	planTracksSetting          = PlanSetting + ".tracks"
 	planMethodsSetting         = PlanSetting + ".methods"
+	planStepUpSetting          = PlanSetting + ".stepUpRate"
+	planWeightsSetting         = PlanSetting + ".seasonalWeights"
 	planShareSetting           = PlanSetting + ".downPaymentShare"
 	planInterestSetting        = PlanSetting + ".interestRates"
 	planGraceSetting           = PlanSetting + ".graceDays"
@@ -55,6 +57,8 @@ type PaymentsPlansPolicy struct {
 	ArrearsRange       ArrearsRange               `json:"arrearsRange"`
 	Tracks             map[string]PlanTrack       `json:"tracks"`
 	Methods            []string                   `json:"methods"`
+	StepUpRate         domain.Decimal             `json:"stepUpRate"`
+	SeasonalWeights    []int                      `json:"seasonalWeights"` // January through December
 	DownPaymentShare   domain.Decimal             `json:"downPaymentShare"`
 	InterestRates      DatedTable[domain.Decimal] `json:"interestRates"`
 	GraceDays          int                        `json:"graceDays"`
@@ -164,6 +168,13 @@ func (p PaymentsPlansPolicy) validateMethods() error {
 			return invalid(planMethodsSetting, "repeated method")
 		}
 		seen[method] = true
+	}
+	if seen[PlanMethodStepUp] && !p.StepUpRate.IsPositive() {
+		return invalid(planStepUpSetting, reasonInvalidThreshold)
+	}
+	// Any month can be the only instalment, and activation needs positive capital.
+	if seen[PlanMethodSeasonal] && (len(p.SeasonalWeights) != 12 || slices.Min(p.SeasonalWeights) < 1) {
+		return invalid(planWeightsSetting, "expected twelve positive monthly weights")
 	}
 	return nil
 }
