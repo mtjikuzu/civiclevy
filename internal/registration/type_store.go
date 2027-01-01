@@ -21,6 +21,18 @@ func parseDay(value string) (time.Time, error) {
 	return day, nil
 }
 
+// lockRegistrationTaxpayer takes the parent lock before a registration lock.
+// The caller loads the registration afterwards and handles missing rows.
+func lockRegistrationTaxpayer(ctx context.Context, tx pgx.Tx, registration string) error {
+	_, err := tx.Exec(ctx, `SELECT reference FROM taxpayer
+		WHERE reference = (SELECT taxpayer FROM type_registration WHERE reference = $1)
+		FOR UPDATE`, registration)
+	if err != nil {
+		return fmt.Errorf("lock taxpayer for type registration: %w", err)
+	}
+	return nil
+}
+
 func loadTypeRegistrationByReference(ctx context.Context, db store.DBTX, reference string, forUpdate bool) (TypeRegistration, bool, error) {
 	query := typeRegistrationSelect + " WHERE r.reference = $1"
 	if forUpdate {

@@ -339,7 +339,8 @@ func (s *Service) resolveBarcodeToken(ctx context.Context, tx pgx.Tx,
 		 FROM prepopulated_return p
 		 JOIN obligation o ON o.reference = p.obligation
 		 JOIN registration_view rv ON rv.registration_reference = o.registration_reference
-		 WHERE p.barcode_token = $1 AND p.state IN ('issued', 'filed')`,
+		 WHERE p.barcode_token = $1 AND p.state IN ('issued', 'filed')
+		 FOR KEY SHARE OF o`,
 		token).
 		Scan(&res.prepopulatedReturn, &res.obligation, &res.registrationReference,
 			&res.taxpayerReference, &res.tin, &res.returnType, &res.periodStart,

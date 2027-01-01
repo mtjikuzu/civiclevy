@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 type f7nEnv struct {
@@ -795,4 +796,80 @@ func TestF7nServiceUnavailableRefuses(t *testing.T) {
 	if NewIntakeCorrectionApplier(pack, nil) == nil {
 		t.Fatal("NewIntakeCorrectionApplier returned nil")
 	}
+}
+
+func TestBarcodeDecodeRacingIntakeCorrection(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{BarcodeKindPayload, BarcodeKindToken} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			raceBarcodeCorrection(t, kind)
+		})
+	}
+}
+
+func raceBarcodeCorrection(t *testing.T, kind string) {
+	t.Helper()
+	env := newF7nEnv(t, &f7nPackOptions{pack: f7ePackWithCaptureMode(t, countrypack.CaptureModeBarcode)})
+	tin := f7bValidTIN(t, env.pack)
+	f7bSeedOpen(t, env.f7bEnv, tin)
+	f7nSeedTarget(t, env)
+	token := f7pPayload(t, tin, f7pValidFields())
+	if kind == BarcodeKindToken {
+		token = f7pIssuedPrepopulated(t, env.f7bEnv).BarcodeToken
+	}
+	doc := f7nCreateReceipt(t, env, tin)
+	proposal := f7nDecodeRequest(t, f7nPost(t, env.handler, f7bIntake(), doc.Reference,
+		`{"reason":"Wrong period","period_start":"2027-01-01"}`), http.StatusCreated)
+	body := f7pBody(t, token, "")
+	var decode, approval *httptest.ResponseRecorder
+	query, ref := `SELECT reference FROM obligation WHERE reference=$1 FOR UPDATE`, "ob-1"
+	if kind == BarcodeKindToken {
+		query, ref = `SELECT reference FROM paper_document WHERE reference=$1 FOR UPDATE`, doc.Reference
+	}
+	storetest.RaceOnRow(t, env.st, query, ref,
+		func() {
+			decode = f7pPost(t, env.handler, f7bIntake(), body)
+		}, func() {
+			approval = f7nDecide(t, env.requests, f7nSupervisor(), proposal.Reference, `{"decision":"approve"}`)
+		})
+	f7pDecode(t, decode)
+	f7bAssertProblem(t, approval, http.StatusConflict, "/state", "capture_started")
+	f7pAssertDocumentInCapture(t, env.f7bEnv, doc.Reference, token)
+}
+
+func TestAttachmentCorrectionRechecksDocumentAfterWaiting(t *testing.T) {
+	t.Parallel()
+	env := newF7nEnv(t, &f7nPackOptions{pack: f7ePackWithCaptureMode(t, countrypack.CaptureModeBarcode)})
+	tin := f7bValidTIN(t, env.pack)
+	f7bSeedOpen(t, env.f7bEnv, tin)
+	doc := f7nCreateReceipt(t, env, tin)
+	body := f7nBody(t, map[string]any{
+		"reason": "Correct evidence",
+		"attachments": []IntakeCorrectionAttachment{{
+			Code: "AUDITED_STATEMENTS", EvidenceReference: "EVID-2", Digest: strings.Repeat("b", 64),
+		}},
+	})
+	var proposal *httptest.ResponseRecorder
+	storetest.RaceOnRow(t, env.st, `SELECT reference FROM paper_document WHERE reference=$1 FOR UPDATE`, doc.Reference,
+		func() {
+			if _, err := env.st.Exec(t.Context(), `UPDATE paper_document SET revision=revision+1 WHERE reference=$1`, doc.Reference); err != nil {
+				t.Error(err)
+			}
+		}, func() {
+			proposal = f7nPost(t, env.handler, f7bIntake(), doc.Reference, body)
+		})
+	f7bAssertProblem(t, proposal, http.StatusConflict, correctionPointerDocument, "request_changed")
+
+	request := f7nDecodeRequest(t, f7nPost(t, env.handler, f7bIntake(), doc.Reference, body), http.StatusCreated)
+	payload := f7pBody(t, f7pPayload(t, tin, f7pValidFields()), "")
+	var decode, approval *httptest.ResponseRecorder
+	storetest.RaceOnRow(t, env.st, `SELECT reference FROM obligation WHERE reference=$1 FOR UPDATE`, "ob-1",
+		func() {
+			decode = f7pPost(t, env.handler, f7bIntake(), payload)
+		}, func() {
+			approval = f7nDecide(t, env.requests, f7nSupervisor(), request.Reference, `{"decision":"approve"}`)
+		})
+	f7pDecode(t, decode)
+	f7bAssertProblem(t, approval, http.StatusConflict, "/state", "capture_started")
 }

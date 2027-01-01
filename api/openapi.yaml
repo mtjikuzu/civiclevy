@@ -41,6 +41,12 @@ info:
       `409` with the RFC 9457 problem envelope. A still-open reservation answers
       `409` with `Retry-After: 1`. A `5xx` response releases the reservation.
       Keys are scoped to the authenticated principal.
+    - The same key rules apply to operator reimbursement creation, tourist
+      payouts and payout batch preparation, withdrawal, signature and cancellation.
+      A signature replay returns the stored result without another handoff.
+    - A deadlock or serialization rollback returns 503 with `Retry-After: 1`
+      and `errors[0].reason` set to `transaction_retry`. Wait at least one
+      second before retrying the same request with its original key.
     - Mutating registration, type, taxpayer-status and pass operations are
       guarded by an integer `revision` (optimistic concurrency). The request
       carries the revision the caller expects; a mismatch answers `409`.
@@ -7911,6 +7917,8 @@ paths:
       tags: [Payments]
       summary: Prepare a payout batch
       description: A treasury officer with release_payout prepares a batch from queued refund claims. Before storing the batch, each late claim receives its final refund_interest_due counted to the preparation day; while that answer is outstanding the request answers 409 interest_pending at /claims and stores no batch. Once credited, the claim instruction carries the payable from refund_interest_credited, and settling the bank payout sends refund_disbursed for that same amount. Each claim gets one queued instruction with an end_to_end_id taken from the claim reference. Pending micro-deposit verification challenges add one queued instruction with the one-time code in its remittance text to the next prepared batch. Preparation builds and stores the batch payment file once with its SHA-256 digest, instruction count and control sum. A batch above the pack payout file instruction-count or amount limit answers 422 batch_too_large at /claims and stores nothing. A missing or no longer queued claim, including one already in a live batch or reserved for an operator reimbursement, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -8053,7 +8061,7 @@ paths:
       operationId: post_api_v1_payout_batches_batch_signature
       tags: [Payments]
       summary: Release and sign a prepared payout batch
-      description: A second treasury officer with release_payout releases a prepared batch. The stored payment file digest is recomputed and compared with the stored digest; a mismatch answers 409 digest_mismatch and hands nothing over. The preparer receives 403 preparer_is_releaser, and an officer who made or approved any claim in the batch receives 403 approver_is_releaser. A batch already released answers 409 batch_already_released and another state answers 409 invalid_state. Conflicting tourist payout routes answer 409 invalid_state and block channel retries pending reconciliation. Release stores the Ed25519 signature and signing key id with the batch, marks its instructions sent and commits one pending channel handoff in the same transaction. Retries stop when the channel confirms delivery or a matching bank report confirms receipt of the file. A missing batch answers 404 and a caller without the release payout role receives 403 role_missing.
+      description: A second treasury officer with release_payout releases a prepared batch. The stored payment file digest is recomputed and compared with the stored digest; a mismatch answers 409 digest_mismatch and hands nothing over. The preparer receives 403 preparer_is_releaser, and an officer who made or approved any claim in the batch receives 403 approver_is_releaser. Replaying the original signature key returns the stored response without another handoff. A new signature request for a released batch answers 409 batch_already_released and another state answers 409 invalid_state. Conflicting tourist payout routes answer 409 invalid_state and block channel retries pending reconciliation. Release stores the Ed25519 signature and signing key id with the batch, marks its instructions sent and commits one pending channel handoff in the same transaction. Retries stop when the channel confirms delivery or a matching bank report confirms receipt of the file. A missing batch answers 404 and a caller without the release payout role receives 403 role_missing.
       parameters:
         - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -8714,6 +8722,7 @@ paths:
       description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once. Reusing a card receipt digest for another card claim returns 409 evidence_conflict at /evidence_sha256 regardless of letter case. A cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim waiting for an inspection answers 409 inspection_pending, a claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. A claim reserved for an operator reimbursement or awaiting reversal answers 409 invalid_state. After failure or completed reversal, a new request and batch use a fresh bank identifier. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [payments_officer]
         ownership: none
@@ -8764,6 +8773,8 @@ paths:
       tags: [Payments]
       summary: Claim an operator reimbursement
       description: An operator claims one reimbursement for a list of its exit-validated, unpaid tourist claims with payout mode operator and names a verified payout account. An exit-validated claim with another payout mode refuses the list with 409 invalid_state at /claims/{index}. A mode mismatch in an existing reimbursement blocks release and confirmation with 409 invalid_state pending reconciliation. The request reserves all claims. An individually queued claim refuses the list with 409 exit_not_validated. One prepared payout instruction carries the total until a treasury officer releases it. On channel confirmation or bank acceptance or settlement each claim is paid, tourist_refund_paid is sent for each claim, and tourist_claim_paid is published. A claim whose exit is not validated answers 409 exit_not_validated at its claim pointer, a claim of another operator answers 403 not_claim_operator, and a claim already paid answers 409 claim_already_paid. A reserved claim answers 409 invalid_state at /claims. A cancelled reimbursement releases its claims for a fresh request.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [refund_operator]
         ownership: none
@@ -19565,7 +19576,11 @@ components:
           examples:
             example: { $ref: '#/components/examples/ProblemExample' }
     Unavailable:
-      description: Required resource unavailable for this operation (application/problem+json)
+      description: Required resource unavailable or transaction rolled back due to contention (transaction_retry).
+      headers:
+        Retry-After:
+          description: Delay in seconds before repeating a request after a transaction_retry response.
+          schema: { type: integer, minimum: 1, example: 1 }
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }

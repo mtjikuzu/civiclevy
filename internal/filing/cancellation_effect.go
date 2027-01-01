@@ -121,6 +121,10 @@ func decodeCancellationPayload(req Request) (CancellationPayload, error) {
 func loadCancellationDecisionRecord(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, *cancellationDecisionRecord, error) {
+	// Amendments and withdrawals also take the obligation before the return.
+	if err := lockReturnObligationFirst(ctx, tx, req.SubjectReference); err != nil {
+		return obligationRecord{}, nil, err
+	}
 	subject := &cancellationDecisionRecord{}
 	err := tx.QueryRow(ctx,
 		`SELECT reference, obligation, standing_version, latest_version_no, revision

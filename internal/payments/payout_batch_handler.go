@@ -8,6 +8,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 const payoutBatchAccessDescription = "A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches."
@@ -63,6 +64,10 @@ func (h payoutBatchHandler) guard(method string,
 		if !ok {
 			return
 		}
+		if method == http.MethodPost {
+			h.command(w, r, actor, next)
+			return
+		}
 		next(w, r, actor)
 	}
 }
@@ -82,7 +87,17 @@ func (h payoutBatchHandler) collection(w http.ResponseWriter, r *http.Request) {
 		h.list(w, r, actor)
 		return
 	}
-	h.prepare(w, r, actor)
+	h.command(w, r, actor, h.prepare)
+}
+
+// Check current access before consulting a stored response, including for a
+// signature replay, which must never attempt another channel handoff.
+func (h payoutBatchHandler) command(w http.ResponseWriter, r *http.Request, actor auth.Principal,
+	next func(http.ResponseWriter, *http.Request, auth.Principal),
+) {
+	idempotency.New(h.svc.store).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next(w, r, actor)
+	})).ServeHTTP(w, r)
 }
 
 func (h payoutBatchHandler) authorized(w http.ResponseWriter, r *http.Request,

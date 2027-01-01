@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -337,5 +340,25 @@ func TestWriteErrorProblemConflictAndOtherErrors(t *testing.T) {
 		namedForbidden.Errors[0].Reason != string(domain.ReasonRoleMissing) ||
 		namedForbidden.Errors[0].Detail != "caller lacks the role" {
 		t.Fatalf("named forbidden problem = %+v", namedForbidden)
+	}
+}
+
+func TestTransactionRollbackProblem(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{"40P01", "40001"} {
+		err := fmt.Errorf("save claim: %w", &pgconn.PgError{Code: code, Message: "private database detail"})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", http.NoBody)
+		WriteErrorProblem(rec, req, err)
+		if Status(err) != http.StatusServiceUnavailable || rec.Code != http.StatusServiceUnavailable ||
+			rec.Header().Get("Retry-After") != "1" || strings.Contains(rec.Body.String(), "private") {
+			t.Errorf("%s: status %d headers %v problem %s", code, rec.Code, rec.Header(), rec.Body)
+			continue
+		}
+		var p Problem
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || len(p.Errors) != 1 ||
+			p.Errors[0].Reason != "transaction_retry" || p.Errors[0].Pointer != "/" {
+			t.Errorf("%s: problem = %+v, err = %v", code, p, err)
+		}
 	}
 }

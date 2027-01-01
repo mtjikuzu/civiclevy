@@ -212,6 +212,11 @@ func loadRegistrationCredentialSource(ctx context.Context, tx pgx.Tx, applicatio
 }
 
 func loadTaxTypeCredentialSource(ctx context.Context, tx pgx.Tx, registration string) (credentialSource, bool, error) {
+	// Terminal decisions lock the taxpayer before closing its registrations.
+	// Re-read the registration after any wait so a late event sees closure.
+	if err := lockRegistrationTaxpayer(ctx, tx, registration); err != nil {
+		return credentialSource{}, false, err
+	}
 	var source credentialSource
 	var state string
 	err := tx.QueryRow(ctx,

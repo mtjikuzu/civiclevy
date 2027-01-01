@@ -454,11 +454,11 @@ func (s *Service) withdrawTypeClosureAsTaxpayerCore(ctx context.Context, tx pgx.
 	if !found {
 		return TaxpayerStatusView{}, refuse(refusalTargetTaxpayerStatus, "", domain.ErrNotFound)
 	}
-	data, err := s.loadTypeActionContext(ctx, tx, tin, statusReq.Registration)
-	if err != nil {
+	if err := lockRegistrationTaxpayer(ctx, tx, statusReq.Registration); err != nil {
 		return TaxpayerStatusView{}, err
 	}
-	if _, err := lockTaxpayer(ctx, tx, data.taxpayer.Reference); err != nil {
+	data, err := s.loadTypeActionContext(ctx, tx, tin, statusReq.Registration)
+	if err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	if err := authorizeTypeClosureWithdrawer(actor, data, statusReq); err != nil {

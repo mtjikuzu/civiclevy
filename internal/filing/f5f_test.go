@@ -3,6 +3,7 @@ package filing_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 const (
@@ -626,4 +628,27 @@ func f5fAssertSnapshotUnchanged(t *testing.T, st *store.Store, before string) {
 	if after := f5fSnapshot(t, st); after != before {
 		t.Fatalf("refusal changed stored state:\nbefore=%s\nafter=%s", before, after)
 	}
+}
+
+func TestCancellationApprovalRacingAmendment(t *testing.T) {
+	t.Parallel()
+	f := newF5fFixture(t)
+	ref := f5fSeedOverdueReturn(t, f).Reference
+	f1lDecodeVersion(t, f1lSubmit(t, f.returns, f1eOwner1(), ref, `{}`, "cancel-race"), http.StatusCreated)
+	f2jPostFirstVersion(t, f.accounting, f.filing, f.receiver, f.inbox)
+	request := f5fPropose(t, f.requests, ref)
+	var approval, amendment *httptest.ResponseRecorder
+	storetest.RaceOnRow(t, f.filing, `SELECT reference FROM tax_return WHERE reference=$1 FOR UPDATE`, ref,
+		func() {
+			approval = f2fCall(t, f.requests, f1eCheckerA(), http.MethodPost,
+				"/api/v1/filing-requests/"+request.Reference+"/decision", `{"decision":"approve","revision":1}`)
+		}, func() {
+			amendment = f1iRequest(t, f.returns, f1eOwner1(), http.MethodPost,
+				f2iAmendPath(ref), `{"reason":"Correct input VAT"}`)
+		})
+	decodeF2fView(t, approval, http.StatusOK)
+	if amendment.Code != http.StatusConflict {
+		t.Fatalf("amendment after cancellation = %d %s", amendment.Code, amendment.Body)
+	}
+	f5fAssertSingleCancelStored(t, f, ref)
 }

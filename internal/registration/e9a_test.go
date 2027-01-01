@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func e9aEvent(t *testing.T, s *testServer, action, target string) outbox.Event {
@@ -368,4 +371,34 @@ func e9aEventlessReceipt(t *testing.T, s *testServer) error {
 		ID: "evt-e9a-moved-sources", Type: outbox.EventType(ActionCompleted), Time: fixedInstant,
 		Data: outbox.TransitionData{Action: ActionCompleted, Target: "app-e9a-missing-taxpayer"},
 	})
+}
+
+func TestCredentialActivationRacingDeregistration(t *testing.T) {
+	t.Parallel()
+	fx := newE4cFixture(t, "000000982", "Owen", "Oak")
+	s := fx.s
+	signer, err := credential.NewSigner(s.pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer := e9aConsumer(t, s, signer)
+	event := e9aEvent(t, s, ActionTypeRegistrationActivated, fx.vat.Reference)
+	req := e4cProposeDeregistration(t, fx, "CESS-301")
+	path := taxpayerStatusDecisionPath(fx.app.Taxpayer.TIN, req.Reference, "approve")
+	body := actionBody(t, 1, "clearance cleared")
+	var approval *httptest.ResponseRecorder
+	var deliveryErr error
+	storetest.RaceOnRow(t, s.store, `SELECT reference FROM taxpayer WHERE reference=$1 FOR UPDATE`, fx.app.TaxpayerRef,
+		func() {
+			approval = s.request(t, tokenCheckerA, http.MethodPost, path, body, "")
+		}, func() {
+			deliveryErr = consumer.Receive(t.Context(), outbox.DestinationCredentials, event)
+		})
+	assertStatus(t, approval, http.StatusOK)
+	if deliveryErr != nil {
+		t.Fatal(deliveryErr)
+	}
+	r9cAssertTypesClosed(t, s, []string{fx.vat.Reference}, "2026-06-18", "closed registration")
+	requireRows(t, s, "credentials issued after closure", 0,
+		`SELECT count(*) FROM issued_credential WHERE taxpayer=$1`, fx.app.TaxpayerRef)
 }
