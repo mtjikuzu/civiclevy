@@ -134,7 +134,7 @@ func TestTouristPayoutRefusalStates(t *testing.T) {
 		{TouristClaimStatePayoutQueued, domain.ReasonInvalidState},
 		{TouristClaimStateIssued, domain.ReasonExitNotValidated},
 		{TouristClaimStateAtBorder, domain.ReasonExitNotValidated},
-		{TouristClaimStateInspectionRequired, domain.ReasonExitNotValidated},
+		{TouristClaimStateInspectionRequired, domain.ReasonInspectionPending},
 		{TouristClaimStateRejectedBorder, domain.ReasonExitNotValidated},
 		{TouristClaimStateExpired, domain.ReasonExitNotValidated},
 	} {
