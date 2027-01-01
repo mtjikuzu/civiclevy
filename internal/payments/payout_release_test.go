@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -567,4 +568,34 @@ func TestPayoutHandoffJobRepeatsPendingHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStateConfirmed, 2)
+}
+
+func TestSignatureReplayLeavesUnconfirmedHandoffPending(t *testing.T) {
+	t.Parallel()
+	env := newPayoutReleaseTestEnv(t)
+	env.channel.failRemaining = 1
+	env.channel.failAfterStore = true
+	batch := prepareReleaseBatch(t, env.payoutBatchTestEnv)
+	handler := NewPayoutBatchHandler(env.svc)
+	sign := func(actor auth.Principal) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), actor),
+			http.MethodPost, payoutReleasePath(batch, "signature"), http.NoBody)
+		req.Header.Set("Idempotency-Key", "sign-once")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	actor := fundingOfficer(payoutReleaseTestActor)
+	first, replay := sign(actor), sign(actor)
+	if first.Code != http.StatusOK || replay.Code != first.Code || replay.Body.String() != first.Body.String() {
+		t.Fatalf("signature %d %s, replay %d %s", first.Code, first.Body, replay.Code, replay.Body)
+	}
+	actor.Roles = nil
+	if denied := sign(actor); denied.Code != http.StatusForbidden {
+		t.Fatalf("replay after role removal = %d %s", denied.Code, denied.Body)
+	}
+	if calls, writes, held := env.channel.counts(); calls != 1 || writes != 1 || held != 1 {
+		t.Fatalf("handoff calls=%d writes=%d held=%d", calls, writes, held)
+	}
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStatePending, 1)
 }

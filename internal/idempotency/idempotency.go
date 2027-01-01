@@ -165,12 +165,12 @@ func (m *Middleware) reserveOrReplay(w http.ResponseWriter, r *http.Request, pri
 		return false
 	}
 	if !isUniqueViolation(err) {
-		internalError(w, r)
+		api.WriteErrorProblem(w, r, err)
 		return true
 	}
 	stored, state, lerr := m.lookup(r.Context(), principalKey, key)
 	if lerr != nil {
-		internalError(w, r)
+		api.WriteErrorProblem(w, r, lerr)
 		return true
 	}
 	m.replay(w, r, stored, state, requestHash)

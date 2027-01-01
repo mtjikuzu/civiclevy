@@ -538,3 +538,15 @@ func f5fAssertPreviousStandingErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestCancellationDecisionMissingReturn(t *testing.T) {
+	t.Parallel()
+	st := openF3cInternalFilingStore(t)
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, _, err := loadCancellationDecisionRecord(ctx, tx, Request{SubjectReference: "missing"})
+		return err
+	})
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("decision for missing return = %v", err)
+	}
+}

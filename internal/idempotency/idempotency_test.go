@@ -493,3 +493,40 @@ func TestOneTimeFieldsExcludedFromStoredResponse(t *testing.T) {
 		t.Fatal("invalid JSON accepted for storage")
 	}
 }
+
+func TestReservationRollbackAllowsClientRetry(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistryAdmin(t)
+	_, err := st.Exec(t.Context(), `
+		CREATE FUNCTION abort_reservation() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE serialization_failure;
+		END $$;
+		CREATE TRIGGER abort_reservation BEFORE INSERT ON idempotency_record
+		FOR EACH ROW EXECUTE FUNCTION abort_reservation()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	handler := New(st).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	post := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, newRequest(t, http.MethodPost, "{}", "retry-reservation", principal()))
+		return rec
+	}
+	first := post()
+	if calls != 0 || first.Code != http.StatusServiceUnavailable || first.Header().Get("Retry-After") != "1" ||
+		!strings.Contains(first.Body.String(), "transaction_retry") {
+		t.Fatalf("reservation failure = %d %s, calls = %d", first.Code, first.Body, calls)
+	}
+	if _, err := st.Exec(t.Context(), "DROP TRIGGER abort_reservation ON idempotency_record"); err != nil {
+		t.Fatal(err)
+	}
+	if retry, replay := post(), post(); retry.Code != http.StatusCreated || replay.Code != retry.Code || calls != 1 {
+		t.Fatalf("retry = %d, replay = %d, calls = %d", retry.Code, replay.Code, calls)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 const (
@@ -36,9 +37,10 @@ func NewOperatorReimbursementHandler(db *Store, pack *countrypack.Pack,
 		Roles: paymentStaffRoles, Ownership: accessNone, Office: accessNone,
 		RequiresPrincipal: true, Description: operatorReimbursementReadDescription,
 	}
+	keyedCreate := idempotency.New(db).Handler(http.HandlerFunc(h.create))
 	mux := httproute.NewMux()
 	mux.Handle(OperatorReimbursementsPath,
-		h.authorize(http.MethodPost, create, h.create), httproute.POST(create))
+		h.authorize(http.MethodPost, create, keyedCreate.ServeHTTP), httproute.POST(create))
 	mux.Handle(OperatorReimbursementPath,
 		h.authorize(http.MethodGet, read, h.get), httproute.GET(read))
 	return mux

@@ -122,7 +122,7 @@ func (s *Service) ProposeIntakeCorrection(ctx context.Context, actor auth.Princi
 func (s *Service) proposeIntakeCorrectionTx(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, documentRef string, in IntakeCorrectionInput, now time.Time,
 ) (filing.RequestView, error) {
-	doc, err := loadCorrectionDocument(ctx, tx, documentRef, true)
+	doc, err := loadCorrectionDocument(ctx, tx, documentRef)
 	if err != nil {
 		return filing.RequestView{}, err
 	}
@@ -139,6 +139,9 @@ func (s *Service) proposeIntakeCorrectionTx(ctx context.Context, tx pgx.Tx,
 	}
 	payload, err := s.buildCorrectionPayload(ctx, tx, doc, in)
 	if err != nil {
+		return filing.RequestView{}, err
+	}
+	if err := lockCorrectionDocument(ctx, tx, doc); err != nil {
 		return filing.RequestView{}, err
 	}
 	return filing.ProposeIntakeCorrectionRequest(ctx, tx, s.pack,
@@ -356,9 +359,7 @@ func correctionRequestChanged() error {
 		"the paper document changed after the request was proposed")
 }
 
-func loadCorrectionDocument(ctx context.Context, tx pgx.Tx, ref string,
-	forUpdate bool,
-) (correctionDocument, error) {
+func loadCorrectionDocument(ctx context.Context, tx pgx.Tx, ref string) (correctionDocument, error) {
 	query := `SELECT d.reference, d.receipt, d.registration_reference, d.return_type,
 	        d.obligation, d.stamp_date, d.office, d.capture_mode, d.state,
 	        d.received_by, d.revision, d.attachments,
@@ -370,9 +371,6 @@ func loadCorrectionDocument(ctx context.Context, tx pgx.Tx, ref string,
 	 LEFT JOIN registration_view rv
 	   ON rv.registration_reference = d.registration_reference
 	 WHERE d.reference = $1`
-	if forUpdate {
-		query += " FOR UPDATE OF d"
-	}
 	var doc correctionDocument
 	var raw []byte
 	err := tx.QueryRow(ctx, query, ref).Scan(
@@ -393,6 +391,29 @@ func loadCorrectionDocument(ctx context.Context, tx pgx.Tx, ref string,
 	}
 	doc.attachments = canonicalCorrectionAttachments(doc.attachments)
 	return doc, nil
+}
+
+// Take obligation locks before the document, as barcode decoding does.
+// Even an attachment-only replacement references the original obligation.
+// A concurrent capture may have changed the document while we waited.
+func lockCorrectionDocument(ctx context.Context, tx pgx.Tx, doc correctionDocument) error {
+	if _, err := tx.Exec(ctx, `SELECT reference FROM obligation WHERE reference=$1 FOR KEY SHARE`, doc.obligation); err != nil {
+		return fmt.Errorf("lock correction obligation: %w", err)
+	}
+	var state string
+	var revision int
+	err := tx.QueryRow(ctx, `SELECT state, revision FROM paper_document
+		WHERE reference=$1 FOR UPDATE`, doc.reference).Scan(&state, &revision)
+	if err != nil {
+		return fmt.Errorf("lock correction document: %w", err)
+	}
+	if state != DocumentStateReceived {
+		return correctionCaptureStarted()
+	}
+	if revision != doc.revision {
+		return correctionRequestChanged()
+	}
+	return nil
 }
 
 func resolveCorrectionTarget(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
@@ -552,7 +573,7 @@ func (a *IntakeCorrectionApplier) ApplyIntakeCorrection(ctx context.Context, tx 
 	req filing.Request, payload filing.IntakeCorrectionPayload, actor auth.Principal,
 	now time.Time, day string,
 ) (string, error) {
-	doc, err := loadCorrectionDocument(ctx, tx, req.SubjectReference, true)
+	doc, err := loadCorrectionDocument(ctx, tx, req.SubjectReference)
 	if err != nil {
 		return "", err
 	}
@@ -577,6 +598,9 @@ func (a *IntakeCorrectionApplier) ApplyIntakeCorrection(ctx context.Context, tx 
 	if periodChanged || branchChanged {
 		decision := correctionApplyContext{actor: actor, now: now, day: day}
 		return a.applyMovedCorrection(ctx, tx, req, payload, doc, decision)
+	}
+	if err := lockCorrectionDocument(ctx, tx, doc); err != nil {
+		return "", err
 	}
 	return a.applyAttachmentCorrection(ctx, tx, payload, doc)
 }
@@ -604,6 +628,9 @@ func (a *IntakeCorrectionApplier) applyMovedCorrection(ctx context.Context, tx p
 	if !found || !correctionObligationMatches(original.record.obligation, doc) ||
 		target.record.obligation.Reference == original.record.obligation.Reference {
 		return "", correctionRequestChanged()
+	}
+	if err := lockCorrectionDocument(ctx, tx, doc); err != nil {
+		return "", err
 	}
 	newRef, err := a.replaceMovedDocument(ctx, tx, doc, payload, target, decision.now)
 	if err != nil {

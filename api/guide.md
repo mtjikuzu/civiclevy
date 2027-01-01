@@ -407,6 +407,11 @@ destination supervisor can reject it.
   `Retry-After: 1`. A `5xx` response deletes the reservation. GET and HEAD are
   safe and repeatable. Decision POSTs without an idempotency key are not
   repeatable after success: retrying with the old revision returns `409`.
+- If PostgreSQL aborts a transaction because of a deadlock or serialization
+  failure, the API returns `503` with `Retry-After: 1` and
+  `errors[0].reason` set to `transaction_retry`. Wait at least one second
+  before repeating the same request with its original key. The server does
+  not automatically repeat the command.
 - **Errors**: every non-2xx response is `application/problem+json` (RFC 9457)
   with `type`, `title`, `status`, optional `detail`, `instance` (request id)
   and, for validation failures, conflicts and forbidden refusals that name a
@@ -1804,6 +1809,10 @@ window to `expired` while they still await their exit check or inspection.
 
 ### Tourist claim payouts
 
+Send an optional `Idempotency-Key` with the payout request. If the response
+is lost, repeat the same request and key to recover the original `200`
+without recording another payout.
+
 A payments officer records the payout of an exit-validated claim with
 `POST /api/v1/tourist-claims/{claim}/payout`. The claim's configured payout
 mode selects the rail and the refundable amount is the claim's VAT total. A
@@ -1840,6 +1849,10 @@ from the relevant batch when recording an outcome.
 
 
 ### Operator reimbursements
+
+Send an optional `Idempotency-Key` when creating a reimbursement. Repeating
+the same request with that key returns the original `201` and `Location`
+without creating another reimbursement or batch.
 
 A refund operator claims one reimbursement for a list of its own
 exit-validated, unpaid tourist claims with payout mode `operator` using
@@ -2277,6 +2290,14 @@ recording order. A caller without the release payout role receives `403` with
 
 ### Payout batches
 
+Preparation, withdrawal, signature and cancellation each accept an optional
+`Idempotency-Key`. Use a separate key per command. With the same principal,
+method, path, query and body, a retry returns the stored response, including
+the original batch state. A signature replay never signs or hands off the file
+again. Reusing a key with different content returns `409 idempotency_key_conflict`.
+While a command is running, a duplicate returns `409 idempotency_in_progress`
+with `Retry-After: 1`.
+
 A treasury officer with `release_payout` prepares a payout batch from
 `queued` claims with `POST /api/v1/payout-batches`. The body lists the claim
 references in `claims`. Each claim produces one `queued` instruction for its
@@ -2332,8 +2353,8 @@ receives `403` with `preparer_is_releaser`, and an officer who made or approved
 any claim in the batch receives `403` with `approver_is_releaser`. Release
 signs the frozen file, stores the signature and `signing_key_id` with the
 batch, moves the batch to `released` and its instructions to `sent`, and
-commits one pending channel handoff in the same transaction. A repeat
-signature still answers `409` with `batch_already_released`. It can retry
+commits one pending channel handoff in the same transaction. A new signature request
+without the original key answers `409` with `batch_already_released`. It can retry
 a pending handoff until the channel confirms the message or a matching
 bank report confirms receipt. The channel uses the same message ID on retry.
 

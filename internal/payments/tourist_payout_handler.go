@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 const touristPayoutAccessDescription = "A payments officer with manage_payments records tourist claim payouts."
@@ -27,8 +28,9 @@ func NewTouristPayoutHandler(db *Store, pack *countrypack.Pack, c clock.Clock) h
 		Roles: h.roles, Ownership: accessNone, Office: accessNone,
 		RequiresPrincipal: true, Description: touristPayoutAccessDescription,
 	}
+	payout := idempotency.New(db).Handler(http.HandlerFunc(h.payout))
 	mux := httproute.NewMux()
-	mux.Handle(TouristClaimPayoutPath, h.authorize(http.MethodPost, h.payout), httproute.POST(access))
+	mux.Handle(TouristClaimPayoutPath, h.authorize(http.MethodPost, payout.ServeHTTP), httproute.POST(access))
 	return mux
 }
 

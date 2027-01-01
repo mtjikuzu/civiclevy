@@ -927,3 +927,43 @@ func TestEnableAccountingSimulationKeepsRuntimeRole(t *testing.T) {
 		t.Fatalf("simulation role and grants = %t, %v", ok, err)
 	}
 }
+
+func TestRaceOnRowQueuesBothWriters(t *testing.T) {
+	t.Parallel()
+	st := NewRegistryAdmin(t)
+	if _, err := st.Exec(t.Context(), `CREATE TABLE public.race_probe (id text PRIMARY KEY, result text);
+		INSERT INTO public.race_probe VALUES ('probe', '')`); err != nil {
+		t.Fatal(err)
+	}
+	appendResult := func(value string) func() {
+		return func() {
+			if _, err := st.Exec(t.Context(), `UPDATE public.race_probe SET result=result || $1 WHERE id='probe'`, value); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	RaceOnRow(t, st, `SELECT id FROM public.race_probe WHERE id=$1 FOR UPDATE`, "probe",
+		appendResult("first"), appendResult("second"))
+	var result string
+	if err := st.QueryRow(t.Context(), `SELECT result FROM public.race_probe`).Scan(&result); err != nil || result != "firstsecond" {
+		t.Fatalf("queued writers = %q, err = %v", result, err)
+	}
+}
+
+func TestRaceOnRowDoesNotStartCommandsWithoutLock(t *testing.T) {
+	t.Parallel()
+	st := NewRegistry(t)
+	unexpected := func() { t.Error("command started without its predecessor waiting") }
+	err := raceOnRow(t.Context(), st, `SELECT reference FROM taxpayer WHERE reference=$1 FOR UPDATE`,
+		"missing", unexpected, unexpected)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("missing row: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = raceOnRow(ctx, st, `SELECT $1::text`, "cancel", cancel, unexpected)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled wait: %v", err)
+	}
+}

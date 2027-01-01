@@ -89,21 +89,17 @@ func ConflictFields(err error) ([]FieldError, bool) {
 	return []FieldError{{Pointer: pointer, Reason: string(info.Reason), Detail: detail}}, true
 }
 
-// WriteErrorProblem writes the problem for err. A conflict or forbidden error
-// that names its rule carries one structured issue; every other error keeps the
-// safe top-level detail for its status.
+// WriteErrorProblem writes a safe problem and identifies transactions that
+// PostgreSQL aborted. Only the caller can decide whether to retry a command.
 func WriteErrorProblem(w http.ResponseWriter, r *http.Request, err error) {
 	status := Status(err)
-	if fields, ok := ConflictFields(err); ok {
-		WriteProblem(w, r, Problem{
-			Type:     TypeBlank,
-			Title:    http.StatusText(status),
-			Status:   status,
-			Detail:   SafeDetail(status),
-			Instance: RequestID(r.Context()),
-			Errors:   fields,
-		})
-		return
+	fields, _ := ConflictFields(err)
+	if status == http.StatusServiceUnavailable && transactionAborted(err) {
+		w.Header().Set("Retry-After", "1")
+		fields = []FieldError{{
+			Pointer: "/", Reason: "transaction_retry",
+			Detail: "The transaction was rolled back. Retry the same request after the indicated delay.",
+		}}
 	}
 	WriteProblem(w, r, Problem{
 		Type:     TypeBlank,
@@ -111,7 +107,13 @@ func WriteErrorProblem(w http.ResponseWriter, r *http.Request, err error) {
 		Status:   status,
 		Detail:   SafeDetail(status),
 		Instance: RequestID(r.Context()),
+		Errors:   fields,
 	})
+}
+
+func transactionAborted(err error) bool {
+	var dbErr interface{ SQLState() string }
+	return errors.As(err, &dbErr) && (dbErr.SQLState() == "40P01" || dbErr.SQLState() == "40001")
 }
 
 // WriteProblem writes p as application/problem+json with the given status.
@@ -150,6 +152,10 @@ var ErrMultipleJSONValues = errors.New("request body must contain one JSON value
 func Status(err error) int {
 	if err == nil {
 		return http.StatusOK
+	}
+
+	if transactionAborted(err) {
+		return http.StatusServiceUnavailable
 	}
 
 	var de *domain.Error
