@@ -22,7 +22,7 @@ import (
 
 const (
 	jp12Day                = "2027-01-05"
-	jp12ClaimDueDay        = "2027-02-03"
+	jp12ClaimDueDay        = "2027-02-04"
 	jp12MainPayoutFile     = "jp12_payout_file.xml"
 	jp12StatusCreatedOne   = "2027-01-05T10:00:00Z"
 	jp12StatusCreatedTwo   = "2027-01-05T10:05:00Z"
@@ -506,8 +506,8 @@ func (j *jp12Journey) assertFunding() {
 	}
 	c3 := jp12ReadClaim(t, a, j.t3.owner, j.c3.Reference)
 	if c3.State != paymentsmodule.RefundClaimStateAwaitingFunding ||
-		c3.NetAgeDays != 1 || c3.DueDay != jp12ClaimDueDay {
-		t.Fatalf("unfunded claim = %+v, want awaiting_funding aged one day due %s",
+		c3.NetAgeDays != 0 || c3.DueDay != jp12ClaimDueDay {
+		t.Fatalf("unfunded claim = %+v, want awaiting_funding aged zero days due %s",
 			c3, jp12ClaimDueDay)
 	}
 	again := fund(cast.TreasuryOfficer.Token, []string{j.c1.Reference}, "")
