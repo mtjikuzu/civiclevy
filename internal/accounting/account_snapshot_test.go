@@ -5,13 +5,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -326,6 +329,86 @@ func TestAccountSnapshotSchedulerCatchesUpAndReturnsBoundary(t *testing.T) {
 	}
 	if err != nil || !next.Equal(wantNext) || !next.After(f.clock.Now()) {
 		t.Fatalf("repeated build = %v, %v, want %v", next, err, wantNext)
+	}
+}
+
+func startDailySnapshot(t *testing.T, f postingFixture) (*JobWorker, JobRun) {
+	t.Helper()
+	at := f.clock.Now()
+	w := jobWorker(t, f.store, at.AddDate(0, 0, 1))
+	run, err := w.Start(t.Context(), accountSnapshotsKind, localDayOf(t, f.pack, at), f.pack.Edition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, run
+}
+
+func TestAccountSnapshotFinishesDuringPeriodOpening(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	if _, err := f.post(ctx, f.entry("first")); err != nil {
+		t.Fatal(err)
+	}
+	head, err := audit.ReadChainHead(ctx, f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, run := startDailySnapshot(t, f)
+	if err := w.Run(ctx, run.Kind, run.ID, snapshotDuringPeriodOpenings(f, 1)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadJob(ctx, f.store, run.ID)
+	if err != nil || got.State != finished || got.Failed != 0 || got.Processed != 1 ||
+		got.Checkpoint != strconv.FormatInt(f.account.ID, 10) || !got.Cutoff.Equal(run.Cutoff) {
+		t.Fatalf("snapshot run = %+v, %v", got, err)
+	}
+	assertDailySnapshot(t, f, got)
+	var states string
+	err = f.store.QueryRow(ctx, `SELECT string_agg(h.next_state, ',' ORDER BY l.position)
+		FROM core.history_record h JOIN core.audit_link l ON l.source='history_record' AND l.source_id=h.id
+		WHERE h.target_kind='accounting_job' AND h.target=$1`, "accounting-job-"+strconv.FormatInt(run.ID, 10)).Scan(&states)
+	if err != nil || states != "claimed,running,finished" {
+		t.Fatalf("snapshot history = %q, %v", states, err)
+	}
+	if err := audit.VerifyChain(ctx, f.store, head); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Commit period opening's history after the final repeatable read but
+// before the snapshot's deferred audit append. Use a fresh month each time
+// so the competing job always has work to commit.
+func snapshotDuringPeriodOpenings(f postingFixture, openings int) JobItem {
+	item := accountSnapshotItem(f.pack)
+	month := 0
+	return func(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) {
+		key, err := item(ctx, tx, run)
+		if err == nil && key == "" && month < openings {
+			at := run.Cutoff.AddDate(0, month, 0)
+			_, err = OpenCurrentPeriod(ctx, f.store, f.pack, clock.NewFixedClock(at))
+			month++
+		}
+		return key, err
+	}
+}
+
+func TestAccountSnapshotFinishRetriesAreBounded(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	w, run := startDailySnapshot(t, f)
+	err := w.Run(ctx, run.Kind, run.ID, snapshotDuringPeriodOpenings(f, 5))
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "40001" {
+		t.Fatalf("persistent contention = %v", err)
+	}
+	got, err := loadJob(ctx, f.store, run.ID)
+	if err != nil || got.State != stopped || got.Failed != 1 || got.Processed != 0 {
+		t.Fatalf("stopped snapshot run = %+v, %v", got, err)
+	}
+	resumed := requireSnapshotRun(t, w, f, run.AsOf)
+	if resumed.ID != run.ID || !resumed.Cutoff.Equal(run.Cutoff) || resumed.Failed != 1 {
+		t.Fatalf("resumed snapshot run = %+v", resumed)
 	}
 }
 
