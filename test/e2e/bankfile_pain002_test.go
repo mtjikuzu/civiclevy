@@ -78,7 +78,7 @@ func writePain002Line(b *strings.Builder, pack *countrypack.Pack, line paymentFi
 	}
 	b.WriteString("<OrgnlTxRef>")
 	if line.AmountMinor != 0 {
-		b.WriteString("<Amt><InstdAmt Ccy=\"" + xmlText(pack.Currency) + "\">" +
+		b.WriteString("<Amt><InstdAmt Ccy=\"" + xmlText(pack.Payments.Payouts.FileCurrency) + "\">" +
 			bankFileAmount(pack, line.AmountMinor) + "</InstdAmt></Amt>")
 	}
 	if line.ValueOn != "" {

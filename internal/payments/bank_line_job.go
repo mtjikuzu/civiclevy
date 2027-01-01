@@ -122,14 +122,10 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 	}
 	switch result.outcome {
 	case bankReturnOutcome:
-		recalled, err := j.recallReturn(ctx, tx, cmd, account, line)
+		var err error
+		result, err = j.recallReturn(ctx, tx, cmd, account, line)
 		if err != nil {
 			return "", err
-		}
-		if !recalled {
-			if err := j.reportReturn(ctx, tx, cmd, account, line); err != nil {
-				return "", err
-			}
 		}
 	case "":
 		var err error
@@ -141,20 +137,21 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 	_, err := tx.Exec(ctx, `INSERT INTO payments.bank_line
 		(bank_account, ledger_line_id, entry_reference, value_on, amount_minor, outcome,
 		 reason, payment_reference, pack_version, job_run_id, recorded_at, report_kind,
-		 reference_text, creditor_reference)
-		VALUES ($1,$2,$3,$4::date,$5,$6,NULLIF($7,''),NULLIF($8,''),$9,$10,$11,$12,$13,$14)`,
+		 reference_text, creditor_reference, return_claim_reference)
+		VALUES ($1,$2,$3,$4::date,$5,$6,NULLIF($7,''),NULLIF($8,''),$9,$10,$11,$12,$13,$14,NULLIF($15,''))`,
 		account, line.ID, line.EntryReference, line.ValueOn, line.AmountMinor, result.outcome,
 		result.reason, result.payment, j.service.pack.Edition, run.ID, now, line.Kind,
-		line.ReferenceText, line.CreditorReference)
+		line.ReferenceText, line.CreditorReference, result.returnClaim)
 	return key, err
 }
 
 func (j *BankLineMatching) recallReturn(ctx context.Context, tx pgx.Tx,
 	cmd paymentCommand, account string, line StatementLine,
-) (bool, error) {
+) (bankLineResult, error) {
+	result := bankLineResult{outcome: bankReturnOutcome}
 	paying, _ := payoutRefundBankAccount(j.service.pack)
 	if account != paying {
-		return false, nil
+		return result, j.reportReturn(ctx, tx, cmd, account, line)
 	}
 	references := []string{
 		strings.TrimSpace(line.OriginalEntryReference),
@@ -166,16 +163,26 @@ func (j *BankLineMatching) recallReturn(ctx context.Context, tx pgx.Tx,
 		references = append(references, structured)
 	}
 	before, found, err := firstSettledRefundInstruction(ctx, tx, references)
-	if err != nil || !found {
-		return false, err
+	if err != nil {
+		return result, err
+	}
+	if !found {
+		return result, j.reportReturn(ctx, tx, cmd, account, line)
+	}
+	result.returnClaim = before.ClaimReference
+	// Accounting mirrors the full disbursement. A partial or excess debit
+	// must never reach that path or fall through to an inbound dishonour.
+	if line.AmountMinor != -before.AmountMinor {
+		result.outcome, result.reason = bankUnmatched, bankAmountDiffers
+		return result, nil
 	}
 	batch, err := loadPayoutBatch(ctx, tx, before.BatchReference, false)
 	if err != nil {
-		return false, err
+		return result, err
 	}
 	decision, err := normalizePayoutOutcome(PayoutOutcomeRecalled)
 	if err != nil {
-		return false, err
+		return result, err
 	}
 	reason := strings.TrimSpace(line.ReturnReasonCode)
 	if reason == "" {
@@ -186,7 +193,7 @@ func (j *BankLineMatching) recallReturn(ctx context.Context, tx pgx.Tx,
 		actor: cmd.actor, requestID: cmd.requestID, jobRun: cmd.jobRun, at: cmd.now,
 		writer: j.service.writer, pack: j.service.pack,
 	})
-	return err == nil, err
+	return result, err
 }
 
 func (j *BankLineMatching) reportReturn(ctx context.Context, tx pgx.Tx,

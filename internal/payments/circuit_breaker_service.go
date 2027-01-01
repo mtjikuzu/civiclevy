@@ -285,8 +285,8 @@ func (s *CircuitBreakerService) refuse(ctx context.Context, actor auth.Principal
 }
 
 // GuardPayoutBatchClaims refuses a batch preparation or release that includes
-// a system-approved claim still covered by an active pause breaker. A claim an
-// officer approved is not held.
+// a disputed refund settlement or a system-approved claim still covered by
+// an active pause breaker.
 func (s *CircuitBreakerService) GuardPayoutBatchClaims(ctx context.Context,
 	references []string,
 ) error {
@@ -309,6 +309,9 @@ type payoutBatchClaim struct {
 }
 
 func guardPayoutBatchClaims(ctx context.Context, tx pgx.Tx, references []string) error {
+	if err := guardRefundSettlements(ctx, tx, references); err != nil {
+		return err
+	}
 	breakers, err := loadOpenPauseBreakers(ctx, tx)
 	if err != nil || len(breakers) == 0 {
 		return err

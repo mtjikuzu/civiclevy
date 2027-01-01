@@ -140,7 +140,7 @@ func assertPain002Lines(t *testing.T, got []pain002StatusEntry, want []paymentFi
 		if status.EndToEndID != want[i].Reference || status.Status != pain002StatusCode(want[i].Status) ||
 			status.Reason.Code != want[i].Reason || status.Original.Date.Day != want[i].ValueOn ||
 			status.Original.Amount.Value.Value != bankFileAmount(pack, want[i].AmountMinor) ||
-			status.Original.Amount.Value.Currency != pack.Currency {
+			status.Original.Amount.Value.Currency != pack.Payments.Payouts.FileCurrency {
 			t.Fatalf("pain.002 status %d = %+v, want %+v", i, status, want[i])
 		}
 	}

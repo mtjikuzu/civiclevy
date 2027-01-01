@@ -423,6 +423,9 @@ func (s *PayoutBatchService) guardHandoff(ctx context.Context, tx pgx.Tx, row st
 	if err := payoutBatchFileValid(row); err != nil {
 		return err
 	}
+	if err := guardRefundSettlements(ctx, tx, payoutInstructionClaims(instructions)); err != nil {
+		return err
+	}
 	return guardTouristSend(ctx, tx, s.pack, instructions)
 }
 

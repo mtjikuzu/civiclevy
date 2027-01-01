@@ -93,7 +93,7 @@ func (s *PayoutStatusService) Load(ctx context.Context, actor auth.Principal,
 	}
 	in := payoutStatusLoadInput{
 		actor: actor, requestID: requestID, report: report,
-		digest: payoutStatusFileDigest(content),
+		digest: payoutStatusFileDigest(content), content: content,
 	}
 	var out PayoutStatusFile
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -115,6 +115,7 @@ type payoutStatusLoadInput struct {
 	requestID string
 	report    iso20022.StatusReport
 	digest    string
+	content   []byte
 }
 
 func (s *PayoutStatusService) loadTx(ctx context.Context, tx pgx.Tx,
@@ -140,25 +141,28 @@ func (s *PayoutStatusService) loadTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return storedPayoutStatusFile{}, err
 	}
-	applied := false
-	if !older {
-		app := statusApplication{
-			svc: s, tx: tx, in: in, batch: batch, instructions: instructions,
-			byEndToEnd: byEndToEnd, beforeBatch: beforeBatch, now: now,
-		}
-		if err := app.apply(ctx); err != nil {
-			return storedPayoutStatusFile{}, err
-		}
-		applied = app.applied
-		batch = app.batch
+	app := statusApplication{
+		svc: s, tx: tx, in: in, batch: batch, instructions: instructions,
+		byEndToEnd: byEndToEnd, beforeBatch: beforeBatch, now: now,
 	}
-	row, err := insertPayoutStatusFile(ctx, tx, storedPayoutStatusFile{
+	if err := app.inspectLines(); err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	app.applyGroup = len(app.holds) == 0 && (!older || in.report.GroupStatus == payoutStatusRejectedCode)
+	if err := app.apply(ctx); err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	row, err := insertPayoutStatusFile(ctx, tx, in.content, storedPayoutStatusFile{
 		MessageID: in.report.MessageID, OriginalMessageID: in.report.OriginalMessageID,
 		BatchReference: batch.Reference, FileSHA256: in.digest,
 		CreatedAt: in.report.CreatedAt.UTC(), LoadedAt: now,
-		LoadedBy: string(in.actor.ID), Applied: applied,
+		LoadedBy: string(in.actor.ID), Applied: app.applied,
+		GroupStatus: in.report.GroupStatus, Holds: app.holds,
 	})
 	if err != nil {
+		return storedPayoutStatusFile{}, err
+	}
+	if err := insertPayoutStatusLines(ctx, tx, row.Reference, app.lines); err != nil {
 		return storedPayoutStatusFile{}, err
 	}
 	if err := WriteHistory(ctx, tx, s.writer,
@@ -218,7 +222,7 @@ func (s *PayoutStatusService) resolveStatusBatchByEndToEnd(ctx context.Context, 
 func (s *PayoutStatusService) loadStatusBatchInstructions(ctx context.Context, tx pgx.Tx,
 	batch storedPayoutBatch, report iso20022.StatusReport,
 ) (storedPayoutBatch, []storedPayoutInstruction, map[string]int, error) {
-	instructions, err := listPayoutInstructions(ctx, tx, batch.Reference)
+	instructions, err := readPayoutInstructions(ctx, tx, batch.Reference, true)
 	if err != nil {
 		return storedPayoutBatch{}, nil, nil, err
 	}
@@ -257,6 +261,9 @@ type statusApplication struct {
 	beforeBatch  PayoutBatch
 	now          time.Time
 	applied      bool
+	applyGroup   bool
+	lines        []payoutStatusLine
+	holds        []PayoutStatusHold
 }
 
 func (a *statusApplication) apply(ctx context.Context) error {
@@ -273,23 +280,35 @@ func (a *statusApplication) apply(ctx context.Context) error {
 	if err := a.confirmReceipt(ctx); err != nil {
 		return err
 	}
-	for _, item := range a.in.report.Transactions {
-		if err := a.applyTransaction(ctx, item); err != nil {
+	// Creation time orders group acceptance only. Terminal evidence for
+	// a still-sent instruction takes effect even after a newer report.
+	for _, line := range a.lines {
+		if line.hold != "" {
+			continue
+		}
+		if err := a.applyTransaction(ctx, line.TransactionStatus); err != nil {
 			return err
 		}
 	}
-	// Process rejections first. An accepted group can contain a rejected
-	// operator instruction, which must never pay the underlying claims.
-	if a.in.report.GroupStatus == payoutStatusRejectedCode {
-		if err := a.rejectOperatorGroup(ctx); err != nil {
-			return err
-		}
-	} else if payoutStatusGroupAccepted(a.in.report.GroupStatus) {
-		if err := a.confirmAcceptedOperators(ctx); err != nil {
-			return err
-		}
+	if err := a.applyOperatorGroup(ctx); err != nil {
+		return err
 	}
 	return a.advanceBatch(ctx)
+}
+
+// Check group acceptance only after applying rejections. A held operator
+// payment must not be confirmed indirectly through the group.
+func (a *statusApplication) applyOperatorGroup(ctx context.Context) error {
+	if !a.applyGroup {
+		return nil
+	}
+	if a.in.report.GroupStatus == payoutStatusRejectedCode {
+		return a.rejectOperatorGroup(ctx)
+	}
+	if payoutStatusGroupAccepted(a.in.report.GroupStatus) {
+		return a.confirmAcceptedOperators(ctx)
+	}
+	return nil
 }
 
 // A group-only RJCT is terminal for the single operator instruction.
@@ -326,7 +345,7 @@ func (a *statusApplication) confirmAcceptedOperators(ctx context.Context) error 
 func (a *statusApplication) confirmReceipt(ctx context.Context) error {
 	report := a.in.report
 	terminal := slices.ContainsFunc(report.Transactions, func(item iso20022.TransactionStatus) bool {
-		return payoutStatusTransactionSettled(item.Status) || payoutStatusTransactionRejected(item.Status)
+		return terminalStatus(item.Status)
 	})
 	if !terminal && !payoutStatusGroupAccepted(report.GroupStatus) && report.GroupStatus != payoutStatusRejectedCode {
 		return nil
@@ -389,13 +408,6 @@ func (a *statusApplication) rejectTransaction(ctx context.Context,
 	return nil
 }
 
-func (a *statusApplication) operatorRejected(endToEndID string) bool {
-	return a.in.report.GroupStatus == payoutStatusRejectedCode ||
-		slices.ContainsFunc(a.in.report.Transactions, func(item iso20022.TransactionStatus) bool {
-			return item.EndToEndID == endToEndID && payoutStatusTransactionRejected(item.Status)
-		})
-}
-
 func (a *statusApplication) settleTransaction(ctx context.Context,
 	item iso20022.TransactionStatus,
 ) error {
@@ -409,9 +421,6 @@ func (a *statusApplication) settleTransaction(ctx context.Context,
 	}
 	switch {
 	case before.OperatorReimbursementReference != "":
-		if a.operatorRejected(before.EndToEndID) {
-			return nil
-		}
 		if _, err := confirmOperatorReimbursement(ctx, a.tx, a.svc.pack, a.svc.writer,
 			before.OperatorReimbursementReference, a.now); err != nil {
 			return err
@@ -548,7 +557,7 @@ func payoutSettledInstructionCount(instructions []storedPayoutInstruction) int {
 
 func (a *statusApplication) advanceBatch(ctx context.Context) error {
 	next := payoutBatchStatusAfter(a.batch.State,
-		payoutStatusGroupAccepted(a.in.report.GroupStatus),
+		a.applyGroup && payoutStatusGroupAccepted(a.in.report.GroupStatus),
 		payoutSettledInstructionCount(a.instructions), len(a.instructions))
 	if next == a.batch.State {
 		return nil

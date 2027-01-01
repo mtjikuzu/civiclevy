@@ -303,10 +303,11 @@ type paymentID struct {
 }
 
 type amount struct {
-	InstructedAmount instructedAmount `xml:"InstdAmt"`
+	InstructedAmount InstructedAmount `xml:"InstdAmt"`
 }
 
-type instructedAmount struct {
+// InstructedAmount preserves the decimal text and currency on a transfer.
+type InstructedAmount struct {
 	Value    string `xml:",chardata"`
 	Currency string `xml:"Ccy,attr"`
 }
@@ -349,7 +350,7 @@ func buildDocument(batch Batch, totals batchTotals) document {
 func buildTransaction(instruction Instruction) creditTransfer {
 	return creditTransfer{
 		PaymentID: paymentID{EndToEndID: instruction.EndToEndID},
-		Amount: amount{InstructedAmount: instructedAmount{
+		Amount: amount{InstructedAmount: InstructedAmount{
 			Value:    formatAmount(instruction.Amount.Minor, instruction.Amount.Scale),
 			Currency: instruction.Amount.Currency,
 		}},
@@ -367,4 +368,17 @@ func newAgent() agent {
 	return agent{FinancialInstitutionID: financialInstitutionID{
 		Other: genericID{ID: notProvidedAgent},
 	}}
+}
+
+// FileCurrency reads the single currency enforced by Write from a frozen pain.001.
+func FileCurrency(data []byte) (string, error) {
+	var doc document
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		return "", err
+	}
+	lines := doc.Initiation.PaymentInfo.Transactions
+	if len(lines) == 0 {
+		return "", ErrNoInstructions
+	}
+	return lines[0].Amount.InstructedAmount.Currency, nil
 }
