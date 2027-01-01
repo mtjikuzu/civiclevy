@@ -73,7 +73,6 @@ type jp29Journey struct {
 	seller  string
 	account string
 	claims  map[string]jp29Claim
-	batches int
 }
 
 // jp29Specs lists claims A to G, the never-checked claim H and the claim X
