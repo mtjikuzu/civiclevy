@@ -376,6 +376,35 @@ func TestCoolingActivationClosesClaimPauseAndBatchIsAccepted(t *testing.T) {
 	assertPreparedPayoutBatch(t, env, batch, payoutBatchTestClaimOne, next.Reference)
 }
 
+func TestCoolingRefusalReportsLookupFailure(t *testing.T) {
+	t.Parallel()
+	_, _, env := coolingBatchEnv(t)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	cause := domain.NewConflict(domain.ReasonPayoutAccountCoolingOff, "/claims", "cooling")
+	err := env.svc.pauseOnCoolingRefusal(cancelled, []string{payoutBatchTestClaimOne}, cause)
+	if err == nil || conflictReason(err) == domain.ReasonPayoutAccountCoolingOff {
+		t.Fatalf("lookup with a cancelled context = %v, want the lookup failure", err)
+	}
+	other := domain.NewConflict(domain.ReasonPayoutAccountUnverified, "/claims", "unverified")
+	if got := env.svc.pauseOnCoolingRefusal(cancelled, []string{payoutBatchTestClaimOne}, other); !errors.Is(got, other) {
+		t.Fatalf("other refusal = %v, want it returned unchanged", got)
+	}
+}
+
+func TestCoolingPauseCloseReportsFailure(t *testing.T) {
+	t.Parallel()
+	svc, next, _ := coolingBatchEnv(t)
+	err := svc.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		return svc.closeCoolingPauses(cancelled, tx, next.Reference, JobRun{ID: 1}, svc.clock.Now())
+	})
+	if err == nil {
+		t.Fatal("closing cooling pauses with a cancelled context returned nil")
+	}
+}
+
 func TestCoolingRefusalReportsPauseFailure(t *testing.T) {
 	t.Parallel()
 	_, _, env := coolingBatchEnv(t)
