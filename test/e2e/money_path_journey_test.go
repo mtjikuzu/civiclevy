@@ -115,6 +115,7 @@ func TestMoneyPathJourneyFilePayDeregisterFinalReturn(t *testing.T) {
 	if account := mpAccount(t, a, taxpayerRef, vat.Reference); account.NotYetDue != epTaxAmount {
 		t.Fatalf("balance after the final return = %+v, want %s posted and not yet due", account, epTaxAmount)
 	}
+	a.finishDelivery(t)
 }
 
 // mpRefundOutcome reads what the ledger sent back to Payments for a refund as
@@ -218,6 +219,7 @@ func TestMoneyPathJourneyRefundHoldReleaseReservePay(t *testing.T) {
 	if requests, tasks := epRefundRequests(t, a), epRefundTasks(t, a); requests != 0 || tasks != 0 {
 		t.Fatalf("refund requests = %d, refund tasks = %d, want none", requests, tasks)
 	}
+	a.finishDelivery(t)
 }
 
 // mpLedgerEntries reads the real ledger's assessment movements for a return in

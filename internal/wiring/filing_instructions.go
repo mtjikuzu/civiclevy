@@ -81,13 +81,13 @@ func (b *filingInstructionBridge) QueueRestoreInstruction(ctx context.Context, t
 	return b.queue.QueueRestoreInstruction(ctx, tx, instruction)
 }
 
-func (b *filingInstructionBridge) ReceiveRestoreInstruction(reference string,
+func (b *filingInstructionBridge) ReceiveRestoreInstruction(ctx context.Context, reference string,
 	instruction registration.FilingRestoreInstruction,
-) {
+) error {
 	if b.comparison == nil || len(instruction.Targets) == 0 {
-		return
+		return nil
 	}
-	_ = b.deliver(context.Background(), filing.EventTypeRestore, reference,
+	return b.deliver(ctx, filing.EventTypeRestore, reference,
 		instruction.Targets[0].Registration, instruction.CreatedAt, instruction)
 }
 

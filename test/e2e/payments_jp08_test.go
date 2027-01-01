@@ -113,19 +113,7 @@ func jp8Start(t *testing.T) *jp8Fixture {
 
 func (c *jp8Fixture) drain(t *testing.T) {
 	t.Helper()
-	for range 40 {
-		result, err := c.a.services.DispatchPass(t.Context())
-		if err != nil {
-			t.Fatalf("delivery pass: %v", err)
-		}
-		if result.Failed != 0 || result.DeadLettered != 0 {
-			t.Fatalf("delivery result = %+v", result)
-		}
-		if result.Acknowledged == 0 {
-			return
-		}
-	}
-	t.Fatal("delivery did not become quiet")
+	c.a.drainDelivery(t, 40)
 }
 
 func (c *jp8Fixture) post(t *testing.T, token, path, body, key string) httpResult {

@@ -62,4 +62,5 @@ func TestClosureCreditRechecksPayoutDuringReplacement(t *testing.T) {
 	if _, routed := gate.Detail[a1sRoute]; routed {
 		t.Fatalf("refund routed during cooling: %+v", gate)
 	}
+	a.finishDelivery(t)
 }

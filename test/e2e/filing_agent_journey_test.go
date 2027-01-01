@@ -678,4 +678,5 @@ func TestFilingJ09AgentBulkFilingThroughHTTP(t *testing.T) {
 	j9AssertBatchPostings(t, a, clients, t2Return, t3Return, postingsBefore)
 	j9AssertOversizedBatchRefused(t, a, clients)
 	j9AssertMalformedBatchOutcomes(t, a, clk, clients)
+	a.finishDelivery(t)
 }

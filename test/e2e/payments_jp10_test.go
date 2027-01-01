@@ -838,24 +838,9 @@ func (j *jp10Journey) setOffNotice(reference string) paymentsmodule.RefundSetOff
 	return notice
 }
 
-// drainDelivery steps production delivery until quiet. Transient retries from
-// unrelated registration projections may be scheduled for a later minute.
 func (j *jp10Journey) drainDelivery() {
-	t := j.t
-	t.Helper()
-	for range 20 {
-		result, err := j.a.services.DispatchPass(t.Context())
-		if err != nil {
-			t.Fatalf("payments delivery pass: %v", err)
-		}
-		if result.DeadLettered != 0 {
-			t.Fatalf("payments delivery dead-lettered %d events", result.DeadLettered)
-		}
-		if result.Acknowledged == 0 {
-			return
-		}
-	}
-	t.Fatal("payments delivery did not become quiet")
+	j.t.Helper()
+	j.a.drainDelivery(j.t, 20)
 }
 
 func (j *jp10Journey) redeliverRefundReady(reference string) {

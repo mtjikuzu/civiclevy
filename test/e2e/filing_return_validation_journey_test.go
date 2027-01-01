@@ -93,6 +93,7 @@ func TestFilingJ02ValidationThroughHTTP(t *testing.T) {
 		validationPath, testTokenApplicant2, "")
 	journeyProblem(t, "another taxpayer validates draft", refused, http.StatusNotFound)
 	f1iAssertDraftUnchanged(t, a, returnPath, draftBody, returnsBefore, draftsBefore)
+	a.finishDelivery(t)
 }
 
 func readDraftResponse(t *testing.T, a *app, returnPath string) httpResult {

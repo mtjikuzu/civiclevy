@@ -371,6 +371,23 @@ func j10bAssertRestored(t *testing.T, before, restored map[string]j10bObligation
 // restoration events.
 func TestFilingJ10bDeregistrationAndReversalThroughHTTP(t *testing.T) {
 	t.Parallel()
+	a, registration, before, cancelled := j10bWithdrawClosure(t)
+	a.dispatchPass(t)
+	j10bAssertRestored(t, before, j10bReadObligations(t, a, registration))
+	j10bAssertComparisons(t, a)
+
+	restored := j10bEventCount(t, a, "io.civiclevy.filing.obligation_restored", "restoration")
+	if restored != cancelled || restored == 0 {
+		t.Fatalf("restored events = %d, want cancelled periods %d", restored, cancelled)
+	}
+	if got := j10bEventCount(t, a, "io.civiclevy.filing.obligation_due_date_changed", "restoration"); got != 1 {
+		t.Fatalf("restoration due date events = %d, want 1", got)
+	}
+	a.finishDelivery(t)
+}
+
+func j10bWithdrawClosure(t *testing.T) (*app, string, map[string]j10bObligation, int64) {
+	t.Helper()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj10b").url)
 	fx := registerTaxpayerWithVAT(t, a, registrationSetup{})
 	verifyClosurePayout(t, a, fx.Application.TaxpayerRef)
@@ -398,15 +415,36 @@ func TestFilingJ10bDeregistrationAndReversalThroughHTTP(t *testing.T) {
 			"revision": 1, "reason": "continuing",
 		}))
 	journeyStatus(t, "withdraw J10b deregistration", withdrawn, http.StatusOK)
-	a.dispatchPass(t)
-	j10bAssertRestored(t, before, j10bReadObligations(t, a, fx.VAT.Reference))
-	j10bAssertComparisons(t, a)
+	return a, fx.VAT.Reference, before, cancelled
+}
 
-	restored := j10bEventCount(t, a, "io.civiclevy.filing.obligation_restored", "restoration")
-	if restored != cancelled || restored == 0 {
-		t.Fatalf("restored events = %d, want cancelled periods %d", restored, cancelled)
+func TestFilingRestoreComparisonRecoversAfterWithdrawal(t *testing.T) {
+	t.Parallel()
+	a, registration, before, _ := j10bWithdrawClosure(t)
+	ref := readJSONString(t, a.store, `SELECT reference FROM deregistration_filing_instruction
+		WHERE instruction='restore' AND delivered_at IS NULL`)
+	execAsOwner(t, a, `ALTER TABLE filing.derivation_comparison ADD CONSTRAINT reject_restore CHECK (instruction_kind <> 'restore')`)
+	result, err := a.services.DispatchPass(t.Context())
+	execAsOwner(t, a, `ALTER TABLE filing.derivation_comparison DROP CONSTRAINT reject_restore`)
+	if err == nil || !strings.Contains(err.Error(), "reject_restore") || !strings.Contains(err.Error(), ref) ||
+		result.Failed != 0 || result.DeadLettered != 0 {
+		t.Fatalf("expected only comparison write for %s to fail, got %+v, %v", ref, result, err)
 	}
-	if got := j10bEventCount(t, a, "io.civiclevy.filing.obligation_due_date_changed", "restoration"); got != 1 {
-		t.Fatalf("restoration due date events = %d, want 1", got)
+	j10bAssertRestored(t, before, j10bReadObligations(t, a, registration))
+	const pending = `SELECT count(*) FROM deregistration_filing_instruction WHERE reference=$1 AND delivered_at IS NULL`
+	if readJSONCount(t, a.store, pending, ref) != 1 || readJSONCount(t, a.filingStore, `SELECT count(*) FROM derivation_comparison WHERE instruction_kind='restore'`) != 0 {
+		t.Fatalf("restore %s must remain pending without a comparison", ref)
+	}
+	a.dispatchPass(t)
+	j10bAssertComparisons(t, a)
+	if readJSONCount(t, a.store, pending, ref) != 0 {
+		t.Fatalf("restore %s still pending after recovery", ref)
+	}
+	// Replay the same reference as if the acknowledgement had been lost.
+	execAsOwner(t, a, `UPDATE registry.deregistration_filing_instruction SET delivered_at=NULL WHERE reference=$1`, ref)
+	a.dispatchPass(t)
+	if readJSONCount(t, a.filingStore, `SELECT count(*) FROM derivation_comparison
+		WHERE instruction_kind='restore' AND instruction_reference=$1 AND source_event=$1`, ref) != 1 {
+		t.Fatalf("want one comparison with original restore reference %s", ref)
 	}
 }

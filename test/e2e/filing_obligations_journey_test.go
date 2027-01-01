@@ -94,6 +94,7 @@ func TestFilingJ01ObligationsFromVATRegistrationThroughHTTP(t *testing.T) {
 	vatFilter := journeyCall(t, a, "filter VAT obligations", http.MethodGet,
 		registrationPath+"?tax_type=vat", testTokenApplicant1, "")
 	assertObligationPage(t, vatFilter, 12)
+	a.finishDelivery(t)
 }
 
 func assertObligationPage(t *testing.T, resp httpResult, want int) {
@@ -207,6 +208,7 @@ func TestFilingJ22HolidayCalendarChangeThroughHTTP(t *testing.T) {
 		t.Fatalf("repeat daily work changed snapshot: before=%+v after=%+v", snapshot, after)
 	}
 	assertJ22DueDateChangedEvents(t, restarted, vat.Reference, january.Reference)
+	restarted.finishDelivery(t)
 }
 
 func readJ22Obligation(t *testing.T, a *app, path, periodStart string) filing.ObligationView {

@@ -125,6 +125,7 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 	}
 	filingAssertJ02Rows(t, a, opened.Reference, version)
 	filingAssertJ02ReceiptNotice(t, a, opened.Reference, version, obligation)
+	a.finishDelivery(t)
 }
 
 func filingAssertJ02ReceiptNotice(t *testing.T, a *app, ref string,
@@ -618,4 +619,5 @@ func TestFilingJ03DeadlineSecondByLocalDateThroughHTTP(t *testing.T) {
 		filing.EventType(filing.ActionReturnAssessed)); got != 2 {
 		t.Fatalf("return_assessed events = %d, want 2", got)
 	}
+	a.finishDelivery(t)
 }

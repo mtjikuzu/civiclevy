@@ -46,7 +46,7 @@ func (s *Service) DispatchDeregistrationFiling(ctx context.Context) error {
 // deregistrationFilingDelivery receives decoded instructions delivered from
 // the registry's deregistration filing queue.
 type deregistrationFilingDelivery interface {
-	ReceiveRestoreInstruction(reference string, instruction FilingRestoreInstruction)
+	ReceiveRestoreInstruction(ctx context.Context, reference string, instruction FilingRestoreInstruction) error
 	ReceiveFinalPeriodInstruction(ctx context.Context, reference string,
 		instruction FilingFinalPeriodInstruction, prepare func(context.Context, FilingFinalPeriodInstruction) error) error
 }
@@ -58,8 +58,7 @@ func (s *Service) receiveFiling(ctx context.Context, a deregistrationFilingDeliv
 		if err := restore.decode(ref, payload); err != nil {
 			return err
 		}
-		a.ReceiveRestoreInstruction(ref, restore)
-		return nil
+		return a.ReceiveRestoreInstruction(ctx, ref, restore)
 	case FilingInstructionTruncate:
 		var final FilingFinalPeriodInstruction
 		if err := final.decode(ref, payload); err != nil {

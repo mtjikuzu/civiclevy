@@ -27,4 +27,5 @@ func TestJL35ConsolidatedBalanceAfterActivation(t *testing.T) {
 	if len(posted.Accounts) != 1 || posted.Accounts[0].Revision != 1 || posted.Balance != "123.45" || posted.CollectableArrears != posted.Balance {
 		t.Fatalf("posted balance = %+v", posted)
 	}
+	a.finishDelivery(t)
 }

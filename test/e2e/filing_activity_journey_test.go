@@ -88,4 +88,5 @@ func TestFilingF2qAcceptedFilingCountsAsRegistryActivityThroughHTTP(t *testing.T
 		idleRef); got != 1 {
 		t.Fatalf("idle taxpayer dormancy history rows = %d, want 1", got)
 	}
+	a.finishDelivery(t)
 }

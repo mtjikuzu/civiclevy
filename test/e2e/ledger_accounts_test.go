@@ -51,6 +51,7 @@ func TestJL2TaxpayerAccountReads(t *testing.T) {
 		 AND actor='principal-accounting-a' AND office='A' AND action=$2 AND request_id=$3`, ref, audit.ActionProtectedRead, officer.Header.Get("X-Request-ID")); count != 1 {
 		t.Fatalf("protected account reads = %d", count)
 	}
+	a.finishDelivery(t)
 }
 
 func postReturnForAccountRead(t *testing.T, a *app, fx approvedTaxpayer) string {

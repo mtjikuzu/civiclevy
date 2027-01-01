@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
-	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
@@ -78,8 +77,8 @@ type a1tAssessment struct {
 	Registration, Taxpayer, TaxType, ReturnType, ReturnRef, Amount, DueDay string
 }
 
-// a1tPostFilingAssessment delivers a Filing liability handoff for one tax type
-// through the real Accounting receiver and returns the entry business reference.
+// Apply a synthetic assessment through Accounting intake. There is no Filing
+// return for this fixture and therefore no handoff to receive a reply.
 func a1tPostFilingAssessment(t *testing.T, a *app, in a1tAssessment) string {
 	t.Helper()
 	now := a.clock.Now().UTC()
@@ -107,28 +106,7 @@ func a1tPostFilingAssessment(t *testing.T, a *app, in a1tAssessment) string {
 	if err != nil {
 		t.Fatalf("build liability handoff: %v", err)
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatalf("encode liability handoff: %v", err)
-	}
-	service, err := accounting.NewService(
-		func(kind string) bool { return kind == "assessment" },
-		accounting.AssessmentHandler(a.pack, a.clock))
-	if err != nil {
-		t.Fatalf("build Accounting service: %v", err)
-	}
-	receiver := accounting.HandoffReceiver{
-		Store: a.accountingStore, Service: service,
-		Intake: accounting.HandoffIntake{Pack: a.pack, Clock: a.clock},
-	}
-	event := delivery.Event{
-		Source: filing.Source,
-		Type:   filing.EventType(filing.ActionLiabilityHandoffRequested),
-		Data:   raw,
-	}
-	if err := receiver.SendEvent(t.Context(), "accounting", event); err != nil {
-		t.Fatalf("deliver Filing assessment: %v", err)
-	}
+	a1sApplyHandoff(t, a, payload)
 	return payload.Entries[0].BusinessReference
 }
 
@@ -211,6 +189,7 @@ func TestA1tDeregistrationDebitOnOneOfTwoTaxTypes(t *testing.T) {
 		got[0] != registration.SuspensionCheckBalances+":"+registration.DeregistrationReasonDebitAboveTolerance {
 		t.Fatalf("blocking reasons = %v", got)
 	}
+	a.finishDelivery(t)
 }
 
 // TestA1tDeregistrationPassesExplicitZerosAndLatePosting proves that every
@@ -258,6 +237,7 @@ func TestA1tDeregistrationPassesExplicitZerosAndLatePosting(t *testing.T) {
 	if balance.Kind != registration.BalanceKindDebit || balance.Debit != "50.00" || balance.Amount != "50.00" {
 		t.Fatalf("late assessment balance = %+v, want debit 50.00", balance)
 	}
+	a.finishDelivery(t)
 }
 
 // TestA1tDeregistrationDoesNotPassOnMissingAccount proves a deregistration with
@@ -287,6 +267,7 @@ func TestA1tDeregistrationDoesNotPassOnMissingAccount(t *testing.T) {
 		got[0] != registration.SuspensionCheckBalances+":"+registration.ErrBalanceUnavailable.Error() {
 		t.Fatalf("blocking reasons = %v", got)
 	}
+	a.finishDelivery(t)
 }
 
 // TestA1tSuccessionReadsPredecessorAtItsCutoff proves the succession reads the
@@ -356,4 +337,5 @@ func TestA1tSuccessionReadsPredecessorAtItsCutoff(t *testing.T) {
 	if err != nil || afterCutoff.Kind != registration.BalanceKindDebit || afterCutoff.Amount != "40.00" {
 		t.Fatalf("balance after the late posting = %+v, %v; want debit 40.00", afterCutoff, err)
 	}
+	a.finishDelivery(t)
 }

@@ -74,6 +74,7 @@ func TestJL30ProjectionReconciliation(t *testing.T) {
 	if len(problem.Errors) != 1 || problem.Errors[0].Reason != "balance_incomplete" {
 		t.Fatalf("incomplete balance problem = %+v", problem)
 	}
+	a.finishDelivery(t)
 }
 
 func latestReconciliationRun(t *testing.T, a *app) int64 {

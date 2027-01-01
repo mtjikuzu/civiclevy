@@ -233,6 +233,7 @@ func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
 	exhausted := filingJ40ReadBatch(t, a, "read exhausted batch", target)
 	filingJ40AssertPending(t, "exhausted batch", exhausted, 8)
 	filingJ40AssertWorkList(t, a, target)
+	a.finishDelivery(t)
 }
 
 const (
@@ -415,6 +416,7 @@ func TestFilingJ14PaperPathThroughHTTP(t *testing.T) {
 			ref := j14CapturedReturn(t, a, doc.Reference)
 			j14Post(t, a, ref, tc.stamp)
 			j14CheckDraft(t, a, ref, draft)
+			a.finishDelivery(t)
 		})
 	}
 }

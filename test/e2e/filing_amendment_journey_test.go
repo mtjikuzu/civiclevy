@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 )
@@ -128,12 +129,12 @@ func TestFilingJ19AmendmentWaitsForPriorThroughHTTP(t *testing.T) {
 	versionTwo := filingJ19SubmitVersion(t, a, ref, "j19-v2", http.StatusCreated)
 	filingJ19AssertWaiting(t, a, ref, versionTwo)
 	filingJ19AssertThirdRefused(t, a, ref)
-	filingJ19AssertNothingReceived(t, a, clk, ref)
+	retry := filingJ19AssertNothingReceived(t, a, clk, ref)
 
 	if err := os.Remove(filepath.Join(dir, "unavailable")); err != nil {
 		t.Fatalf("remove unavailable fixture: %v", err)
 	}
-	clk.atLocal("2027-01-05", "10:02:00")
+	a.clock.Set(retry)
 	filingJ19RecoverAndPost(t, a, ref)
 	filingJ19AssertJournal(t, a, ref)
 	filingJ19AssertNotices(t, a, ref)
@@ -197,10 +198,10 @@ func filingJ19AssertThirdRefused(t *testing.T, a *app, ref string) {
 	}
 }
 
-func filingJ19AssertNothingReceived(t *testing.T, a *app, clk *filingClock, ref string) {
+func filingJ19AssertNothingReceived(t *testing.T, a *app, clk *filingClock, ref string) time.Time {
 	t.Helper()
 	clk.atLocal("2027-01-05", "10:00:00")
-	a.dispatchWhileAccountingUnavailable(t)
+	retry := a.dispatchWhileAccountingUnavailable(t)
 	if got := readJSONCount(t, a.accountingStore, `SELECT count(*) FROM accounting.journal`); got != 0 {
 		t.Fatalf("Accounting journal rows while unavailable = %d, want 0", got)
 	}
@@ -219,6 +220,7 @@ func filingJ19AssertNothingReceived(t *testing.T, a *app, clk *filingClock, ref 
 		`SELECT count(*) FROM owner_notice WHERE family = 'filing_assessment_notice'`); got != 0 {
 		t.Fatalf("assessment owner notices before acknowledgement = %d, want 0", got)
 	}
+	return retry
 }
 
 func filingJ19RecoverAndPost(t *testing.T, a *app, ref string) {

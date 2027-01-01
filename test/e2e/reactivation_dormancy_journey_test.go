@@ -764,6 +764,7 @@ func TestReactivateSuspendedCompanyJourneyThroughProductionRoutes(t *testing.T) 
 	}
 	runLifecycleSteps(t, steps, j.snapshot)
 	j.assertFinalRows(t)
+	a.finishDelivery(t)
 }
 
 func lifecycleDormancyStatus(t *testing.T, a *app, tin, token string) lifecycleStatusView {
@@ -1186,4 +1187,5 @@ func TestDormancyAndReturnJourneyThroughProductionRoutes(t *testing.T) {
 	}
 	runLifecycleSteps(t, steps, j.snapshot)
 	j.assertFinalRows(t)
+	a.finishDelivery(t)
 }

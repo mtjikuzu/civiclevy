@@ -230,7 +230,7 @@ func a1sHandoffService(t *testing.T, a *app) *accounting.Service {
 	return svc
 }
 
-func a1sApplyHandoff(t *testing.T, a *app, payload acctest.Payload) {
+func a1sApplyHandoff(t *testing.T, a *app, payload any) {
 	t.Helper()
 	raw := []byte(journeyBody(t, "handoff", payload))
 	intake := accounting.HandoffIntake{Pack: a.pack, Clock: a.clock}
@@ -265,21 +265,9 @@ func a1sReserveCredit(t *testing.T, a *app, accountRef string, minor int64) {
 	}
 }
 
-func a1sOwnerExec(t *testing.T, a *app, query string, args ...any) {
-	t.Helper()
-	conn, err := pgx.Connect(t.Context(), a.dbURL)
-	if err != nil {
-		t.Fatalf("connect as owner: %v", err)
-	}
-	defer func() { _ = conn.Close(context.Background()) }()
-	if _, err := conn.Exec(t.Context(), query, args...); err != nil {
-		t.Fatalf("owner statement: %v", err)
-	}
-}
-
 func a1sRemoveAccount(t *testing.T, a *app, registration string) {
 	t.Helper()
-	a1sOwnerExec(t, a, `DELETE FROM accounting.taxpayer_account WHERE registration_reference = $1`, registration)
+	execAsOwner(t, a, `DELETE FROM accounting.taxpayer_account WHERE registration_reference = $1`, registration)
 }
 
 func a1sMarkImportUnfinished(t *testing.T, a *app) {
@@ -470,6 +458,7 @@ func TestA1sSuspensionClearanceReadsLedger(t *testing.T) {
 
 	a1sMarkImportUnfinished(t, a)
 	a1sAssertGateFailure(t, a, incompleteCase, a1sRecordGate(t, a, incompleteCase, a1sBalancesGate), a1sBalancesIncomplete)
+	a.finishDelivery(t)
 }
 
 type a1sTransferWarning struct {
@@ -595,6 +584,7 @@ func TestA1sOfficeTransferReadsLedger(t *testing.T) {
 	a1sRemoveAccount(t, a, unavailable.reference)
 	handed := a1sApproveTransfer(t, a, a1sOpenRelocation(t, a, party))
 	a1sAssertTransferWarnings(t, handed, debitBalance)
+	a.finishDelivery(t)
 }
 
 func TestA1sOfficeTransferIncompleteLedger(t *testing.T) {
@@ -609,6 +599,7 @@ func TestA1sOfficeTransferIncompleteLedger(t *testing.T) {
 	if !ok || !warning.Unavailable || warning.Amount != "" {
 		t.Fatalf("incomplete ledger handover warnings = %+v, want unavailable balance warning", handed.Warnings)
 	}
+	a.finishDelivery(t)
 }
 
 func a1sAssertBeforeMidnight(t *testing.T, a *app, caseRef string, at time.Time) {
@@ -679,4 +670,5 @@ func TestA1sBalanceFreshnessAcrossUTCMidnight(t *testing.T) {
 	if !ok || warning.Unavailable || warning.BalanceKind != a1sKindDebit || warning.Amount != a1sDebitAmount {
 		t.Fatalf("00:01 transfer warnings = %+v, want fresh debit", afterTransfer.Warnings)
 	}
+	a.finishDelivery(t)
 }

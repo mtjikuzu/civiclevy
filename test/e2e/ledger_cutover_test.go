@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
@@ -42,10 +43,10 @@ func TestJL61AccountingCutover(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "unavailable"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	jl61Pending(t, a, inFlight, 1)
+	retry := jl61Pending(t, a, inFlight, 1)
 	a1xAssertRefusedView(t, a1xReadHandoff(t, a, refused), "account_closed", 0, 2,
 		a1xFilingHandoffPayload(t, a, refused).FiledAt)
-	a.stop(t)
+	a.stopForRestart(t)
 
 	// Startup runs the final import before the first real delivery pass.
 	realEnv := map[string]string{wiring.AccountingModeEnv: string(wiring.AccountingModeReal)}
@@ -56,23 +57,23 @@ func TestJL61AccountingCutover(t *testing.T) {
 		return running
 	}
 	a = startReal()
-	a.stop(t)
+	a.stopForRestart(t)
 
 	// The pre-retirement start guard still allows the double to take the next retry.
 	a, err := jl61StartSimulation(t, db.url, simulation, clock)
 	if err != nil {
 		t.Fatalf("rollback after replay alone: %v", err)
 	}
-	clock.Set(clock.Now().Add(delivery.DefaultConfig().RetryDelay(1)))
-	jl61Pending(t, a, inFlight, 2)
-	a.stop(t)
+	clock.Set(retry)
+	retry = jl61Pending(t, a, inFlight, 2)
+	a.stopForRestart(t)
 
 	a = startReal()
-	clock.Set(clock.Now().Add(delivery.DefaultConfig().RetryDelay(2)))
+	clock.Set(retry)
 	a.dispatchPass(t)
 	a.dispatchPass(t)
 	posted := jl61Posted(t, a, inFlight)
-	a.stop(t)
+	a.stopForRestart(t)
 
 	if _, err := jl61StartSimulation(t, db.url, simulation, clock); !errors.Is(err, accounting.ErrAccountingModeRegression) {
 		t.Fatalf("rollback after first real reply = %v, want accounting_mode_regression", err)
@@ -99,6 +100,7 @@ func TestJL61AccountingCutover(t *testing.T) {
 	) duplicates`); n != 0 {
 		t.Fatalf("duplicate business references = %d", n)
 	}
+	a.finishDelivery(t)
 }
 
 func jl61File(t *testing.T, a *app, registration, day string) string {
@@ -110,9 +112,9 @@ func jl61File(t *testing.T, a *app, registration, day string) string {
 	return a1xHandoffRef(t, a, draft.Reference, filing.HandoffCauseFirstPosting, 1)
 }
 
-func jl61Pending(t *testing.T, a *app, ref string, attempt int64) {
+func jl61Pending(t *testing.T, a *app, ref string, attempt int64) time.Time {
 	t.Helper()
-	a.dispatchWhileAccountingUnavailable(t)
+	retry := a.dispatchWhileAccountingUnavailable(t)
 	if h := a1xReadHandoff(t, a, ref); h.State != filing.HandoffStateRequested || h.JournalReference != "" {
 		t.Fatalf("in-flight handoff = %+v", h)
 	}
@@ -121,6 +123,10 @@ func jl61Pending(t *testing.T, a *app, ref string, attempt int64) {
 		WHERE event_id=$1 AND destination='accounting' AND state='pending'`, event.ID); n != attempt {
 		t.Fatalf("pending attempts = %d, want %d", n, attempt)
 	}
+	if want := a.clock.Now().Add(delivery.DefaultConfig().RetryDelay(int(attempt))); !retry.Equal(want) {
+		t.Fatalf("handoff retry at %v, want %v", retry, want)
+	}
+	return retry
 }
 
 func jl61StartSimulation(t *testing.T, url string, env map[string]string, clock *mutableClock) (*app, error) {

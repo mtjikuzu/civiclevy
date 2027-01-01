@@ -124,6 +124,7 @@ func TestJP12FundSignSettlePayoutFile(t *testing.T) {
 	j.assertReadbackOpensOneClaim()
 	j.assertNotYetDueStopsClosure()
 	j.assertLedgerAndPayables()
+	j.a.finishDelivery(t)
 }
 
 func jp12StartApp(t *testing.T) (*app, string, string) {

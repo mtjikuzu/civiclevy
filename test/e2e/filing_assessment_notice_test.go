@@ -63,7 +63,7 @@ func TestF1wAssessmentNoticeWaitsForAcknowledgementThroughHTTP(t *testing.T) {
 
 	a.dispatchWhileAccountingUnavailable(t)
 	clk.atLocal("2027-01-05", "10:00:00")
-	a.dispatchWhileAccountingUnavailable(t)
+	retry := a.dispatchWhileAccountingUnavailable(t)
 	filingF1wAssertNoNotice(t, a, opened.Reference)
 	stillHandedOver := journeyDecodeResponse[filing.ReturnVersionView](t, "read version after an hour",
 		a.filingSubmitCall(t, "read version after an hour", http.MethodGet,
@@ -76,7 +76,7 @@ func TestF1wAssessmentNoticeWaitsForAcknowledgementThroughHTTP(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "unavailable")); err != nil {
 		t.Fatalf("remove unavailable fixture: %v", err)
 	}
-	clk.atLocal("2027-01-05", "10:02:00")
+	a.clock.Set(retry)
 	a.dispatchPass(t)
 	a.dispatchPass(t)
 	a.dispatchPass(t)

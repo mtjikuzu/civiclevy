@@ -34,14 +34,16 @@ func (q *bridgeQueue) QueueRestoreInstruction(context.Context, pgx.Tx, registrat
 }
 
 type bridgeSink struct {
+	ctx    context.Context
 	events []filing.Event
 	err    error
 }
 
-func (s *bridgeSink) Receive(_ context.Context, destination string, event filing.Event) error {
+func (s *bridgeSink) Receive(ctx context.Context, destination string, event filing.Event) error {
 	if destination != filing.Destination {
 		return errors.New("unexpected destination")
 	}
+	s.ctx = ctx
 	s.events = append(s.events, event)
 	return s.err
 }
@@ -66,9 +68,11 @@ func TestFilingInstructionBridgeForwardsDeliveredInstructions(t *testing.T) {
 	if err := bridge.QueueRestoreInstruction(t.Context(), nil, registration.FilingRestoreInstruction{}); err != nil {
 		t.Fatalf("QueueRestoreInstruction: %v", err)
 	}
-	bridge.ReceiveRestoreInstruction("restore-ref", registration.FilingRestoreInstruction{
+	if err := bridge.ReceiveRestoreInstruction(t.Context(), "restore-ref", registration.FilingRestoreInstruction{
 		Reference: "restore-ref", Targets: []registration.FilingRestoreTarget{{Registration: "typereg-1"}},
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	prepared := false
 	if err := bridge.ReceiveFinalPeriodInstruction(t.Context(), "truncate-ref", final,
 		func(context.Context, registration.FilingFinalPeriodInstruction) error {
@@ -117,9 +121,15 @@ func TestFilingInstructionBridgePropagatesErrorsAndSkipsEmptyTargets(t *testing.
 		func(context.Context, registration.FilingFinalPeriodInstruction) error { return prepareErr }); !errors.Is(err, prepareErr) {
 		t.Fatalf("ReceiveFinalPeriodInstruction prepare error = %v, want prepare error", err)
 	}
-	bridge.ReceiveRestoreInstruction("restore-ref", registration.FilingRestoreInstruction{})
+	if err := bridge.ReceiveRestoreInstruction(t.Context(), "restore-ref", registration.FilingRestoreInstruction{}); err != nil {
+		t.Fatal(err)
+	}
 	if len(sink.events) != 0 {
 		t.Fatalf("forwarded events for empty restore targets = %d, want 0", len(sink.events))
+	}
+	restore := registration.FilingRestoreInstruction{Targets: []registration.FilingRestoreTarget{{Registration: "typereg-1"}}}
+	if err := bridge.ReceiveRestoreInstruction(t.Context(), "restore-ref", restore); !errors.Is(err, sinkErr) || sink.ctx != t.Context() {
+		t.Fatalf("restore sink error = %v, want sink error with caller context", err)
 	}
 	queue.pauseErr, queue.finalErr, queue.restoreErr = nil, nil, nil
 	if err := bridge.ReceiveFinalPeriodInstruction(t.Context(), "truncate-ref",
@@ -138,9 +148,11 @@ func TestFilingInstructionBridgePropagatesErrorsAndSkipsEmptyTargets(t *testing.
 		registration.FilingFinalPeriodInstruction{}, nil); err != nil {
 		t.Fatalf("ReceiveFinalPeriodInstruction without sink or prepare: %v", err)
 	}
-	noSink.ReceiveRestoreInstruction("restore-ref", registration.FilingRestoreInstruction{
+	if err := noSink.ReceiveRestoreInstruction(t.Context(), "restore-ref", registration.FilingRestoreInstruction{
 		Targets: []registration.FilingRestoreTarget{{Registration: "typereg-1"}},
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRegistryFilingInstructionsStoreDelegatesWithTransactions(t *testing.T) {

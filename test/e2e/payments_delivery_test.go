@@ -61,19 +61,7 @@ func stepPaymentsDelivery(t *testing.T, a *app) {
 
 func drainPaymentsDelivery(t *testing.T, a *app) {
 	t.Helper()
-	for range 20 {
-		result, err := a.services.DispatchPass(t.Context())
-		if err != nil {
-			t.Fatalf("payment delivery pass: %v", err)
-		}
-		if result.Failed != 0 || result.DeadLettered != 0 {
-			t.Fatalf("payment delivery result = %+v", result)
-		}
-		if result.Acknowledged == 0 {
-			return
-		}
-	}
-	t.Fatal("payment delivery did not become quiet")
+	a.drainDelivery(t, 20)
 }
 
 // redeliverOutboxEvent marks one acknowledged delivery pending again so the

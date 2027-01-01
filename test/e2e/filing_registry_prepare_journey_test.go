@@ -138,6 +138,7 @@ func TestFilingF2pPrepareReturnsExtendsThroughRegistryThroughHTTP(t *testing.T) 
 	if got := f2pE2EPrepareSnapshot(t, a); got != afterFirst {
 		t.Fatalf("second prepare changed obligations: got=%+v want=%+v", got, afterFirst)
 	}
+	a.finishDelivery(t)
 }
 
 // TestFilingF2pStaleViewRefusesRegistryPrepareThroughHTTP proves a stale Filing
@@ -183,4 +184,5 @@ func TestFilingF2pStaleViewRefusesRegistryPrepareThroughHTTP(t *testing.T) {
 		`SELECT count(*) FROM type_registration_status_request`); got != beforeRequests {
 		t.Fatalf("stale refusal created a status request: got=%d want=%d", got, beforeRequests)
 	}
+	a.finishDelivery(t)
 }

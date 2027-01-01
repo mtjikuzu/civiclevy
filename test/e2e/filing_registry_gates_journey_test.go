@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
@@ -128,7 +129,7 @@ func j20WriteAccountingUnavailable(t *testing.T, dir string, unavailable bool) {
 	}
 }
 
-func j20SubmitWhileUnavailable(t *testing.T, a *app, dir, obligation string) string {
+func j20SubmitWhileUnavailable(t *testing.T, a *app, dir, obligation string) (string, time.Time) {
 	t.Helper()
 	opened := filingSaveCleanDraft(t, a, testTokenApplicant1, obligation)
 	j20WriteAccountingUnavailable(t, dir, true)
@@ -137,7 +138,7 @@ func j20SubmitWhileUnavailable(t *testing.T, a *app, dir, obligation string) str
 		`{"acknowledged_warnings":[]}`, "j20-december-submit")
 	journeyDecodeResponse[filing.ReturnVersionView](t, "J20 owner submits December return",
 		submitted, http.StatusCreated)
-	a.dispatchWhileAccountingUnavailable(t)
+	retry := a.dispatchWhileAccountingUnavailable(t)
 	if got := readJSONString(t, a.filingStore,
 		`SELECT state FROM return_version WHERE "return" = $1 AND version_no = 1`,
 		opened.Reference); got != filing.ReturnStateHandedOver {
@@ -147,7 +148,7 @@ func j20SubmitWhileUnavailable(t *testing.T, a *app, dir, obligation string) str
 		`SELECT count(*) FROM return_version WHERE "return" = $1`, opened.Reference); got != 1 {
 		t.Fatalf("J20 return version count = %d, want 1", got)
 	}
-	return opened.Reference
+	return opened.Reference, retry
 }
 
 func j20WithdrawTransfer(t *testing.T, a *app, reference string) {
@@ -310,13 +311,13 @@ func TestFilingJ20RegistryGatesThroughHTTP(t *testing.T) {
 	j20AssertRefusedWithoutChange(t, a, "approve J20 transfer with overdue unfiled period", resp,
 		"/overdue_periods", "overdue_unfiled_period", overdue.Reference)
 
-	returnRef := j20SubmitWhileUnavailable(t, a, dir, overdue.Reference)
+	returnRef, retry := j20SubmitWhileUnavailable(t, a, dir, overdue.Reference)
 	resp = j20ApproveTransfer(t, a, transferRef)
 	j20AssertRefusedWithoutChange(t, a, "approve J20 transfer with handed_over return", resp,
 		"/unposted_returns", "unposted_return", overdue.Reference)
 
 	j20WriteAccountingUnavailable(t, dir, false)
-	clk.atLocal("2027-02-02", "02:10:00")
+	a.clock.Set(retry)
 	filingWaitPosted(t, a, returnRef)
 	j20WithdrawTransfer(t, a, transferRef)
 	j20AssertDeregistrationClearancePasses(t, a, fx1, vat1)
@@ -325,4 +326,5 @@ func TestFilingJ20RegistryGatesThroughHTTP(t *testing.T) {
 	j20AssertDormancySeesAcceptedFiling(t, a, clk, fx1)
 	j20AssertDormancyOutcome(t, a, fx2, "dormant", 1)
 	j20AssertDormancyOutcome(t, a, fx1, "active", 0)
+	a.finishDelivery(t)
 }

@@ -117,4 +117,5 @@ func TestNotYetDueJourneyDeregistrationWaitsAndSuspensionAndTransferShowIt(t *te
 	if got := readJSONString(t, a.store, `SELECT status FROM taxpayer WHERE reference = $1`, party.taxpayerRef); got != "deregistered" {
 		t.Fatalf("taxpayer status = %q, want deregistered", got)
 	}
+	a.finishDelivery(t)
 }

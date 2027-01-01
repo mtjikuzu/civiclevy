@@ -219,4 +219,5 @@ func TestFilingJ34ChronicNilSignalThroughHTTP(t *testing.T) {
 	filingJ34FileNonNil(t, a, clk, vat.Reference, 7)
 	filingJ34AssertEventCount(t, a, 1, "after non-nil reset")
 	filingJ34SecondRun(t, a, clk, vat.Reference, firstRun)
+	a.finishDelivery(t)
 }

@@ -429,6 +429,7 @@ func TestPaymentFamilyDeregistrationGateReadsLedger(t *testing.T) {
 		t.Fatalf("read deregistration clearance after delivery: %v", err)
 	}
 	assertPaymentFamilyZeroGate(t, "CESS-PF-UNPAID", a1tBalanceGate(t, updated))
+	a.finishDelivery(t)
 }
 
 func paymentFamilyAssertZero(t *testing.T, a *app, tin, support string) {

@@ -45,15 +45,13 @@ type a1xReply struct {
 
 type a1xRealRoute struct {
 	a        *app
-	pack     *countrypack.Pack
 	receiver accounting.HandoffReceiver
 	inbox    *filing.Inbox
 }
 
 func newA1xRealRoute(t *testing.T, a *app) *a1xRealRoute {
 	t.Helper()
-	packCopy := *a.pack
-	pack := &packCopy
+	pack := a.pack
 	hasRule := func(kind string) bool {
 		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
 			return rule.Kind == kind
@@ -75,8 +73,7 @@ func newA1xRealRoute(t *testing.T, a *app) *a1xRealRoute {
 			return acks.Apply(ctx, tx, event)
 		}))
 	return &a1xRealRoute{
-		a:    a,
-		pack: pack,
+		a: a,
 		receiver: accounting.HandoffReceiver{
 			Store:   a.accountingStore,
 			Intake:  accounting.HandoffIntake{Pack: pack, Clock: a.clock},
@@ -430,6 +427,7 @@ func TestA1xRefusedReplacementRetriedThroughFilingAPI(t *testing.T) {
 	if got := a1xHandoffRef(t, a, setup.returnRef, filing.HandoffCauseSupersede, 3); got != setup.replacementRef {
 		t.Fatalf("replacement handoff reference changed to %s, want %s", got, setup.replacementRef)
 	}
+	a.finishDelivery(t)
 }
 
 func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
@@ -494,16 +492,22 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 	if activeHolds != 1 {
 		t.Fatalf("restored refund credit active verification holds = %d, want 1", activeHolds)
 	}
+	a.finishDelivery(t)
 }
 
 func a1xMismatchedCurrencyDelivery(t *testing.T, a *app, route *a1xRealRoute,
 	handoffRef, reason string,
 ) a1xReply {
 	t.Helper()
-	route.pack.Currency = "not-" + a.pack.Currency
-	reply := a1xAssertRefused(t, route.deliver(t, handoffRef), reason)
-	route.pack.Currency = a.pack.Currency
-	return reply
+	// Send through the dispatcher while the ledger currency differs. A
+	// direct send would leave the original request queued for a second answer.
+	marker := readJSONCount(t, a.accountingStore, `SELECT COALESCE(MAX(id),0) FROM accounting.outbox`)
+	currency := a.pack.Currency
+	a.pack.Currency = "not-" + currency
+	a.dispatchPass(t)
+	a.pack.Currency = currency
+	a.dispatchPass(t)
+	return a1xAssertRefused(t, route.readReplies(t, handoffRef, marker), reason)
 }
 
 func a1xAssertRefusedView(t *testing.T, view filing.LiabilityHandoffView, reason string,
@@ -641,4 +645,5 @@ func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 	if got := a1xAccountingRefusalInstants(t, a, handoffRef, reason); !reflect.DeepEqual(got, wantRefusedAt) {
 		t.Fatalf("accounting refusal instants = %v, want %v", got, wantRefusedAt)
 	}
+	a.finishDelivery(t)
 }

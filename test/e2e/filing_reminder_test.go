@@ -56,6 +56,7 @@ func TestFilingF2cReminderStageThroughDueWork(t *testing.T) {
 		`SELECT count(*) FROM obligation_reminder WHERE offset_days = 1`); got != 0 {
 		t.Fatalf("filed obligation got after_1 reminder rows = %d, want 0", got)
 	}
+	a.finishDelivery(t)
 }
 
 type f2cE2ECounts struct {

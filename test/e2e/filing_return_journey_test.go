@@ -117,6 +117,7 @@ func TestFilingJ04NilReturnThroughHTTP(t *testing.T) {
 	filingAssertJ04Replay(t, a, path, filed, version)
 	filingAssertJ04Obligation(t, a, obligation, version)
 	filingAssertJ04NoticesAndHandoff(t, a, version)
+	a.finishDelivery(t)
 }
 
 func filingAssertJ04Version(t *testing.T, version filing.ReturnVersionView) {
@@ -288,4 +289,5 @@ func TestFilingJ07SamePeriodTwiceThroughHTTP(t *testing.T) {
 	journeyConflict(t, "owner reuses original key with another body", conflict,
 		"/idempotency_key", "idempotency_key_conflict")
 	filingJ07AssertUnchanged(t, a, before, opened, obligation, "key reuse conflict")
+	a.finishDelivery(t)
 }
