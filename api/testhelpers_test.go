@@ -202,8 +202,6 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		Filing: wiring.NewFilingFacts(filingStore), Registry: registryFacts,
 	})
 	planSimulationHandler := paymentsmodule.NewPlanSimulationHandler(planSimulations)
-	tillHandler := paymentsmodule.NewTillHandler(paymentsmodule.NewTillService(
-		paymentsmodule.TillDeps{Store: paymentsStore, Pack: pack, Clock: c}))
 	refundOperators := paymentsmodule.NewRefundOperatorService(paymentsmodule.RefundOperatorDeps{
 		Store: paymentsStore, Pack: pack, Clock: c, Writer: writer,
 	})
@@ -365,14 +363,6 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PlanTerminationDecisionPath, planHandler),
 		server.WithRoute(paymentsmodule.ReportsPath, paymentReportHandler),
 		server.WithRoute(paymentsmodule.InstructionsPath, paymentInstructionHandler),
-		server.WithRoute(paymentsmodule.TillsPath, tillHandler),
-		server.WithRoute(paymentsmodule.TillSessionsPath, tillHandler),
-		server.WithRoute(paymentsmodule.TillSessionOpeningPath, tillHandler),
-		server.WithRoute(paymentsmodule.TillSessionSuspensionPath, tillHandler),
-		server.WithRoute(paymentsmodule.TillSessionResumptionPath, tillHandler),
-		server.WithRoute(paymentsmodule.TillSessionClosePath, tillHandler),
-		server.WithRoute(paymentsmodule.TillSessionReconciliationPath, tillHandler),
-		server.WithRoute(paymentsmodule.TillSessionPath, tillHandler),
 		server.WithRoute(paymentsmodule.SenderFamiliesPath, senderFamilyHandler),
 		server.WithRoute(paymentsmodule.SenderFamilyAdoptionsPath, senderFamilyHandler),
 		server.WithRoute(paymentsmodule.SenderFamilyTakeoverPath, senderFamilyHandler),
@@ -463,7 +453,17 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 			paymentsmodule.NewDepositSlipService(paymentsmodule.DepositSlipDeps{
 				Store: paymentsStore, Pack: pack, Clock: c,
 			}))
+		tillHandler := paymentsmodule.NewTillHandler(paymentsmodule.NewTillService(
+			paymentsmodule.TillDeps{Store: paymentsStore, Pack: pack, Clock: c}))
 		options = append(options,
+			server.WithRoute(paymentsmodule.TillsPath, tillHandler),
+			server.WithRoute(paymentsmodule.TillSessionsPath, tillHandler),
+			server.WithRoute(paymentsmodule.TillSessionOpeningPath, tillHandler),
+			server.WithRoute(paymentsmodule.TillSessionSuspensionPath, tillHandler),
+			server.WithRoute(paymentsmodule.TillSessionResumptionPath, tillHandler),
+			server.WithRoute(paymentsmodule.TillSessionClosePath, tillHandler),
+			server.WithRoute(paymentsmodule.TillSessionReconciliationPath, tillHandler),
+			server.WithRoute(paymentsmodule.TillSessionPath, tillHandler),
 			server.WithRoute(paymentsmodule.CashOfficePaymentsPath,
 				paymentsmodule.NewCashOfficeHandler(paymentsStore, pack, c)),
 			server.WithRoute(paymentsmodule.CounterPaymentsPath,

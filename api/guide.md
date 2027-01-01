@@ -2924,6 +2924,10 @@ reversal leaves the payment `reversed`.
 
 ## Cashier sessions
 
+The till and cashier session routes are mounted only when the country pack sets
+`payments.cashOffice.enabled` to true. When the pack leaves it disabled, each of
+them answers `404` and does not appear in the served route contract.
+
 A till supervisor creates a till with `POST /api/v1/tills` and prepares a
 cashier session with an opening float with
 `POST /api/v1/tills/{till}/sessions`. The session starts `prepared` and the
@@ -2964,6 +2968,9 @@ A cashier records a payment at their open till session with
 reference number. The recorded payment starts `received` and publishes no
 cleared evidence. A cash payment raises the session's expected cash; card and
 cheque payments do not.
+
+The route honours `Idempotency-Key`: the same key with the same content replays
+the first answer and records no second payment.
 
 A session that is not open answers `409` with `till_not_open` at `/session`, a
 mode at or past its sunset day answers `409` with `mode_sunset` at `/mode`, and

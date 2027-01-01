@@ -333,7 +333,12 @@ func observeCounterPaymentHistory(t *testing.T) bool {
 
 func tillHistoryEnv(t *testing.T) *testEnv {
 	t.Helper()
-	return newTestEnv(t, map[string]auth.Principal{
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.CashOffice.Enabled = true
+	return newTestEnvWithPack(t, map[string]auth.Principal{
 		tillHistorySupervisorToken: {
 			ID:     "principal-till-history-supervisor",
 			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleTillSupervisor)},
@@ -344,7 +349,7 @@ func tillHistoryEnv(t *testing.T) *testEnv {
 			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleCashier)},
 			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
 		},
-	})
+	}, pack)
 }
 
 func tillHistoryCall(t *testing.T, env *testEnv, token, path, body string) *httptest.ResponseRecorder {
