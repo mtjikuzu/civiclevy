@@ -127,7 +127,7 @@ func (s *PayoutBatchService) Prepare(ctx context.Context, actor auth.Principal,
 		return nil
 	})
 	if err != nil {
-		return PayoutBatch{}, err
+		return PayoutBatch{}, s.pauseOnCoolingRefusal(ctx, refs, err)
 	}
 	if pending {
 		return PayoutBatch{}, payoutInterestPendingError()
