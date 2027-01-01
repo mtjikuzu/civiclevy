@@ -171,19 +171,29 @@ func updateOperatorReimbursementConfirmed(ctx context.Context, tx pgx.Tx,
 	return row, err
 }
 
+// Report whether this transaction made the transition so a repeated bank
+// report can distinguish a repair from a no-op.
 func confirmOperatorReimbursement(ctx context.Context, tx pgx.Tx,
 	pack *countrypack.Pack, writer *audit.Writer, reference string, at time.Time,
-) error {
+) (bool, error) {
 	row, err := loadOperatorReimbursement(ctx, tx, reference, true)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if row.State == OperatorReimbursementStateConfirmed {
-		return nil
+		return false, nil
 	}
 	if row.State != OperatorReimbursementStatePending || pack == nil || writer == nil {
-		return domain.ErrUnavailable
+		return false, domain.ErrUnavailable
 	}
+	err = payOperatorReimbursement(ctx, tx, pack, writer, row, at)
+	return err == nil, err
+}
+
+func payOperatorReimbursement(ctx context.Context, tx pgx.Tx,
+	pack *countrypack.Pack, writer *audit.Writer, row storedOperatorReimbursement, at time.Time,
+) error {
+	reference := row.Reference
 	claims, err := loadOperatorReimbursementClaims(ctx, tx, reference)
 	if err != nil {
 		return err

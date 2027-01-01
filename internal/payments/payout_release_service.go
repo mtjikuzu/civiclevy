@@ -344,8 +344,8 @@ func (s *PayoutBatchService) writeCancelledHistory(ctx context.Context, tx pgx.T
 	})
 }
 
-// RetryHandoffs asks the channel to confirm every pending released batch
-// handoff, stopping at the first failure so the next attempt can repeat it.
+// RetryHandoffs retries pending sends and completes interrupted operator
+// reimbursements. A recorded bank outcome never causes a channel call.
 func (s *PayoutBatchService) RetryHandoffs(ctx context.Context) error {
 	if s == nil || s.store == nil || s.clock == nil {
 		return domain.ErrUnavailable
@@ -354,14 +354,8 @@ func (s *PayoutBatchService) RetryHandoffs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return nil
-	}
-	if s.channel == nil {
-		return domain.ErrUnavailable
-	}
-	for _, row := range rows {
-		if err := s.handOff(ctx, row.BatchReference); err != nil {
+	for _, reference := range rows {
+		if err := s.handOff(ctx, reference); err != nil {
 			return err
 		}
 	}
@@ -369,7 +363,7 @@ func (s *PayoutBatchService) RetryHandoffs(ctx context.Context) error {
 }
 
 func (s *PayoutBatchService) handOff(ctx context.Context, reference string) error {
-	if s == nil || s.store == nil || s.clock == nil || s.channel == nil {
+	if s == nil || s.store == nil || s.clock == nil {
 		return domain.ErrUnavailable
 	}
 	// The pending list is a hint. Serialize the final check and channel call
@@ -378,7 +372,7 @@ func (s *PayoutBatchService) handOff(ctx context.Context, reference string) erro
 	var channelErr error
 	err := s.store.WithTx(context.WithoutCancel(ctx), func(bookkeeping context.Context, tx pgx.Tx) error {
 		row, handoff, err := lockReleasedPayout(ctx, tx, reference)
-		if err != nil || handoff.State == payoutHandoffStateConfirmed {
+		if err != nil {
 			return err
 		}
 		instructions, err := listPayoutInstructions(ctx, tx, reference)
@@ -388,8 +382,12 @@ func (s *PayoutBatchService) handOff(ctx context.Context, reference string) erro
 		now := s.clock.Now().UTC().Truncate(time.Microsecond)
 		// Older releases can have a pending handoff and an already processed
 		// instruction. A batch file cannot be retried one line at a time.
-		if row.State != PayoutBatchStateReleased || slices.ContainsFunc(instructions, hasPayoutOutcome) {
-			return reconcilePayoutHandoff(ctx, tx, row.Reference, now)
+		if handoff.State == payoutHandoffStateConfirmed || row.State != PayoutBatchStateReleased ||
+			slices.ContainsFunc(instructions, hasPayoutOutcome) {
+			return s.reconcileHandoff(ctx, tx, row, handoff, instructions, now)
+		}
+		if s.channel == nil {
+			return domain.ErrUnavailable
 		}
 		if err := payoutBatchFileValid(row); err != nil {
 			return err
@@ -441,11 +439,32 @@ func (s *PayoutBatchService) confirmHandoff(ctx context.Context, tx pgx.Tx, refe
 	if err := confirmPayoutHandoff(ctx, tx, reference, at); err != nil {
 		return err
 	}
+	return s.confirmOperatorPayouts(ctx, tx, instructions, true, at)
+}
+
+func (s *PayoutBatchService) reconcileHandoff(ctx context.Context, tx pgx.Tx,
+	batch storedPayoutBatch, handoff storedPayoutHandoff, instructions []storedPayoutInstruction, at time.Time,
+) error {
+	if handoff.State == payoutHandoffStatePending {
+		if err := reconcilePayoutHandoff(ctx, tx, batch.Reference, at); err != nil {
+			return err
+		}
+	}
+	return s.confirmOperatorPayouts(ctx, tx, instructions, batch.State == PayoutBatchStateAccepted, at)
+}
+
+func (s *PayoutBatchService) confirmOperatorPayouts(ctx context.Context, tx pgx.Tx,
+	instructions []storedPayoutInstruction, accepted bool, at time.Time,
+) error {
 	for _, instruction := range instructions {
 		if instruction.OperatorReimbursementReference == "" {
 			continue
 		}
-		if err := confirmOperatorReimbursement(ctx, tx, s.pack, s.writer,
+		acceptedSend := accepted && instruction.State == PayoutInstructionStateSent
+		if !acceptedSend && instruction.State != PayoutInstructionStateSettled {
+			continue
+		}
+		if _, err := confirmOperatorReimbursement(ctx, tx, s.pack, s.writer,
 			instruction.OperatorReimbursementReference, at); err != nil {
 			return err
 		}

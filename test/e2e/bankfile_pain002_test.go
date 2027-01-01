@@ -19,6 +19,7 @@ type pain002Spec struct {
 	MessageID         string
 	CreatedOn         string
 	OriginalMessageID string
+	GroupStatus       string
 	Lines             []paymentFileLine
 }
 
@@ -31,12 +32,16 @@ func pain002Status(pack *countrypack.Pack, spec pain002Spec) []byte {
 	if originalID == "" {
 		originalID = pain002DefaultOriginalID
 	}
+	group := spec.GroupStatus
+	if group == "" {
+		group = pain002GroupStatus(spec.Lines)
+	}
 	day := fileDay(spec.Lines, spec.CreatedOn)
 	var b strings.Builder
 	b.WriteString("<CstmrPmtStsRpt><GrpHdr><MsgId>" + xmlText(messageID) + "</MsgId><CreDtTm>" +
 		xmlText(fileInstant(day)) + "</CreDtTm></GrpHdr><OrgnlGrpInfAndSts><OrgnlMsgId>" + xmlText(originalID) +
 		"</OrgnlMsgId><OrgnlMsgNmId>" + pain002OriginalMessageName + "</OrgnlMsgNmId><GrpSts>" +
-		pain002GroupStatus(spec.Lines) + "</GrpSts></OrgnlGrpInfAndSts><OrgnlPmtInfAndSts><OrgnlPmtInfId>" +
+		xmlText(group) + "</GrpSts></OrgnlGrpInfAndSts><OrgnlPmtInfAndSts><OrgnlPmtInfId>" +
 		xmlText(originalID) + "</OrgnlPmtInfId>")
 	for _, line := range spec.Lines {
 		writePain002Line(&b, pack, line)
