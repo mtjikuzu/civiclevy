@@ -116,15 +116,7 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 		if rejected {
 			t.Logf("rejected operator reimbursement %s for claim %s requires reconciliation", reimbursement, claim)
 		}
-		// Each earlier direct settlement must have an answered reversal.
-		// A rejection before channel confirmation has no credit of its own.
-		want, wantReversed := prior, prior
-		if !rejected || revision > 1 {
-			want++
-		}
-		if rejected && revision > 1 {
-			wantReversed++
-		}
+		want, wantReversed := expectedOperatorPostings(prior, revision, rejected)
 		if confirmed != paid || confirmed == rejected || instructions != want || events != want || reversed != wantReversed {
 			t.Errorf("incomplete operator reimbursement %s for claim %s", reimbursement, claim)
 		}
@@ -143,6 +135,18 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
             LEFT JOIN ledger_entry r ON r.reverses_entry_id=e.id AND r.kind='tourist_refund_reversal'
 			GROUP BY claim, entries, reversals HAVING count(e.id)<>entries OR count(r.id)<>reversals`, claims, entries, paymentcontract.Source, reversals)
 	}
+}
+
+// Each earlier direct settlement has a matching reversal. A rejection
+// at the initial revision predates the operator credit.
+func expectedOperatorPostings(prior, revision int64, rejected bool) (credits, reversals int64) {
+	if !rejected {
+		return prior + 1, prior
+	}
+	if revision > 1 {
+		return prior + 1, prior + 1
+	}
+	return prior, prior
 }
 
 // Count each operator share separately. A direct reservation is live even
