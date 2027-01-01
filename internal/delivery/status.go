@@ -20,6 +20,7 @@ type StatusView struct {
 
 // View deliberately excludes payloads, lease credentials and raw sender errors.
 type View struct {
+	source         string
 	Subject        string        `json:"subject"`
 	EventID        string        `json:"event_id"`
 	Destination    string        `json:"destination"`
@@ -32,6 +33,13 @@ type View struct {
 	DeadLetter     *LetterView   `json:"dead_letter,omitempty"`
 }
 
+func (v *View) setSource(source string) {
+	v.source = source
+	if v.DeadLetter != nil {
+		v.DeadLetter.setHandle(source)
+	}
+}
+
 // AttemptView is one completed send or expired claim.
 type AttemptView struct {
 	Attempt       int        `json:"attempt"`
@@ -42,7 +50,9 @@ type AttemptView struct {
 
 // LetterView identifies the specific unresolved failure eligible for recovery.
 type LetterView struct {
-	ID             int64     `json:"id"`
+	// Only Registry letters expose a legacy numeric ID.
+	ID             int64     `json:"id,omitempty"`
+	Handle         string    `json:"handle"`
 	DeadLetteredAt time.Time `json:"dead_lettered_at"`
 }
 
@@ -87,11 +97,12 @@ func (d *Dispatcher) status(ctx context.Context, p auth.Principal, requestID, su
 
 func buildView(rows []View, subject, destination string) StatusView {
 	view := StatusView{Deliveries: make([]View, 0, len(rows))}
-	// The first unacknowledged event blocks later events at that destination.
+	// Ordering is local to one source, destination and subject.
 	states := make(map[string]string)
 	for _, row := range rows {
-		if state := states[row.Destination]; state == "" || state == StateAcknowledged {
-			states[row.Destination] = row.State
+		key := row.source + ":" + row.Destination
+		if state := states[key]; state == "" || state == StateAcknowledged {
+			states[key] = row.State
 		}
 		if destination == "" || row.Destination == destination {
 			view.Deliveries = append(view.Deliveries, row)

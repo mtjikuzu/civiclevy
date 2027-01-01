@@ -36,7 +36,8 @@ func WithPaymentsStore(st *store.Store) BuildOption {
 
 func paymentsOutboxSource(st *store.Store) delivery.Source {
 	return delivery.Source{
-		Name: paymentsmodule.SourceName, CloudEventsSource: paymentsmodule.Source, Store: st,
+		OfficeScope: paymentsOfficeScope,
+		Name:        paymentsmodule.SourceName, CloudEventsSource: paymentsmodule.Source, Store: st,
 		Tables: delivery.TableNames{Outbox: "payments.outbox", Deliveries: "payments.event_delivery",
 			Attempts: "payments.event_delivery_attempt", DeadLetters: "payments.event_dead_letter"},
 		Decode: decodePaymentEnvelope,

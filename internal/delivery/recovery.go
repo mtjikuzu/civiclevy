@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,6 +17,40 @@ import (
 
 const recoveryAction = "delivery_requeued"
 
+type letterHandle struct {
+	source string
+	id     int64
+}
+
+func (l *LetterView) setHandle(source string) {
+	l.Handle = strconv.FormatInt(l.ID, 10)
+	if source != registrySourceName {
+		l.Handle = source + ":" + l.Handle
+		l.ID = 0
+	}
+}
+
+func parseLetterHandle(raw string) letterHandle {
+	source, number, qualified := strings.Cut(raw, ":")
+	if !qualified {
+		source, number = registrySourceName, raw
+	}
+	id, err := strconv.ParseInt(number, 10, 64)
+	if err != nil || id <= 0 || !sourceName.MatchString(source) || strconv.FormatInt(id, 10) != number {
+		return letterHandle{}
+	}
+	return letterHandle{source, id}
+}
+
+func (d *Dispatcher) sourceNamed(name string) *sourceBinding {
+	for i := range d.sources {
+		if d.sources[i].name() == name {
+			return &d.sources[i]
+		}
+	}
+	return nil
+}
+
 // RequeueDeadLetter is the trusted dispatcher operation for local jobs. HTTP
 // operators must instead identify a specific failure, even after re-exhaustion.
 func (d *Dispatcher) RequeueDeadLetter(ctx context.Context, destination, eventID string) (bool, error) {
@@ -23,11 +60,19 @@ func (d *Dispatcher) RequeueDeadLetter(ctx context.Context, destination, eventID
 	if d.sourceErr != nil {
 		return false, d.sourceErr
 	}
+	handle, err := d.unresolvedHandle(ctx, destination, eventID)
+	if err != nil || handle.id == 0 {
+		return false, err
+	}
 	event := audit.Event{Actor: "dispatcher", Office: "system", Channel: audit.ChannelService, Purpose: recoveryAction, Correlation: eventID}
+	source := d.sourceNamed(handle.source)
 	found := false
-	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		l, source, ok, err := d.lockUnresolvedLetter(ctx, tx, recoveryKey{destination: destination, eventID: eventID}, "")
-		if err != nil || !ok {
+	err = source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		l, err := lockLetter(ctx, tx, source, handle.id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		found = true
@@ -36,10 +81,18 @@ func (d *Dispatcher) RequeueDeadLetter(ctx context.Context, destination, eventID
 	return found && err == nil, err
 }
 
-func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, requestID string, id int64) error {
+func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, requestID string, handle letterHandle) error {
+	if d.sourceErr != nil {
+		return d.sourceErr
+	}
 	event := accessEvent(p, requestID, recoveryAction)
+	source := d.sourceNamed(handle.source)
+	st := d.store
+	if source != nil {
+		st = source.store
+	}
 	var refused error
-	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		deny := func(reason string, err error) error {
 			refused = err
 			event.Reason = reason
@@ -48,15 +101,15 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 		if !p.HasRole(auth.RoleSupervisor) || p.Office == "" || !p.OfficeAssigned() {
 			return deny("recovery_denied", domain.ErrForbidden)
 		}
-		if id <= 0 {
+		if handle.id <= 0 {
 			return deny("invalid_letter", domain.ErrInvalid)
 		}
-		l, source, found, err := d.lockUnresolvedLetter(ctx, tx, recoveryKey{id: id}, event.Office)
+		l, err := d.operatorLetter(ctx, tx, source, handle.id, event.Office)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return deny("unresolved_letter_not_found", domain.ErrNotFound)
+		}
 		if err != nil {
 			return err
-		}
-		if !found {
-			return deny("unresolved_letter_not_found", domain.ErrNotFound)
 		}
 		return d.requeue(ctx, tx, source, l, event)
 	})
@@ -66,22 +119,22 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 	return refused
 }
 
-func (d *Dispatcher) lockUnresolvedLetter(ctx context.Context, tx pgx.Tx,
-	key recoveryKey, office string) (DeadLetter, *sourceBinding, bool, error) {
-	for i := range d.sources {
-		if d.sources[i].store != d.store {
-			continue
-		}
-		l, err := lockLetter(ctx, tx, &d.sources[i], key, office)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return DeadLetter{}, nil, false, err
-		}
-		return l, &d.sources[i], true, nil
+func (d *Dispatcher) operatorLetter(ctx context.Context, tx pgx.Tx, source *sourceBinding, id int64, office string) (DeadLetter, error) {
+	if source == nil {
+		return DeadLetter{}, pgx.ErrNoRows
 	}
-	return DeadLetter{}, nil, false, nil
+	l, err := lockLetter(ctx, tx, source, id)
+	if err != nil {
+		return DeadLetter{}, err
+	}
+	allowed, err := source.visibleEvents(ctx, tx, d.store, ScopeFilter{Office: office, EventID: l.EventID})
+	if err != nil {
+		return DeadLetter{}, err
+	}
+	if !slices.Contains(allowed, l.EventID) {
+		return DeadLetter{}, pgx.ErrNoRows
+	}
+	return l, nil
 }
 
 func (d *Dispatcher) requeue(ctx context.Context, tx pgx.Tx, source *sourceBinding, l DeadLetter, event audit.Event) error {
@@ -93,7 +146,7 @@ func (d *Dispatcher) requeue(ctx context.Context, tx pgx.Tx, source *sourceBindi
 		Target: l.Subject, TargetKind: deliveryKind, TargetRevision: l.Revision, Action: recoveryAction,
 		Actor: event.Actor, Office: event.Office, Channel: event.Channel, CorrelationReference: event.Correlation,
 		Outcome: audit.OutcomeSuccess, Purpose: event.Purpose, ChangedFields: []string{"state", "next_attempt_at"},
-		Metadata: map[string]any{"dead_letter_id": l.ID, "event_id": l.EventID, "destination": l.Destination,
+		Metadata: map[string]any{"source": source.name(), "dead_letter_id": l.ID, "event_id": l.EventID, "destination": l.Destination,
 			"sequence": l.Sequence, "previous_state": StateDeadLettered, "next_state": StatePending},
 	})
 }

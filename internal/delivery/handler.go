@@ -3,7 +3,6 @@ package delivery
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
@@ -28,6 +27,12 @@ func NewHandler(d *Dispatcher) http.Handler {
 	return httproute.Wrap(idempotency.New(d.store).Handler(mux), mux.Routes())
 }
 
+type recoveryResponse struct {
+	ID     int64  `json:"dead_letter_id,omitempty"`
+	Handle string `json:"handle,omitempty"`
+	State  string `json:"state"`
+}
+
 func (d *Dispatcher) endpoint(method string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != method {
@@ -47,12 +52,14 @@ func (d *Dispatcher) endpoint(method string) http.HandlerFunc {
 			q := r.URL.Query()
 			body, err = d.status(ctx, p, api.RequestID(ctx), strings.TrimSpace(q.Get("subject")), strings.TrimSpace(q.Get("destination")))
 		} else {
-			id, parseErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
-			if parseErr != nil {
-				id = 0
+			handle := r.PathValue("id")
+			letter := parseLetterHandle(handle)
+			err = d.recoverLetter(ctx, p, api.RequestID(ctx), letter)
+			if letter.source == registrySourceName {
+				body = recoveryResponse{ID: letter.id, State: StatePending}
+			} else {
+				body = recoveryResponse{Handle: handle, State: StatePending}
 			}
-			err = d.recoverLetter(ctx, p, api.RequestID(ctx), id)
-			body = map[string]any{"dead_letter_id": id, "state": StatePending}
 		}
 		if err != nil {
 			deliveryProblem(w, r, api.Status(err))

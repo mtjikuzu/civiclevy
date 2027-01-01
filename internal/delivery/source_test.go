@@ -290,6 +290,7 @@ func TestSourceConfigurationValidation(t *testing.T) {
 		want   string
 	}{
 		{"missing name", func(s *Source) { s.Name = "" }, "source name is required"},
+		{"ambiguous name", func(s *Source) { s.Name = "second:1" }, "source name"},
 		{"missing source value", func(s *Source) { s.CloudEventsSource = "" }, "cloud events source is required"},
 		{"missing decoder", func(s *Source) { s.Decode = nil }, "envelope decoder is required"},
 		{"missing outbox table", func(s *Source) { s.Tables.Outbox = "" }, "outbox table"},
