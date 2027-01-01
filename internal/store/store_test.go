@@ -543,3 +543,61 @@ func TestCommandGuardFencesAllStoreAccess(t *testing.T) {
 		t.Fatalf("transaction: %v", err)
 	}
 }
+
+func TestRepeatableReadCommandRestartsWithFreshSnapshot(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistry(t)
+	var guards int
+	guard := func(ctx context.Context, tx pgx.Tx) error {
+		guards++
+		var isolation string
+		if err := tx.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation); err != nil {
+			return err
+		}
+		if isolation != "repeatable read" {
+			t.Errorf("reservation isolation = %s", isolation)
+		}
+		return nil
+	}
+	parent := t.Context()
+	err := st.WithCommand(parent, guard, func(ctx context.Context) error {
+		abortSnapshot(ctx, t, st)
+		if _, err := st.Exec(parent, snapshotInsert); err != nil {
+			return err
+		}
+		return st.WithRepeatableRead(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM technical_write_probe").Scan(&n); err != nil {
+				return err
+			}
+			if n != 1 {
+				t.Errorf("snapshot sees %d rows, want only the independent write", n)
+			}
+			_, err := tx.Exec(ctx, snapshotInsert)
+			return err
+		})
+	})
+	if err != nil || guards != 2 {
+		t.Fatalf("command error = %v, guard calls = %d", err, guards)
+	}
+	if n, err := st.CountRows(t.Context()); err != nil || n != 2 {
+		t.Fatalf("committed writes = %d, %v", n, err)
+	}
+}
+
+const snapshotInsert = "INSERT INTO technical_write_probe (note) VALUES ('attempt')"
+
+func abortSnapshot(ctx context.Context, t *testing.T, st *store.Store) {
+	t.Helper()
+	abort := errors.New("snapshot invalidated")
+	err := st.WithRepeatableRead(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		st.AfterCommit(ctx, func(context.Context) { t.Error("aborted attempt callback ran") })
+		if _, err := tx.Exec(ctx, snapshotInsert); err != nil {
+			return err
+		}
+		return abort
+	})
+	if !errors.Is(err, abort) {
+		t.Fatalf("first attempt: %v", err)
+	}
+}
