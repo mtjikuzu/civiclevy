@@ -146,54 +146,6 @@ func (c *claimedEvent) meta() eventMeta {
 	return metaFromEvent(c.event)
 }
 
-// prepareSource only wakes destinations with outstanding work. Starting every
-// possible source/destination pair at once exhausts the module pools on idle polls.
-func (d *Dispatcher) prepareSource(ctx context.Context, source *sourceBinding, now time.Time, names []string) ([]string, error) {
-	if err := d.validateTaskDestinations(ctx, source); err != nil {
-		return nil, err
-	}
-	var ready []string
-	err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := d.materializeSource(ctx, tx, source, now); err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, fmt.Sprintf(`SELECT DISTINCT destination FROM %s
-			WHERE destination=ANY($1) AND state IN ('pending','claimed')
-			ORDER BY destination`, source.tables.Deliveries), names)
-		if err != nil {
-			return err
-		}
-		ready, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
-	})
-	return ready, err
-}
-
-func (d *Dispatcher) validateSources(ctx context.Context) error {
-	if d.sourceErr != nil {
-		return d.sourceErr
-	}
-	for i := range d.sources {
-		if err := d.validateTaskDestinations(ctx, &d.sources[i]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (d *Dispatcher) materializeSource(ctx context.Context, tx pgx.Tx, source *sourceBinding, now time.Time) error {
-	pending, err := loadOutboxRows(ctx, tx, source)
-	if err != nil {
-		return err
-	}
-	for _, row := range pending {
-		if err := d.materializeRow(ctx, tx, source, row, now); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 type outboxRow struct {
 	outboxID                 int64
 	eventID, subject, evType string
@@ -201,12 +153,12 @@ type outboxRow struct {
 	revision, sequence       int
 }
 
-func loadOutboxRows(ctx context.Context, tx pgx.Tx, source *sourceBinding) ([]outboxRow, error) {
+func loadOutboxRows(ctx context.Context, tx pgx.Tx, source *sourceBinding, window idRange, limit int) ([]outboxRow, error) {
 	rows, err := tx.Query(ctx,
 		fmt.Sprintf(`SELECT id, event_id, subject, revision, sequence, event_type,
 		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', ''),
 		        COALESCE(data->>'destination', '')
-		 FROM %s ORDER BY id`, source.tables.Outbox))
+		 FROM %s WHERE id > $1 AND id <= $2 ORDER BY id LIMIT NULLIF($3::int,0)`, source.tables.Outbox), window.after, window.through, limit)
 	if err != nil {
 		return nil, fmt.Errorf("materialize event deliveries: %w", err)
 	}
@@ -231,57 +183,6 @@ func (row outboxRow) meta(source *sourceBinding) eventMeta {
 		Source: source.name(), EventType: row.evType, Action: row.action,
 		TargetKind: row.targetKind, Destination: row.dest,
 	}
-}
-
-func (d *Dispatcher) materializeRow(ctx context.Context, tx pgx.Tx, source *sourceBinding, row outboxRow, now time.Time) error {
-	meta := row.meta(source)
-	for _, destination := range d.registry.subscribersFor(meta) {
-		if _, err := tx.Exec(ctx,
-			fmt.Sprintf(`INSERT INTO %s
-			 (destination, event_id, subject, revision, sequence, outbox_id,
-			  state, next_attempt_at, created_at, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $7, $7)
-			 ON CONFLICT (destination, event_id) DO NOTHING`, source.tables.Deliveries),
-			destination, row.eventID, row.subject, row.revision, row.sequence,
-			row.outboxID, now,
-		); err != nil {
-			return fmt.Errorf("materialize event deliveries: %w", err)
-		}
-	}
-	return nil
-}
-
-func (d *Dispatcher) validateTaskDestinations(ctx context.Context, source *sourceBinding) error {
-	if source.store == nil {
-		return fmt.Errorf("source %q store unavailable", source.name())
-	}
-	rows, err := source.store.Query(ctx,
-		fmt.Sprintf(`SELECT event_id, event_type, COALESCE(data->>'destination', ''),
-		        COALESCE(data->>'action', ''), COALESCE(data->>'target_kind', '')
-		 FROM %s
-		 WHERE event_type IN ($1, $2) ORDER BY id`, source.tables.Outbox),
-		outbox.TaskEventType, outbox.RefundClearanceEventType)
-	if err != nil {
-		return fmt.Errorf("validate task event destinations: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var eventID, eventType, destination, action, targetKind string
-		if err := rows.Scan(&eventID, &eventType, &destination, &action, &targetKind); err != nil {
-			return fmt.Errorf("validate task event destinations: %w", err)
-		}
-		meta := eventMeta{
-			Source: source.name(), EventType: eventType, Action: action,
-			TargetKind: targetKind, Destination: destination,
-		}
-		if !outbox.IsTaskDestination(destination) || !d.registry.subscribed(destination, meta) {
-			return fmt.Errorf("task event %s has unknown or unconfigured destination %q", eventID, destination)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("validate task event destinations: %w", err)
-	}
-	return nil
 }
 
 func (d *Dispatcher) claimReadyFor(ctx context.Context, source *sourceBinding, destinations []string) ([]claimedEvent, error) {

@@ -40,10 +40,11 @@ type Outcome struct {
 
 // Result summarizes one DispatchDue pass.
 type Result struct {
-	Acknowledged int       `json:"acknowledged"`
-	Failed       int       `json:"failed"`
-	DeadLettered int       `json:"dead_lettered"`
-	Deliveries   []Outcome `json:"deliveries,omitempty"`
+	InFlightSources []string  `json:"in_flight_sources,omitempty"`
+	Acknowledged    int       `json:"acknowledged"`
+	Failed          int       `json:"failed"`
+	DeadLettered    int       `json:"dead_lettered"`
+	Deliveries      []Outcome `json:"deliveries,omitempty"`
 }
 
 // Dispatcher claims durable deliveries with leases, sends them, and records
@@ -127,6 +128,10 @@ func NewDispatcher(st *store.Store, c clock.Clock, cfg Config, registry *Registr
 // blocks or reorders another destination's stream. Sender failures are
 // recorded on the delivery, not returned as fatal.
 func (d *Dispatcher) DispatchDue(ctx context.Context) (Result, error) {
+	return d.dispatchDue(ctx, nil)
+}
+
+func (d *Dispatcher) dispatchDue(ctx context.Context, polls []sourcePoll) (Result, error) {
 	if d.store == nil {
 		return Result{}, fmt.Errorf("delivery store unavailable")
 	}
@@ -141,7 +146,14 @@ func (d *Dispatcher) DispatchDue(ctx context.Context) (Result, error) {
 	return dispatchAll(len(d.sources), func(i int) (Result, error) {
 		// Each poll owns just one outbox. A blocked validation, failed
 		// transaction or bad route cannot strand another outbox's leases.
-		result, err := d.dispatchSource(ctx, &d.sources[i], now, destinations)
+		run := func() (Result, error) { return d.dispatchSource(ctx, &d.sources[i], now, destinations) }
+		var result Result
+		var err error
+		if polls == nil {
+			result, err = run()
+		} else {
+			result, err = polls[i].collect(ctx, d.sources[i].name(), run)
+		}
 		if err != nil {
 			return result, fmt.Errorf("poll source %q: %w", d.sources[i].name(), err)
 		}
@@ -169,12 +181,17 @@ func dispatchAll(count int, run func(int) (Result, error)) (Result, error) {
 	wg.Wait()
 	var total Result
 	for _, r := range results {
-		total.Acknowledged += r.Acknowledged
-		total.Failed += r.Failed
-		total.DeadLettered += r.DeadLettered
-		total.Deliveries = append(total.Deliveries, r.Deliveries...)
+		total.add(r)
 	}
 	return total, errors.Join(errs...)
+}
+
+func (total *Result) add(r Result) {
+	total.InFlightSources = append(total.InFlightSources, r.InFlightSources...)
+	total.Acknowledged += r.Acknowledged
+	total.Failed += r.Failed
+	total.DeadLettered += r.DeadLettered
+	total.Deliveries = append(total.Deliveries, r.Deliveries...)
 }
 
 func (d *Dispatcher) dispatchDestination(ctx context.Context, source *sourceBinding, destination string) (Result, error) {
@@ -287,11 +304,18 @@ func (d *Dispatcher) Run(ctx context.Context, afterPoll ...func(context.Context)
 	d.RunObserved(ctx, nil, afterPoll...)
 }
 
-// RunObserved runs the same loop as Run and reports each completed poll,
-// including sender outcomes and any hook errors, on the loop goroutine.
+// RunObserved reports completed source results and hook errors on the loop
+// goroutine. Slow sources remain in InFlightSources until their results are
+// collected. Hooks run serially and never overlap the next round of hooks.
 func (d *Dispatcher) RunObserved(ctx context.Context, observe func(Result, error), afterPoll ...func(context.Context) error) {
+	polls := make([]sourcePoll, len(d.sources))
+	defer func() {
+		for i := range polls {
+			polls[i].wait()
+		}
+	}()
 	poll := func() {
-		result, err := d.dispatchAndLog(ctx, afterPoll...)
+		result, err := d.dispatchAndLog(ctx, polls, afterPoll...)
 		if observe != nil {
 			observe(result, err)
 		}
@@ -310,8 +334,8 @@ func (d *Dispatcher) RunObserved(ctx context.Context, observe func(Result, error
 	}
 }
 
-func (d *Dispatcher) dispatchAndLog(ctx context.Context, afterPoll ...func(context.Context) error) (Result, error) {
-	result, passErr := d.DispatchDue(ctx)
+func (d *Dispatcher) dispatchAndLog(ctx context.Context, polls []sourcePoll, afterPoll ...func(context.Context) error) (Result, error) {
+	result, passErr := d.dispatchDue(ctx, polls)
 	if passErr != nil && ctx.Err() == nil {
 		d.logger.ErrorContext(ctx, "event delivery pass failed", slog.Any("error", passErr))
 	}
@@ -324,6 +348,53 @@ func (d *Dispatcher) dispatchAndLog(ctx context.Context, afterPoll ...func(conte
 		}
 	}
 	return result, passErr
+}
+
+// Each source owns at most one worker. Allow fast sources to finish together
+// as in DispatchDue. A slow one keeps its context and leases, and subsequent
+// rounds check its completion without waiting or launching another worker.
+type sourcePoll struct {
+	done   chan struct{}
+	result Result
+	err    error
+}
+
+func (p *sourcePoll) collect(ctx context.Context, name string, run func() (Result, error)) (Result, error) {
+	var total Result
+	var previousErr error
+	if p.done != nil {
+		select {
+		case <-p.done:
+			// Catch up immediately, including events published after that pass.
+			total, previousErr = p.result, p.err
+		default:
+			return Result{InFlightSources: []string{name}}, nil
+		}
+	}
+	p.done = make(chan struct{})
+	go func() {
+		defer close(p.done)
+		p.result, p.err = run()
+	}()
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		total.InFlightSources = []string{name}
+		return total, previousErr
+	case <-ctx.Done():
+		return total, errors.Join(previousErr, ctx.Err())
+	case <-p.done:
+		p.done = nil
+		total.add(p.result)
+		return total, errors.Join(previousErr, p.err)
+	}
+}
+
+func (p *sourcePoll) wait() {
+	if p.done != nil {
+		<-p.done
+	}
 }
 
 func randToken() string {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -138,9 +139,10 @@ func validTableName(name string) bool {
 }
 
 type sourceBinding struct {
-	spec   Source
-	tables TableNames
-	store  *store.Store
+	progress *atomic.Pointer[materialized]
+	spec     Source
+	tables   TableNames
+	store    *store.Store
 }
 
 func bindSource(s Source) (sourceBinding, error) {
@@ -166,7 +168,7 @@ func bindSource(s Source) (sourceBinding, error) {
 			return sourceBinding{}, fmt.Errorf("source %q %s table %q is invalid", s.Name, label, name)
 		}
 	}
-	return sourceBinding{spec: s, tables: s.Tables, store: s.Store}, nil
+	return sourceBinding{spec: s, tables: s.Tables, store: s.Store, progress: new(atomic.Pointer[materialized])}, nil
 }
 
 func decodeSourceEnvelope(binding *sourceBinding, raw []byte) (Event, error) {

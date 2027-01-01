@@ -3,6 +3,8 @@ package delivery
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
@@ -50,7 +52,7 @@ func (d *Dispatcher) endpoint(method string) http.HandlerFunc {
 		var err error
 		if method == http.MethodGet {
 			q := r.URL.Query()
-			body, err = d.status(ctx, p, api.RequestID(ctx), strings.TrimSpace(q.Get("subject")), strings.TrimSpace(q.Get("destination")))
+			body, err = d.status(ctx, p, api.RequestID(ctx), strings.TrimSpace(q.Get("subject")), strings.TrimSpace(q.Get("destination")), parsePage(q))
 		} else {
 			handle := r.PathValue("id")
 			letter := parseLetterHandle(handle)
@@ -72,4 +74,19 @@ func (d *Dispatcher) endpoint(method string) http.HandlerFunc {
 
 func deliveryProblem(w http.ResponseWriter, r *http.Request, status int) {
 	api.WriteProblem(w, r, api.Problem{Type: api.TypeBlank, Title: http.StatusText(status), Status: status, Instance: api.RequestID(r.Context())})
+}
+
+func parsePage(q url.Values) page {
+	return page{limit: pageNumber(q, "limit", 100), offset: pageNumber(q, "offset", 0)}
+}
+
+func pageNumber(q url.Values, key string, fallback int) int {
+	if !q.Has(key) {
+		return fallback
+	}
+	n, err := strconv.Atoi(q.Get(key))
+	if err != nil || len(q[key]) != 1 {
+		return -1
+	}
+	return n
 }

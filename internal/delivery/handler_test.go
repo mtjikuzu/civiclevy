@@ -141,7 +141,7 @@ func TestRecoveryIsOfficeScopedAndHistoryFailureRollsBack(t *testing.T) {
 	requireEqual(t, "one destination", len(view.Deliveries), 1)
 	id := view.Deliveries[0].DeadLetter.ID
 	p := auth.Principal{ID: "other", Roles: []auth.Role{auth.RoleSupervisor}, Office: "B", Offices: []auth.Office{"B"}}
-	other, err := d.status(t.Context(), p, "read-other", "draft-one", "")
+	other, err := d.status(t.Context(), p, "read-other", "draft-one", "", page{limit: 100})
 	requireNoError(t, "read", err)
 	requireEqual(t, "other office", len(other.Deliveries), 0)
 	err = d.recoverLetter(t.Context(), p, "recover-other", parseLetterHandle(view.Deliveries[0].DeadLetter.Handle))
@@ -176,7 +176,11 @@ func TestSubjectRollupSeparatesIndependentSourceQueues(t *testing.T) {
 		{source: "registry", Destination: "local", State: StatePending},
 		{source: "filing", Destination: "local", State: StateAcknowledged},
 	}
-	requireEqual(t, "separate source streams", buildView(rows, "subject", "").Status, "partial")
+	p := statusPage{StatusView: StatusView{Counts: map[string]int{}}, streams: map[string]string{}}
+	for _, row := range rows {
+		p.record(row.source, row.Destination, row.State)
+	}
+	requireEqual(t, "separate source streams", rollup(p.streams), "partial")
 }
 
 func TestSeparateSourceWithoutAssignmentStaysHidden(t *testing.T) {

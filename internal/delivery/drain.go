@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -11,12 +12,15 @@ import (
 // CheckDrained checks every configured source after dispatchers and publishers
 // have stopped. It neither materializes deliveries nor advances retries.
 func (d *Dispatcher) CheckDrained(ctx context.Context) error {
-	if err := d.validateSources(ctx); err != nil {
-		return err
+	if d.sourceErr != nil {
+		return d.sourceErr
 	}
 	var failures []error
 	for i := range d.sources {
 		source := &d.sources[i]
+		if source.store == nil {
+			return fmt.Errorf("source %q store unavailable", source.name())
+		}
 		err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			return d.checkSourceDrained(ctx, tx, source)
 		})
@@ -30,13 +34,17 @@ func (d *Dispatcher) CheckDrained(ctx context.Context) error {
 type deliveryKey struct{ destination, eventID string }
 
 func (d *Dispatcher) checkSourceDrained(ctx context.Context, tx pgx.Tx, source *sourceBinding) error {
-	events, err := loadOutboxRows(ctx, tx, source)
+	events, err := loadOutboxRows(ctx, tx, source, idRange{through: math.MaxInt64}, 0)
 	if err != nil {
 		return err
 	}
 	expected := make(map[deliveryKey]struct{})
 	for _, row := range events {
-		for _, dest := range d.registry.subscribersFor(row.meta(source)) {
+		meta := row.meta(source)
+		if err := d.validateTask(row.eventID, meta); err != nil {
+			return err
+		}
+		for _, dest := range d.registry.subscribersFor(meta) {
 			expected[deliveryKey{dest, row.eventID}] = struct{}{}
 		}
 	}

@@ -164,7 +164,7 @@ func (a *app) startBackground(t *testing.T) {
 				t.Errorf("background delivery: %+v, error: %v", result, err)
 			}
 			// Require a complete idle poll that started after the server stopped.
-			if finishing && result.Acknowledged == 0 {
+			if finishing && result.Acknowledged == 0 && len(result.InFlightSources) == 0 {
 				cancel()
 			}
 			select {
