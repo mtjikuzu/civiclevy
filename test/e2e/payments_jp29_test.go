@@ -68,6 +68,8 @@ type jp29Claim struct {
 }
 
 type jp29Journey struct {
+	party   *a1sParty
+	holder  string
 	t       *testing.T
 	a       *app
 	seller  string
@@ -108,6 +110,7 @@ func newJP29Journey(t *testing.T) *jp29Journey {
 	}
 	holder := readJSONString(t, a.store, `SELECT p.display_name FROM party p
 		JOIN taxpayer t ON t.party = p.reference WHERE t.reference = $1`, party.taxpayerRef)
+	j.party, j.holder = party, holder
 	j.account = jp12CreatePayout(t, a, party.owner, party.taxpayerRef, holder, 1)
 	j.verifyPayoutAccount()
 	for _, spec := range jp29Specs() {

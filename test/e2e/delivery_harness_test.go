@@ -81,9 +81,13 @@ func (a *app) checkDrained(ctx context.Context, t *testing.T) {
 func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 	t.Helper()
 	rows, err := a.services.PaymentsStore.Query(ctx, `
-		SELECT r.reference, c.claim, i.state='failed', r.state='confirmed', t.state='paid',
+		SELECT r.reference, c.claim, i.state IN ('failed','recalled','unclaimed'), r.state='confirmed', t.state='paid',
+            (SELECT count(*) FROM payments.tourist_payout p
+                 WHERE p.claim=c.claim AND p.returned_at IS NOT NULL AND p.confirmed_at IS NOT NULL), r.revision,
+            (SELECT count(*) FROM payments.instruction
+             WHERE message='tourist_refund_reversed' AND state='answered' AND split_part(reference,':',1)=c.claim),
 		    (SELECT count(*) FROM payments.instruction
-		         WHERE message='tourist_refund_paid' AND reference=c.claim),
+		         WHERE message='tourist_refund_paid' AND split_part(reference,':',1)=c.claim),
 		    (SELECT count(*) FROM payments.outbox
 		         WHERE event_type=$1 AND subject=c.claim)
 		FROM payments.operator_reimbursement r
@@ -92,7 +96,7 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 		JOIN payments.payout_batch b ON b.reference=h.batch_reference
 		JOIN payments.operator_reimbursement_claim c ON c.reimbursement=r.reference
 		JOIN payments.tourist_claim t ON t.reference=c.claim
-		WHERE h.state='confirmed' AND (r.state='confirmed' OR i.state IN ('settled','failed')
+		WHERE h.state='confirmed' AND (r.state='confirmed' OR i.state IN ('settled','failed','recalled','unclaimed')
 		    OR (i.state='sent' AND (b.state='accepted' OR (h.attempts>0 AND h.last_error=''))))`, paymentsmodule.TouristClaimPaidType)
 	if err != nil {
 		t.Errorf("check operator payouts: %v", err)
@@ -100,25 +104,23 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 	}
 	defer rows.Close()
 	var claims []string
-	var entries []int64
+	var entries, reversals []int64
 	for rows.Next() {
 		var reimbursement, claim string
 		var rejected, confirmed, paid bool
-		var instructions, events int64
-		if err := rows.Scan(&reimbursement, &claim, &rejected, &confirmed, &paid, &instructions, &events); err != nil {
+		var instructions, events, reversed, prior, revision int64
+		if err := rows.Scan(&reimbursement, &claim, &rejected, &confirmed, &paid, &prior, &revision, &reversed, &instructions, &events); err != nil {
 			t.Errorf("read operator payout: %v", err)
 			return
 		}
 		if rejected {
 			t.Logf("rejected operator reimbursement %s for claim %s requires reconciliation", reimbursement, claim)
 		}
-		want := int64(1)
-		if rejected && !confirmed {
-			want = 0
-		}
-		if confirmed != paid || paid != (want == 1) || instructions != want || events != want {
+		want, wantReversed := expectedOperatorPostings(prior, revision, rejected)
+		if confirmed != paid || confirmed == rejected || instructions != want || events != want || reversed != wantReversed {
 			t.Errorf("incomplete operator reimbursement %s for claim %s", reimbursement, claim)
 		}
+		reversals = append(reversals, wantReversed)
 		claims = append(claims, claim)
 		entries = append(entries, want)
 	}
@@ -128,10 +130,23 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 	if len(claims) > 0 {
 		checkInstructions(ctx, t, a.accountingStore, `
 			SELECT 'operator claim ' || claim || ' has ' || count(e.business_reference) || ' ledger entries'
-			FROM unnest($1::text[], $2::bigint[]) AS expected(claim, entries)
-			LEFT JOIN ledger_entry e ON e.source=$3 AND e.kind='tourist_refund' AND e.business_reference=claim
-			GROUP BY claim, entries HAVING count(e.business_reference)<>entries`, claims, entries, paymentcontract.Source)
+			FROM unnest($1::text[], $2::bigint[], $4::bigint[]) AS expected(claim, entries, reversals)
+			LEFT JOIN ledger_entry e ON e.source=$3 AND e.kind='tourist_refund' AND split_part(e.business_reference,':',1)=claim
+            LEFT JOIN ledger_entry r ON r.reverses_entry_id=e.id AND r.kind='tourist_refund_reversal'
+			GROUP BY claim, entries, reversals HAVING count(e.id)<>entries OR count(r.id)<>reversals`, claims, entries, paymentcontract.Source, reversals)
 	}
+}
+
+// Each earlier direct settlement has a matching reversal. A rejection
+// at the initial revision predates the operator credit.
+func expectedOperatorPostings(prior, revision int64, rejected bool) (credits, reversals int64) {
+	if !rejected {
+		return prior + 1, prior
+	}
+	if revision > 1 {
+		return prior + 1, prior + 1
+	}
+	return prior, prior
 }
 
 // Count each operator share separately. A direct reservation is live even
@@ -148,8 +163,8 @@ func (a *app) checkTouristRoutes(ctx context.Context, t *testing.T) {
 			UNION ALL
 			SELECT coalesce(i.tourist_claim_reference,p.claim), coalesce(i.batch_reference,'direct'),
 			       i.state, i.amount_minor, p.state IS DISTINCT FROM 'paid', false
-			FROM payments.tourist_payout p FULL JOIN payments.payout_instruction i
-			     ON i.tourist_claim_reference=p.claim AND i.state<>'withdrawn'
+			FROM (SELECT * FROM payments.tourist_payout WHERE returned_at IS NULL) p FULL JOIN payments.payout_instruction i
+			     ON i.tourist_claim_reference=p.claim AND i.state IN ('queued','sent','settled')
 			WHERE (i.tourist_claim_reference IS NOT NULL AND i.state IN ('queued','sent','settled'))
 			   OR (i.batch_reference IS NULL AND p.state='queued')
 		)
@@ -190,11 +205,11 @@ func (a *app) checkTouristRoutes(ctx context.Context, t *testing.T) {
 	}
 	if len(claims) > 0 {
 		checkInstructions(ctx, t, a.accountingStore, `
-			SELECT claim || ' settled ' || amount || ', ledger credits ' || coalesce(sum(l.amount_minor),0)
+			SELECT claim || ' settled ' || amount || ', ledger credits ' || coalesce(sum(CASE WHEN l.side='credit' THEN l.amount_minor ELSE -l.amount_minor END),0)
 			FROM unnest($1::text[], $2::bigint[]) AS expected(claim,amount)
-			LEFT JOIN ledger_entry e ON e.source=$3 AND e.kind='tourist_refund' AND e.business_reference=claim
-			LEFT JOIN ledger_line l ON l.entry_id=e.id AND l.side='credit' AND l.bank_account<>''
-			GROUP BY claim, amount HAVING coalesce(sum(l.amount_minor),0)<>amount`, claims, amounts, paymentcontract.Source)
+			LEFT JOIN ledger_entry e ON e.source=$3 AND e.kind IN ('tourist_refund','tourist_refund_reversal') AND split_part(e.business_reference,':',1)=claim
+			LEFT JOIN ledger_line l ON l.entry_id=e.id AND l.bank_account<>''
+			GROUP BY claim, amount HAVING coalesce(sum(CASE WHEN l.side='credit' THEN l.amount_minor ELSE -l.amount_minor END),0)<>amount`, claims, amounts, paymentcontract.Source)
 	}
 }
 

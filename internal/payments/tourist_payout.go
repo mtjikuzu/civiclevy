@@ -18,13 +18,14 @@ const (
 	TouristClaimPaidType   = paymentcontract.TypePrefix + TouristClaimPaidAction
 	SchemaTouristClaimPaid = "TouristClaimPaid"
 
-	touristRefundPaidMessage  = "tourist_refund_paid"
-	touristRefundPaidSchema   = "TouristRefundPaid"
-	touristRefundPurpose      = "refund"
-	touristPayoutQueuedAction = "tourist_claim_payout_queued"
-	touristPayoutPaidAction   = TouristClaimPaidAction
-	touristPayoutAuditPurpose = "tourist_payout"
-	fieldPayingAccount        = "paying_account"
+	touristRefundPaidMessage    = "tourist_refund_paid"
+	touristRefundPaidSchema     = "TouristRefundPaid"
+	touristRefundPurpose        = "refund"
+	touristPayoutQueuedAction   = "tourist_claim_payout_queued"
+	touristPayoutReturnedAction = "tourist_payout_returned"
+	touristPayoutPaidAction     = TouristClaimPaidAction
+	touristPayoutAuditPurpose   = "tourist_payout"
+	fieldPayingAccount          = "paying_account"
 
 	payoutAccountPointer   = "/payout_account_reference"
 	payoutEvidenceDetail   = "Supply the 64-digit hexadecimal SHA-256 hash of the payment evidence."

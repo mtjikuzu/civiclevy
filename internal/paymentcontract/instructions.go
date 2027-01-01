@@ -26,6 +26,10 @@ const (
 	VerificationDepositAction = "verification_deposit_paid"
 	// VerificationDepositSchema identifies the verification deposit payload.
 	VerificationDepositSchema = "VerificationDepositPaid"
+	TouristReversalAction     = "tourist_refund_reversed"
+	TouristReversalSchema     = "TouristRefundReversed"
+	DepositReversalAction     = "verification_deposit_reversed"
+	DepositReversalSchema     = "VerificationDepositReversed"
 	// RefundAgencyOffsetAction names the agency offset instruction.
 	RefundAgencyOffsetAction = "refund_agency_offset"
 )
@@ -51,6 +55,8 @@ func Instructions() map[string]Definition {
 		"refund_recalled":              {"RefundRecalled", func() Instruction { return &Refund{} }},
 		RefundInterestAction:           {RefundInterestSchema, func() Instruction { return &RefundInterestDue{} }},
 		"tourist_refund_paid":          {"TouristRefundPaid", func() Instruction { return &TouristRefundPaid{} }},
+		TouristReversalAction:          {TouristReversalSchema, func() Instruction { return &PayoutReversal{} }},
+		DepositReversalAction:          {DepositReversalSchema, func() Instruction { return &PayoutReversal{} }},
 		VerificationDepositAction:      {VerificationDepositSchema, func() Instruction { return &VerificationDepositPaid{} }},
 		ActionPaymentProblemReported:   {SchemaPaymentProblemReported, func() Instruction { return &PaymentProblemReported{} }},
 		"plan_activated":               {"PlanActivated", func() Instruction { return &PlanActivated{} }},
@@ -166,14 +172,40 @@ func (p *RefundInterestDue) validate(v *validator) {
 // TouristRefundPaid identifies the paid claim independently of taxpayer accounts.
 type TouristRefundPaid struct {
 	header
+	Attempt        int    `json:"attempt,omitempty"`
 	ClaimReference string `json:"claim_reference"`
 	Amount         string `json:"amount"`
 	BankAccount    string `json:"bank_account"`
 }
 
+// TouristPaymentReference keeps existing keys stable and separates explicit retries.
+func TouristPaymentReference(claim string, attempt int) string {
+	if attempt < 2 {
+		return claim
+	}
+	return fmt.Sprintf("%s:%d", claim, attempt)
+}
+
+// PayoutReversal identifies the original payment and expected amount.
+type PayoutReversal struct {
+	header
+	PaymentReference string `json:"payment_reference"`
+	Amount           string `json:"amount"`
+}
+
+// Subject orders reversals by the original payment reference.
+func (p PayoutReversal) Subject() string { return p.PaymentReference }
+func (p *PayoutReversal) validate(v *validator) {
+	v.required("/payment_reference", p.PaymentReference)
+	v.money(amountPath, &p.Amount, false)
+}
+
 // Subject orders delivery by claim reference.
 func (p TouristRefundPaid) Subject() string { return p.ClaimReference }
 func (p *TouristRefundPaid) validate(v *validator) {
+	if p.Attempt != 0 {
+		v.positive("/attempt", p.Attempt)
+	}
 	v.required("/claim_reference", p.ClaimReference)
 	v.money(amountPath, &p.Amount, false)
 	v.required(bankAccountPath, p.BankAccount)

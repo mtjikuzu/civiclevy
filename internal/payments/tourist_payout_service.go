@@ -144,7 +144,7 @@ func (s *TouristPayoutService) payoutTx(ctx context.Context, tx pgx.Tx,
 		return TouristClaim{}, err
 	}
 	payout := storedTouristPayout{
-		Claim: row.Reference, Mode: row.PayoutMode, AmountMinor: amountMinor,
+		Claim: row.Reference, Attempt: row.PayoutAttempt, Mode: row.PayoutMode, AmountMinor: amountMinor,
 		PayingAccount: paying, PayoutAccountReference: input.PayoutAccountReference,
 		EvidenceSHA256: input.EvidenceSHA256, State: touristPayoutStateQueued,
 		RecordedBy: string(cmd.actor.ID), RecordedAt: now, Revision: 1,
@@ -181,10 +181,7 @@ func (s *TouristPayoutService) confirm(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return TouristClaim{}, err
 	}
-	if err := appendTouristRefundPaid(ctx, tx, view, money.String(), paying, at); err != nil {
-		return TouristClaim{}, err
-	}
-	if err := appendTouristClaimPaidEvent(ctx, tx, view, money.String(), paying, at); err != nil {
+	if err := appendTouristPayment(ctx, tx, view, paid.PayoutAttempt, money.String(), paying, at); err != nil {
 		return TouristClaim{}, err
 	}
 	if err := s.writePayoutHistory(ctx, tx, cmd, before, paid, touristPayoutPaidAction,
@@ -194,29 +191,29 @@ func (s *TouristPayoutService) confirm(ctx context.Context, tx pgx.Tx,
 	return view, nil
 }
 
-func appendTouristRefundPaid(ctx context.Context, tx pgx.Tx, claim TouristClaim,
+func appendTouristPayment(ctx context.Context, tx pgx.Tx, claim TouristClaim, attempt int,
 	amount, paying string, at time.Time,
 ) error {
 	payload := &paymentcontract.TouristRefundPaid{
 		ClaimReference: claim.Reference, Amount: amount, BankAccount: paying,
 	}
+	if attempt > 1 {
+		payload.Attempt = attempt
+	}
+	ref := paymentcontract.TouristPaymentReference(claim.Reference, attempt)
 	*payload.Marker() = domain.VersionOne(touristRefundPaidSchema)
 	_, err := AppendInstruction(ctx, tx, at, InstructionRequest{
-		Message: touristRefundPaidMessage, Reference: claim.Reference, Payload: payload,
+		Message: touristRefundPaidMessage, Reference: ref, Payload: payload,
 	})
-	return err
-}
-
-func appendTouristClaimPaidEvent(ctx context.Context, tx pgx.Tx, claim TouristClaim,
-	amount, paying string, at time.Time,
-) error {
-	payload := touristClaimPaidPayload(claim, amount, paying)
-	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(touristClaimPaidPayload(claim, amount, paying))
 	if err != nil {
 		return err
 	}
 	return appendPaymentEvent(ctx, tx, Event{
-		ID: touristPayoutPaidAction + ":" + claim.Reference, Type: TouristClaimPaidType,
+		ID: touristPayoutPaidAction + ":" + ref, Type: TouristClaimPaidType,
 		Subject: claim.Reference, Time: at, Data: data,
 	}, claim.Revision)
 }

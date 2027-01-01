@@ -98,12 +98,6 @@ func incrementMicroDepositCodeAttempts(ctx context.Context, tx pgx.Tx,
 	return updated, err
 }
 
-func closeMicroDepositCheck(ctx context.Context, tx pgx.Tx, check pendingMicroDepositCheck,
-	cmd payoutVerification, state string,
-) error {
-	return decideMicroDepositCheck(ctx, tx, check, cmd, state)
-}
-
 func markMicroDepositCodeVerified(ctx context.Context, tx pgx.Tx, check pendingMicroDepositCheck,
 	cmd payoutVerification,
 ) error {

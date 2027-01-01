@@ -177,3 +177,20 @@ func TestBuildMessageFixtureOutputIsStable(t *testing.T) {
 		t.Fatalf("payload not stable: %s vs %s", first, again)
 	}
 }
+
+func TestSimulationCannotAllocateTouristRetry(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{"message":"tourist_refund_paid","claim_reference":"CLM-3","amount":"24","bank_account":"BANK-2","attempt":2}`)
+	if _, _, err := BuildMessage(raw, 2); err == nil {
+		t.Fatal("simulator chose a new payout attempt")
+	}
+	if Valid(&TouristRefundPaid{ClaimReference: "CLM-3", Amount: "24", BankAccount: "BANK-2", Attempt: -1}) {
+		t.Fatal("negative attempt accepted")
+	}
+	if got := TouristPaymentReference("CLM-3", 1); got != "CLM-3" {
+		t.Fatalf("first payment changed reference to %q", got)
+	}
+	if got := TouristPaymentReference("CLM-3", 2); got != "CLM-3:2" {
+		t.Fatalf("retry reference = %s", got)
+	}
+}

@@ -300,6 +300,9 @@ func (s *PayoutBatchService) cancelTx(ctx context.Context, tx pgx.Tx,
 	if err := updatePayoutBatchCancelled(ctx, tx, updated, row.Revision); err != nil {
 		return PayoutBatch{}, err
 	}
+	if err := s.cancelReimbursements(ctx, tx, actor, requestID, instructions); err != nil {
+		return PayoutBatch{}, err
+	}
 	affected, err := withdrawPayoutInstructions(ctx, tx, row.Reference)
 	if err != nil {
 		return PayoutBatch{}, err

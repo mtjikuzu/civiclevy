@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 // Both routes lock claims in reference order before locking destinations.
@@ -36,11 +37,14 @@ func touristClaimsReserved(ctx context.Context, tx pgx.Tx, refs []string, except
 	var reserved bool
 	err := tx.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM payments.operator_reimbursement_claim
-		        WHERE claim=ANY($1) AND reimbursement<>$2)
-		OR EXISTS (SELECT 1 FROM payments.tourist_payout WHERE claim=ANY($1))
+		        WHERE claim=ANY($1) AND NOT released AND reimbursement<>$2)
+		OR EXISTS (SELECT 1 FROM payments.tourist_payout p WHERE p.claim=ANY($1)
+		           AND (p.returned_at IS NULL OR (p.confirmed_at IS NOT NULL AND NOT EXISTS (
+		               SELECT FROM payments.instruction a WHERE a.source=$4 AND a.message=$3 AND a.state='answered'
+		                 AND a.reference=p.reversal_reference))))
 		OR EXISTS (SELECT 1 FROM payments.payout_instruction
-		           WHERE tourist_claim_reference=ANY($1) AND state<>'withdrawn')`,
-		refs, exceptReimbursement).Scan(&reserved)
+		           WHERE tourist_claim_reference=ANY($1) AND state IN ('queued','sent','settled'))`,
+		refs, exceptReimbursement, paymentcontract.TouristReversalAction, Source).Scan(&reserved)
 	return reserved, err
 }
 
@@ -61,7 +65,7 @@ func queuedTouristPayout(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 	if err != nil {
 		return storedTouristPayout{}, err
 	}
-	claimed, err := operatorClaimReimbursed(ctx, tx, row.Reference)
+	claimed, err := directPayoutBlocked(ctx, tx, row)
 	if err != nil {
 		return storedTouristPayout{}, err
 	}
@@ -69,6 +73,25 @@ func queuedTouristPayout(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 		return storedTouristPayout{}, touristPayoutConflict()
 	}
 	return payout, nil
+}
+
+// Earlier failures can have a queued payout with no recorded return. Do
+// not let another batch reuse its bank ID while it awaits reconciliation.
+func directPayoutBlocked(ctx context.Context, tx pgx.Tx, row storedTouristClaim) (bool, error) {
+	ref := paymentcontract.TouristPaymentReference(row.Reference, row.PayoutAttempt)
+	var blocked bool
+	err := tx.QueryRow(ctx, `SELECT
+		EXISTS (SELECT FROM payments.operator_reimbursement_claim WHERE claim=$1 AND NOT released)
+		OR EXISTS (SELECT FROM payments.payout_instruction
+		           WHERE tourist_claim_reference=$1 AND end_to_end_id=$2
+		             AND state IN ('failed','recalled','unclaimed'))`,
+		row.Reference, touristPayoutEndToEndID(ref)).Scan(&blocked)
+	return blocked, err
+}
+
+func matchesTouristAttempt(row storedTouristClaim, payout storedTouristPayout, instruction storedPayoutInstruction) bool {
+	ref := paymentcontract.TouristPaymentReference(row.Reference, row.PayoutAttempt)
+	return payout.Attempt == row.PayoutAttempt && instruction.EndToEndID == touristPayoutEndToEndID(ref)
 }
 
 func directInstructionPayout(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
@@ -79,7 +102,7 @@ func directInstructionPayout(ctx context.Context, tx pgx.Tx, pack *countrypack.P
 		return storedTouristPayout{}, err
 	}
 	if payout.AmountMinor != instruction.AmountMinor || payout.PayoutAccountReference != instruction.PayoutAccountReference ||
-		instruction.EndToEndID != touristPayoutEndToEndID(row.Reference) {
+		!matchesTouristAttempt(row, payout, instruction) {
 		return storedTouristPayout{}, touristPayoutConflict()
 	}
 	return payout, nil
@@ -94,6 +117,36 @@ type lockedReimbursementLine struct {
 // checking the owner, mode and state, even if the channel already has the file.
 func lockReimbursementLines(ctx context.Context, tx pgx.Tx, row storedOperatorReimbursement,
 ) ([]lockedReimbursementLine, error) {
+	lines, err := lockReimbursementMembers(ctx, tx, row)
+	if err != nil {
+		return nil, err
+	}
+	want := TouristClaimStateExitValidated
+	if row.State == OperatorReimbursementStateConfirmed {
+		want = TouristClaimStatePaid
+	}
+	refs := make([]string, len(lines))
+	for i, line := range lines {
+		if line.claim.PayoutMode != countrypack.TouristRefundPayoutOperator || line.claim.State != want {
+			return nil, touristPayoutConflict()
+		}
+		refs[i] = line.claim.Reference
+	}
+	reserved, err := touristClaimsReserved(ctx, tx, refs, row.Reference)
+	if err != nil {
+		return nil, err
+	}
+	if reserved {
+		return nil, touristPayoutConflict()
+	}
+	return lines, nil
+}
+
+// Cancellation also locks the members in claim order and verifies the
+// frozen amounts. It must be able to remove an unsigned reservation even
+// when another route owns a claim.
+func lockReimbursementMembers(ctx context.Context, tx pgx.Tx, row storedOperatorReimbursement,
+) ([]lockedReimbursementLine, error) {
 	lines, err := loadOperatorReimbursementClaims(ctx, tx, row.Reference)
 	if err != nil {
 		return nil, err
@@ -106,23 +159,14 @@ func lockReimbursementLines(ctx context.Context, tx pgx.Tx, row storedOperatorRe
 	if err != nil {
 		return nil, err
 	}
-	reserved, err := touristClaimsReserved(ctx, tx, refs, row.Reference)
-	if err != nil {
-		return nil, err
-	}
 	total, err := operatorReimbursementTotal(lines)
-	if reserved || err != nil || total != row.TotalMinor {
+	if err != nil || total != row.TotalMinor {
 		return nil, touristPayoutConflict()
-	}
-	want := TouristClaimStateExitValidated
-	if row.State == OperatorReimbursementStateConfirmed {
-		want = TouristClaimStatePaid
 	}
 	locked := make([]lockedReimbursementLine, len(lines))
 	for i, line := range lines {
 		claim := claims[line.Claim]
-		if claim.PayoutMode != countrypack.TouristRefundPayoutOperator ||
-			claim.OperatorPrincipal != row.SubmittedBy || claim.State != want ||
+		if claim.OperatorPrincipal != row.SubmittedBy ||
 			claim.Currency != row.Currency || claim.FractionalDigits != row.FractionalDigits {
 			return nil, touristPayoutConflict()
 		}
@@ -160,7 +204,7 @@ func guardTouristSend(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 			err = guardOperatorSend(ctx, tx, instruction)
 		case instruction.TouristClaimReference != "":
 			_, err = directInstructionPayout(ctx, tx, pack, claims[instruction.TouristClaimReference], instruction)
-		default:
+		case instruction.VerificationDepositReference != "":
 			continue
 		}
 		if err != nil {

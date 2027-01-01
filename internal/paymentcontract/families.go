@@ -53,6 +53,8 @@ var actionFamilies = map[string]string{
 	"refund_recalled":              FamilyRefund,
 	RefundInterestAction:           FamilyRefund,
 	VerificationDepositAction:      FamilyRefund,
+	DepositReversalAction:          FamilyRefund,
+	TouristReversalAction:          FamilyTouristRefund,
 	"plan_activated":               FamilyPlan,
 	"plan_terminated":              FamilyPlan,
 	"tourist_refund_paid":          FamilyTouristRefund,

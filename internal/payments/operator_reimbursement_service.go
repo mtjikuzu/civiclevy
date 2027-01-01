@@ -219,8 +219,8 @@ func ensureOperatorClaimsUnclaimed(ctx context.Context, tx pgx.Tx, refs []string
 		return err
 	}
 	if reserved {
-		return domain.NewConflict(domain.ReasonClaimAlreadyPaid,
-			operatorReimbursementClaimsPointer, operatorReimbursementClaimPaidDetail)
+		return domain.NewConflict(domain.ReasonInvalidState,
+			operatorReimbursementClaimsPointer, "A claim is reserved for another payout or awaiting reconciliation.")
 	}
 	return nil
 }

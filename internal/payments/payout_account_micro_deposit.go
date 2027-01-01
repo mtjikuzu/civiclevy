@@ -201,7 +201,7 @@ func (s *PayoutAccountService) expireOldMicroDepositForRestart(ctx context.Conte
 	if !payoutMicroDepositExpired(day, check.ExpiresOn) {
 		return storedPayoutAccount{}, payoutAccountStateConflict()
 	}
-	if err := closeMicroDepositCheck(ctx, tx, check, cmd, payoutCheckStateRejected); err != nil {
+	if err := decideMicroDepositCheck(ctx, tx, check, cmd, payoutCheckStateRejected); err != nil {
 		return storedPayoutAccount{}, err
 	}
 	next := payoutTransition{state: PayoutAccountStateRejected}
@@ -297,7 +297,7 @@ func (s *PayoutAccountService) missingMicroDepositCheck(ctx context.Context, tx 
 func (s *PayoutAccountService) expireMicroDepositCheck(ctx context.Context, tx pgx.Tx,
 	row storedPayoutAccount, check pendingMicroDepositCheck, cmd payoutVerification,
 ) (PayoutAccount, error) {
-	if err := closeMicroDepositCheck(ctx, tx, check, cmd, payoutCheckStateRejected); err != nil {
+	if err := decideMicroDepositCheck(ctx, tx, check, cmd, payoutCheckStateRejected); err != nil {
 		return PayoutAccount{}, err
 	}
 	next := payoutTransition{state: PayoutAccountStateRejected}
@@ -320,7 +320,7 @@ func (s *PayoutAccountService) recordWrongMicroDepositCode(ctx context.Context, 
 		return PayoutAccount{}, err
 	}
 	if used >= s.pack.Payments.PayoutAccounts.VerificationAttemptLimit() {
-		if err := closeMicroDepositCheck(ctx, tx, updated, cmd, payoutCheckStateRejected); err != nil {
+		if err := decideMicroDepositCheck(ctx, tx, updated, cmd, payoutCheckStateRejected); err != nil {
 			return PayoutAccount{}, err
 		}
 		next := payoutTransition{state: PayoutAccountStateRejected}

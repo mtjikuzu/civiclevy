@@ -103,6 +103,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertRefundRecalled(t, enabled, svc.Dispatcher, accounting)
 	drainPaymentAnswers(t, svc.Dispatcher)
 	assertWiringReturnSettled(t, st)
+	assertPayoutReversals(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -763,5 +764,16 @@ func TestPublishOffsetAppliedRepliesToPayments(t *testing.T) {
 		AND data->'offsets'->0->>'agency_claim_reference'='CLAIM-1'
 		AND data->'offsets'->0->>'amount'='2000.00'`) != 1 {
 		t.Fatal("refund_offset_applied was not published for the refund")
+	}
+}
+
+func assertPayoutReversals(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, st *accounting.Store) {
+	t.Helper()
+	deliverInstruction(t, h, dispatcher, `{"message":"tourist_refund_reversed","payment_reference":"CLM-1","amount":"240.00"}`)
+	deliverInstruction(t, h, dispatcher, `{"message":"verification_deposit_paid","deposit_reference":"VD-3","amount":"0.37","bank_account":"refunds"}`)
+	deliverInstruction(t, h, dispatcher, `{"message":"verification_deposit_reversed","payment_reference":"VD-3","amount":"0.37"}`)
+	if countRows(t, st, `SELECT count(*) FROM ledger_entry WHERE reverses_entry_id IS NOT NULL
+		AND kind IN ('tourist_refund_reversal','verification_deposit_reversal')`) != 2 {
+		t.Fatal("missing payout reversal")
 	}
 }

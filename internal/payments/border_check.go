@@ -194,7 +194,8 @@ var touristClaimMoves = map[string][]string{
 	},
 	TouristClaimStateInspectionRequired: {TouristClaimStateExitValidated, TouristClaimStateRejectedBorder, TouristClaimStateExpired},
 	TouristClaimStateExitValidated:      {TouristClaimStatePayoutQueued, TouristClaimStatePaid},
-	TouristClaimStatePayoutQueued:       {TouristClaimStatePaid},
+	TouristClaimStatePayoutQueued:       {TouristClaimStatePaid, TouristClaimStateExitValidated},
+	TouristClaimStatePaid:               {TouristClaimStateExitValidated},
 }
 
 func touristClaimCanMove(from, to string) bool {

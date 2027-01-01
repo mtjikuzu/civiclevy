@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -359,7 +360,7 @@ func (s *PayoutBatchService) preparedBatchClaim(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return nil, err
 	}
-	return &batchClaim{kind: batchClaimTourist, reference: row.Reference,
+	return &batchClaim{kind: batchClaimTourist, reference: row.Reference, attempt: row.PayoutAttempt,
 		payoutAccountRef: payout.PayoutAccountReference, amountMinor: payout.AmountMinor}, nil
 }
 
@@ -377,7 +378,7 @@ func buildPayoutInstructions(row storedPayoutBatch, claims []batchClaim,
 		endReference := claim.reference
 		switch claim.kind {
 		case batchClaimTourist:
-			endReference = touristPayoutEndToEndID(claim.reference)
+			endReference = touristPayoutEndToEndID(paymentcontract.TouristPaymentReference(claim.reference, claim.attempt))
 		case batchClaimOperatorReimbursement:
 			endReference = operatorReimbursementEndToEndID(claim.reference)
 		}
@@ -585,6 +586,9 @@ func (s *PayoutBatchService) withdrawTx(ctx context.Context, tx pgx.Tx,
 	}
 	before, err := payoutBatchView(row, instructions)
 	if err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := s.cancelReimbursements(ctx, tx, actor, requestID, instructions); err != nil {
 		return PayoutBatch{}, err
 	}
 	after, err := s.markBatchWithdrawn(ctx, tx, row, instructions, actor.ID)

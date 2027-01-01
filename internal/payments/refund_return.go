@@ -204,7 +204,8 @@ func suspendReturnedAccount(ctx context.Context, tx pgx.Tx, writer *audit.Writer
 	if err != nil {
 		return err
 	}
-	if row.State == PayoutAccountStateSuspended {
+	// A superseded destination must never become eligible for a suspension lift.
+	if row.State == PayoutAccountStateSuspended || row.State == PayoutAccountStateSuperseded {
 		return nil
 	}
 	after, err := updatePayoutAccountState(ctx, tx, row,

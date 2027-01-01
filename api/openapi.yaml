@@ -8005,7 +8005,7 @@ paths:
       operationId: post_api_v1_payout_batches_batch_withdrawal
       tags: [Payments]
       summary: Withdraw a prepared payout batch
-      description: The officer who prepared a prepared payout batch withdraws it, withdrawing its instructions so its claims are queued again for a later batch. Another officer receives 403 owner_only and a batch that is not prepared answers 409 invalid_state. A missing batch receives 404.
+      description: The officer who prepared a prepared payout batch withdraws it, withdrawing its instructions so its claims are queued again for a later batch. A withdrawn operator instruction cancels its reimbursement and releases its claims. Another officer receives 403 owner_only and a batch that is not prepared answers 409 invalid_state. A missing batch receives 404.
       parameters:
         - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -8103,7 +8103,7 @@ paths:
       operationId: post_api_v1_payout_batches_batch_cancellation
       tags: [Payments]
       summary: Cancel a prepared payout batch
-      description: A treasury officer with release_payout cancels a prepared payout batch before release. The batch moves to cancelled, its instructions move to withdrawn and its claims can join a later batch. A released batch answers 409 batch_already_released, another non-prepared state answers 409 invalid_state, a missing batch answers 404 and a caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout cancels a prepared payout batch before release. The batch moves to cancelled, its instructions move to withdrawn and its claims can join a later batch. Cancellation releases the claims of an unsigned operator reimbursement and marks it cancelled. A released batch answers 409 batch_already_released, another non-prepared state answers 409 invalid_state, a missing batch answers 404 and a caller without the release payout role receives 403 role_missing.
       parameters:
         - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -8194,7 +8194,7 @@ paths:
       operationId: post_api_v1_payout_status_files
       tags: [Payments]
       summary: Load a payout status file
-      description: A treasury officer with release_payout uploads a pain.002 payment status report for a released payout batch. The file is accepted as a multipart file part named file or as a raw XML body. Files are deduplicated by SHA-256 digest; loading the same file again answers 409 status_file_already_loaded and changes nothing. A malformed or unknown document answers 422 status_file_malformed at /file and a transaction naming an instruction the batch does not hold answers 422 end_to_end_unknown at /file. Statuses are applied in order of the bank creation instant. A matching accepted or rejected group or a settled or rejected instruction confirms the whole handoff before settlement and prevents further file delivery. An accepted group moves a released batch to accepted. A settled transaction moves its sent instruction to settled. For ordinary refunds it sends refund_disbursed for the instruction payable. A batch with some settled instructions is part_settled and one with all settled instructions is settled. A rejected transaction moves its sent instruction to failed. For ordinary refunds this sends refund_failed once with the bank reason. Group rejection also fails the single operator instruction. An operator confirmation or direct settlement conflicting with another tourist payout answers 409 invalid_state and rolls back. A status file created before the latest applied status, or one that would move an instruction backwards, is stored with applied false and changes nothing. A caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout uploads a pain.002 payment status report for a released payout batch. The file is accepted as a multipart file part named file or as a raw XML body. Files are deduplicated by SHA-256 digest; loading the same file again answers 409 status_file_already_loaded and changes nothing. A malformed or unknown document answers 422 status_file_malformed at /file and a transaction naming an instruction the batch does not hold answers 422 end_to_end_unknown at /file. Statuses are applied in order of the bank creation instant. A matching accepted or rejected group or a settled or rejected instruction confirms the whole handoff before settlement and prevents further file delivery. An accepted group moves a released batch to accepted. A settled transaction moves its sent instruction to settled. For ordinary refunds it sends refund_disbursed for the instruction payable. A batch with some settled instructions is part_settled and one with all settled instructions is settled. A rejected transaction moves its sent instruction to failed. For ordinary refunds this sends refund_failed once with the bank reason. Later account verification changes do not prevent outcomes on released lines. Group rejection also fails the single operator instruction. Rejection after channel confirmation reverses the operator credits and returns the reimbursement to pending for reconciliation. Direct tourist rejections restore exit_validated. A failed deposit closes its matching pending challenge. An operator confirmation or direct settlement conflicting with another tourist payout answers 409 invalid_state and rolls back. A status file created before the latest applied status, or one that would move an instruction backwards, is stored with applied false and changes nothing. A caller without the release payout role receives 403 role_missing.
       requestBody:
         required: true
         content:
@@ -8245,7 +8245,7 @@ paths:
       operationId: post_api_v1_payout_instructions_instruction_outcome
       tags: [Payments]
       summary: Record a payout instruction outcome
-      description: A treasury officer with release_payout records failed, unclaimed or written-back outcome for one payout instruction. The instruction is identified by its end_to_end_id. failed moves a sent instruction to failed and sends refund_failed; unclaimed moves a settled instruction to unclaimed; written_back moves a settled instruction to recalled and sends refund_recalled. Once Accounting answers refund_returned the claim moves to returned, the payout account is suspended with the recorded bank reason and refund_returned_notified is published. An unknown outcome answers 422 outcome_unknown at /outcome. An instruction that already has an outcome or cannot take the requested transition answers 409 payout_already_settled. An unknown instruction answers 404 and a caller without the release payout role receives 403 role_missing.
+      description: A treasury officer with release_payout records failed, unclaimed or written-back outcome for one payout instruction. The instruction is identified by its end_to_end_id. For ordinary refunds, failed moves a sent instruction to failed and sends refund_failed; unclaimed moves a settled instruction to unclaimed; written_back moves a settled instruction to recalled and sends refund_recalled. Once Accounting answers refund_returned the claim moves to returned, the payout account is suspended unless already superseded and refund_returned_notified is published. Direct tourist failures and returns restore exit_validated. Operator claims stay reserved for reconciliation. A deposit failure or return rejects its matching pending challenge so a fresh challenge can start. Paid tourist and deposit returns reverse the original credits. Conflicting payment evidence answers 409 invalid_state. An unknown outcome answers 422 outcome_unknown at /outcome. An instruction that already has an outcome or cannot take the requested transition answers 409 payout_already_settled. An unknown instruction answers 404 and a caller without the release payout role receives 403 role_missing.
       parameters:
         - { name: instruction, in: path, required: true, schema: { type: string }, example: RFC-1 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -8711,7 +8711,7 @@ paths:
       operationId: post_api_v1_tourist_claims_claim_payout
       tags: [Payments]
       summary: Pay a tourist claim
-      description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once. Reusing a card receipt digest for another card claim returns 409 evidence_conflict at /evidence_sha256 regardless of letter case. A cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim waiting for an inspection answers 409 inspection_pending, a claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. A claim reserved for an operator reimbursement answers 409 invalid_state. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
+      description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once. Reusing a card receipt digest for another card claim returns 409 evidence_conflict at /evidence_sha256 regardless of letter case. A cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim waiting for an inspection answers 409 inspection_pending, a claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. A claim reserved for an operator reimbursement or awaiting reversal answers 409 invalid_state. After failure or completed reversal, a new request and batch use a fresh bank identifier. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
       x-access-policy:
@@ -8763,7 +8763,7 @@ paths:
       operationId: post_api_v1_operator_reimbursements
       tags: [Payments]
       summary: Claim an operator reimbursement
-      description: An operator claims one reimbursement for a list of its exit-validated, unpaid tourist claims with payout mode operator and names a verified payout account. An exit-validated claim with another payout mode refuses the list with 409 invalid_state at /claims/{index}. A mode mismatch in an existing reimbursement blocks release and confirmation with 409 invalid_state pending reconciliation. The request reserves all claims. An individually queued claim refuses the list with 409 exit_not_validated. One prepared payout instruction carries the total until a treasury officer releases it. On channel confirmation or bank acceptance or settlement each claim is paid, tourist_refund_paid is sent for each claim, and tourist_claim_paid is published. A claim whose exit is not validated answers 409 exit_not_validated at its claim pointer, a claim of another operator answers 403 not_claim_operator, and a claim already paid or reserved for reimbursement answers 409 claim_already_paid.
+      description: An operator claims one reimbursement for a list of its exit-validated, unpaid tourist claims with payout mode operator and names a verified payout account. An exit-validated claim with another payout mode refuses the list with 409 invalid_state at /claims/{index}. A mode mismatch in an existing reimbursement blocks release and confirmation with 409 invalid_state pending reconciliation. The request reserves all claims. An individually queued claim refuses the list with 409 exit_not_validated. One prepared payout instruction carries the total until a treasury officer releases it. On channel confirmation or bank acceptance or settlement each claim is paid, tourist_refund_paid is sent for each claim, and tourist_claim_paid is published. A claim whose exit is not validated answers 409 exit_not_validated at its claim pointer, a claim of another operator answers 403 not_claim_operator, and a claim already paid answers 409 claim_already_paid. A reserved claim answers 409 invalid_state at /claims. A cancelled reimbursement releases its claims for a fresh request.
       x-access-policy:
         roles: [refund_operator]
         ownership: none
@@ -8818,7 +8818,7 @@ paths:
       operationId: get_api_v1_operator_reimbursements_reimbursement
       tags: [Payments]
       summary: Read an operator reimbursement
-      description: Returns one operator reimbursement with its claim lines, total, state, payout batch reference and instruction state. A bank rejection leaves an unpaid reimbursement pending with a failed instruction and its claims reserved for reconciliation. Later acceptance or settlement cannot pay the failed instruction. Payments staff roles may read it.
+      description: Returns one operator reimbursement with its claim lines, total, state, payout batch reference and instruction state. A bank rejection leaves an unpaid reimbursement pending with a failed instruction and its claims reserved for reconciliation. Rejection after confirmation reverses each paid claim and its credit. Later acceptance or settlement cannot pay the failed instruction. A cancelled reimbursement retains its original lines. Payments staff roles may read it.
       parameters:
         - {name: reimbursement, in: path, required: true, schema: {type: string}, example: ORR-1}
       x-access-policy:
@@ -19596,6 +19596,8 @@ components:
         - {$ref: '#/components/schemas/SimulatedRefundRecalled'}
         - {$ref: '#/components/schemas/SimulatedRefundInterestDue'}
         - {$ref: '#/components/schemas/SimulatedPaymentProblemReported'}
+        - {$ref: '#/components/schemas/SimulatedTouristRefundReversed'}
+        - {$ref: '#/components/schemas/SimulatedVerificationDepositReversed'}
         - {$ref: '#/components/schemas/SimulatedTouristRefundPaid'}
         - {$ref: '#/components/schemas/SimulatedVerificationDepositPaid'}
         - {$ref: '#/components/schemas/SimulatedPlanActivated'}
@@ -19709,6 +19711,22 @@ components:
         payment_reference: {type: string, minLength: 1}
         class: {$ref: '#/components/schemas/PaymentProblemClass'}
         source_party: {$ref: '#/components/schemas/PaymentProblemSource'}
+    SimulatedTouristRefundReversed:
+      type: object
+      additionalProperties: false
+      required: [message, payment_reference, amount]
+      properties:
+        message: {type: string, const: tourist_refund_reversed}
+        payment_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+    SimulatedVerificationDepositReversed:
+      type: object
+      additionalProperties: false
+      required: [message, payment_reference, amount]
+      properties:
+        message: {type: string, const: verification_deposit_reversed}
+        payment_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
     SimulatedTouristRefundPaid:
       type: object
       additionalProperties: false
@@ -21784,7 +21802,7 @@ components:
       required: [reference, state, operator, payout_account_reference, payout_batch_reference, total, currency, claims, revision, created_at]
       properties:
         reference: {type: string}
-        state: {type: string, enum: [pending, confirmed]}
+        state: {type: string, enum: [pending, confirmed, cancelled]}
         operator: {type: string, description: Registered refund operator reference.}
         payout_account_reference: {type: string}
         payout_batch_reference: {type: string, description: Payout batch holding the single instruction for the total.}

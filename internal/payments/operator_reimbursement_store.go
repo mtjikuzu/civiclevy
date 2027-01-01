@@ -68,15 +68,6 @@ func insertOperatorReimbursementClaims(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
-func operatorClaimReimbursed(ctx context.Context, q operatorReimbursementQueryer,
-	claim string,
-) (bool, error) {
-	var exists bool
-	err := q.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM `+operatorReimbursementClaimTable+` WHERE claim = $1)`, claim).Scan(&exists)
-	return exists, err
-}
-
 func scanOperatorReimbursement(row pgx.Row) (storedOperatorReimbursement, error) {
 	var out storedOperatorReimbursement
 	err := row.Scan(&out.Reference, &out.Operator, &out.SubmittedBy,
@@ -228,10 +219,7 @@ func confirmReimbursedClaim(ctx context.Context, tx pgx.Tx, pack *countrypack.Pa
 	if err != nil {
 		return err
 	}
-	if err := appendTouristRefundPaid(ctx, tx, view, money.String(), in.paying, in.at); err != nil {
-		return err
-	}
-	if err := appendTouristClaimPaidEvent(ctx, tx, view, money.String(), in.paying, in.at); err != nil {
+	if err := appendTouristPayment(ctx, tx, view, after.PayoutAttempt, money.String(), in.paying, in.at); err != nil {
 		return err
 	}
 	return writeOperatorReimbursementHistory(ctx, tx, writer, HistoryChange{
