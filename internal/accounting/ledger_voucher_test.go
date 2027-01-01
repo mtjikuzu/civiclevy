@@ -51,6 +51,28 @@ func voucherDraft(t *testing.T, f requestFixture, body string) Request {
 	return d
 }
 
+func TestPrivateVoucherQueueAvoidsJIT(t *testing.T) {
+	t.Parallel()
+	f := voucherSetup(t)
+	voucherDraft(t, f, receiptDraft)
+	// A nested account lookup used to trigger JIT compilation even when
+	// the only draft was private. Check the plan without a wall-clock limit.
+	var plans []struct {
+		Plan struct {
+			Cost float64 `json:"Total Cost"`
+		}
+	}
+	err := f.service.store.QueryRow(t.Context(), "EXPLAIN (FORMAT JSON) "+requestWorkSQL,
+		f.other.ID, f.other.Office, 0).Scan(&plans)
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("explain private voucher queue: %v, %v", plans, err)
+	}
+	const defaultJITCost = 100_000
+	if cost := plans[0].Plan.Cost; cost <= 0 || cost >= defaultJITCost {
+		t.Fatalf("private voucher queue cost %.2f, want below PostgreSQL JIT threshold %d", cost, defaultJITCost)
+	}
+}
+
 func TestLedgerVoucherPrivateDraftAndDebitFirstCompletion(t *testing.T) {
 	t.Parallel()
 	f := voucherSetup(t)
