@@ -144,11 +144,54 @@ func TestRecoveryIsOfficeScopedAndHistoryFailureRollsBack(t *testing.T) {
 	other, err := d.status(t.Context(), p, "read-other", "draft-one", "")
 	requireNoError(t, "read", err)
 	requireEqual(t, "other office", len(other.Deliveries), 0)
-	err = d.recoverLetter(t.Context(), p, "recover-other", id)
+	err = d.recoverLetter(t.Context(), p, "recover-other", parseLetterHandle(view.Deliveries[0].DeadLetter.Handle))
 	requireTrue(t, "letter hidden", errors.Is(err, domain.ErrNotFound))
 	createFailTriggerWhen(t, d.store, "history_record", "INSERT", "reject_recovery", "NEW.action = 'delivery_requeued'")
 	deliveryRequest(t, d, auth.RoleSupervisor, http.MethodPost, fmt.Sprintf(recoveryPath, id), 500)
 	unchanged := deliveryRequest(t, d, auth.RoleSupervisor, http.MethodGet, subjectPath, 200)
 	requireEqual(t, "rollback", unchanged.Deliveries[0].DeadLetter.ID, id)
 	requireEqual(t, "delivery", unchanged.Deliveries[0].State, StateDeadLettered)
+}
+
+func TestRecoveryRejectsUnknownAndAmbiguousSources(t *testing.T) {
+	t.Parallel()
+	d, _, events := failedApplication(t, false, false)
+	for _, handle := range []string{"accounting:0", "registry:1:2", ":1", "other:+1", "1:1", "registry:9223372036854775808"} {
+		deliveryRequest(t, d, auth.RoleSupervisor, http.MethodPost, Path+"/dead-letters/"+handle+"/requeue", 422)
+	}
+	deliveryRequest(t, d, auth.RoleSupervisor, http.MethodPost, Path+"/dead-letters/unregistered:1/requeue", 404)
+	alias := RegistrySource()
+	alias.Name = "alias"
+	d.addSource(alias)
+	found, err := d.RequeueDeadLetter(t.Context(), "local", events[0])
+	requireTrue(t, "ambiguous trusted recovery", !found && err != nil)
+	view := deliveryRequest(t, d, auth.RoleSupervisor, http.MethodGet, subjectPath, 200)
+	requireEqual(t, "unresolved", view.Status, "failed")
+}
+
+func TestSubjectRollupSeparatesIndependentSourceQueues(t *testing.T) {
+	t.Parallel()
+	rows := []View{
+		{source: "registry", Destination: "local", State: StateDeadLettered},
+		{source: "registry", Destination: "local", State: StatePending},
+		{source: "filing", Destination: "local", State: StateAcknowledged},
+	}
+	requireEqual(t, "separate source streams", buildView(rows, "subject", "").Status, "partial")
+}
+
+func TestSeparateSourceWithoutAssignmentStaysHidden(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistryAdmin(t)
+	source := secondSource()
+	source.Store = storetest.NewRegistryAdmin(t)
+	d := NewDispatcher(st, newTestClock(testInstant), testConfig(), nil, WithSource(source))
+	// An unavailable lookup must not look like an empty result.
+	deliveryRequest(t, d, auth.RoleAuditor, http.MethodGet, subjectPath, 500)
+	createSecondSourceTables(t, source.Store)
+	commitSecondEvent(t, source.Store, secondEnvelope{ID: "unknown-office", Subject: "draft-one", Type: "notice",
+		SpecVersion: "1.0", Source: source.CloudEventsSource, Time: testInstant, Sequence: 1, Revision: 1, Data: json.RawMessage(`{}`)})
+	registerDestination(t, d.registry, Destination{ID: "second", Subscriptions: []Subscription{{Source: source.Name}},
+		Grant: auth.Principal{Fields: []string{"*"}}, EventSender: EventSenderFunc(func(context.Context, string, Event) error { return nil })})
+	view := deliveryRequest(t, d, auth.RoleAuditor, http.MethodGet, subjectPath, 200)
+	requireEqual(t, "hidden", len(view.Deliveries), 0)
 }

@@ -35,6 +35,7 @@ type Source struct {
 	CloudEventsSource string
 	Tables            TableNames
 	Decode            Decoder
+	OfficeScope       OfficeScope
 	// Store is the database store that owns this source's tables. A nil Store
 	// uses the dispatcher's default store, which keeps the registry source on
 	// the registry runtime role while Filing reads through its own role.
@@ -66,11 +67,14 @@ type Event struct {
 	legacy *outbox.Event
 }
 
+const registrySourceName = "registry"
+
 // RegistrySource returns the registry outbox source with the built-in table
 // names, CloudEvents source value and envelope decoder.
 func RegistrySource() Source {
 	return Source{
-		Name:              "registry",
+		Name:              registrySourceName,
+		OfficeScope:       registryOfficeScope,
 		CloudEventsSource: outbox.Source,
 		Tables: TableNames{
 			Outbox:      "registry.domain_events_outbox",
@@ -116,6 +120,8 @@ func decodeRegistryEnvelope(raw []byte) (Event, error) {
 	}, nil
 }
 
+var sourceName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
 var tableIdentifier = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 func validTableName(name string) bool {
@@ -140,6 +146,9 @@ type sourceBinding struct {
 func bindSource(s Source) (sourceBinding, error) {
 	if strings.TrimSpace(s.Name) == "" {
 		return sourceBinding{}, fmt.Errorf("source name is required")
+	}
+	if !sourceName.MatchString(s.Name) {
+		return sourceBinding{}, fmt.Errorf("source name %q is invalid for delivery handles", s.Name)
 	}
 	if strings.TrimSpace(s.CloudEventsSource) == "" {
 		return sourceBinding{}, fmt.Errorf("source %q cloud events source is required", s.Name)

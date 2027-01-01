@@ -30,6 +30,7 @@ func OpenFilingStore(ctx context.Context, url string, opts ...store.Option) (*st
 // may read only its own schema.
 func filingOutboxSource(st *store.Store) delivery.Source {
 	return delivery.Source{
+		OfficeScope:       filingOfficeScope,
 		Name:              filing.SourceName,
 		CloudEventsSource: filing.Source,
 		Store:             st,

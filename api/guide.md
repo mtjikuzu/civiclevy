@@ -1428,9 +1428,17 @@ Operation families:
   `GET /api/v1/deliveries?subject=draft-one` with an application reference
   to see the status across subscribers in their active office. Use
   `destination=local` alone or alongside the subject to narrow the list.
-  A supervisor can send `POST /api/v1/deliveries/dead-letters/7/requeue`
-  with the unresolved letter ID and an optional `Idempotency-Key`. This
-  puts the same event back at the head of its destination and subject queue.
+  For events without an office, the service checks the current assignment
+  using the source's registration, account or taxpayer references. Events
+  with no known assignment stay hidden. A supervisor can use the exact
+  `dead_letter.handle` from status in a request such as
+  `POST /api/v1/deliveries/dead-letters/accounting:7/requeue`, optionally
+  with an `Idempotency-Key`. This returns the handle and `pending` state
+  and puts the original event back at the head of its queue. The service
+  checks the office again at recovery. A new failure after recovery has
+  a new handle. Only Registry letters also have a numeric `id`, so existing
+  requests like `POST /api/v1/deliveries/dead-letters/7/requeue` continue
+  to select Registry and return `dead_letter_id` with the state.
 - **Audit**: `GET /api/v1/audit/timeline` is auditor-only, scoped to the
   auditor's active office, keyset-paginated (`limit` default 50, capped 200) and
   excludes access/refusal evidence. `GET /api/v1/audit/progress` is the

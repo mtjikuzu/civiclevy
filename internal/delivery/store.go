@@ -732,23 +732,41 @@ func (d *Dispatcher) LookupDeadLetter(ctx context.Context, destination, eventID 
 	return DeadLetter{}, false, nil
 }
 
-type recoveryKey struct {
-	id                   int64
-	destination, eventID string
+// Pin the exact failure before taking the owning store's lock. A concurrent
+// re-exhaustion must never retarget the job at a newer failure.
+func (d *Dispatcher) unresolvedHandle(ctx context.Context, destination, eventID string) (letterHandle, error) {
+	var handle letterHandle
+	for i := range d.sources {
+		source := &d.sources[i]
+		if source.store == nil {
+			return letterHandle{}, fmt.Errorf("source %q store unavailable", source.name())
+		}
+		var id int64
+		err := source.store.QueryRow(ctx, fmt.Sprintf(`SELECT id FROM %s
+   WHERE destination=$1 AND event_id=$2 AND recovered_at IS NULL`, source.tables.DeadLetters), destination, eventID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return letterHandle{}, fmt.Errorf("load unresolved dead letter: %w", err)
+		}
+		if handle.id != 0 {
+			return letterHandle{}, fmt.Errorf("ambiguous dead letter across sources")
+		}
+		handle = letterHandle{source.name(), id}
+	}
+	return handle, nil
 }
 
-func lockLetter(ctx context.Context, tx pgx.Tx, source *sourceBinding, key recoveryKey, office string) (DeadLetter, error) {
+func lockLetter(ctx context.Context, tx pgx.Tx, source *sourceBinding, id int64) (DeadLetter, error) {
 	var l DeadLetter
 	err := tx.QueryRow(ctx, fmt.Sprintf(`
  SELECT l.id,l.delivery_id,l.destination,l.event_id,l.subject,l.revision,l.sequence
  FROM %s l JOIN %s o ON o.event_id=l.event_id
- WHERE l.recovered_at IS NULL AND
- (($1>0 AND l.id=$1 AND o.data->>'office'=$2) OR
- ($1=0 AND l.destination=$3 AND l.event_id=$4))
- FOR UPDATE OF l`, source.tables.DeadLetters, source.tables.Outbox),
-		key.id, office, key.destination, key.eventID).Scan(&l.ID, &l.DeliveryID, &l.Destination, &l.EventID, &l.Subject, &l.Revision, &l.Sequence)
+ WHERE l.recovered_at IS NULL AND l.id=$1 FOR UPDATE OF l`, source.tables.DeadLetters, source.tables.Outbox),
+		id).Scan(&l.ID, &l.DeliveryID, &l.Destination, &l.EventID, &l.Subject, &l.Revision, &l.Sequence)
 	if err != nil {
-		return DeadLetter{}, fmt.Errorf("load unresolved dead letter: %w", err)
+		return DeadLetter{}, fmt.Errorf("lock unresolved dead letter: %w", err)
 	}
 	return l, nil
 }
