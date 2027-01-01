@@ -8285,14 +8285,16 @@ paths:
       operationId: post_api_v1_refund_circuit_breakers
       tags: [Payments]
       summary: Raise a refund circuit breaker
-      description: A commissioner pauses automatic approval or lowers the automatic band for one tax type or risk lane. A pause breaker blocks automatic approval for its scope; a tighten breaker needs an automatic_band lower than the pack automatic band. An active breaker already covering the same scope and target answers 409 invalid_state. A caller without the commissioner role receives 403 role_missing.
+      description: A commissioner pauses automatic approval or lowers the automatic band for one tax type or risk lane. A pause breaker blocks automatic approval for its scope; a tighten breaker needs an automatic_band lower than the pack automatic band. An active breaker already covering the same scope and target answers 409 breaker_active. A caller without the commissioner role receives 403 role_missing. Repeating the request with the same Idempotency-Key replays the stored creation.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [commissioner]
         ownership: none
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A commissioner raises and lists refund circuit breakers and asks to lift one. Lifting needs a second commissioner.
+        description: A commissioner raises and lists refund circuit breakers.
       requestBody:
         required: true
         content:
@@ -8334,7 +8336,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A commissioner raises and lists refund circuit breakers and asks to lift one. Lifting needs a second commissioner.
+        description: A commissioner raises and lists refund circuit breakers.
       responses:
         '200':
           description: Refund circuit breakers
@@ -8362,20 +8364,20 @@ paths:
       operationId: post_api_v1_refund_circuit_breakers_breaker_lift
       tags: [Payments]
       summary: Ask to lift a refund circuit breaker
-      description: Records the commissioner's request to lift an active circuit breaker. A second commissioner must decide the request. A breaker that is not active answers 409 invalid_state; an unknown reference answers 404.
+      description: Records the commissioner's or refund approver's request to lift an active circuit breaker. A second commissioner or refund approver must decide the request. A breaker that is not active answers 409 invalid_state; an unknown reference answers 404.
       parameters:
         - { name: breaker, in: path, required: true, schema: { type: string }, example: CBR-1 }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [commissioner]
+        roles: [commissioner, refund_approver]
         ownership: none
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A commissioner raises and lists refund circuit breakers and asks to lift one. Lifting needs a second commissioner.
+        description: A commissioner or refund approver asks to lift a refund circuit breaker. A second officer decides the lift.
       responses:
         '200':
-          description: Circuit breaker awaiting a second commissioner's decision
+          description: Circuit breaker awaiting a second officer's decision
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CircuitBreaker' }
@@ -8402,16 +8404,16 @@ paths:
       operationId: post_api_v1_refund_circuit_breakers_breaker_lift_decision
       tags: [Payments]
       summary: Decide a refund circuit breaker lift
-      description: The second commissioner approves or rejects a pending lift request. The commissioner who asked to lift the breaker receives 403 maker_is_approver. A breaker without a pending lift request answers 409 invalid_state; an unknown decision returns 422 decision_unknown.
+      description: The second commissioner or refund approver approves or rejects a pending lift request. The officer who asked to lift the breaker receives 403 maker_is_approver. A breaker without a pending lift request answers 409 invalid_state; an unknown decision returns 422 decision_unknown.
       parameters:
         - { name: breaker, in: path, required: true, schema: { type: string }, example: CBR-1 }
       x-access-policy:
-        roles: [commissioner]
+        roles: [commissioner, refund_approver]
         ownership: none
         office: none
         separation_of_duties: true
         requires_principal: true
-        description: A commissioner other than the one who asked to lift decides a circuit breaker lift. The requester receives 403 maker_is_approver.
+        description: A commissioner or refund approver other than the one who asked to lift decides a circuit breaker lift. The requester receives 403 maker_is_approver.
       requestBody:
         required: true
         content:

@@ -7,18 +7,25 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 var circuitBreakerAccess = httproute.Access{
 	Roles: []string{string(auth.RoleCommissioner)}, Ownership: accessNone, Office: accessNone,
 	RequiresPrincipal: true,
-	Description:       "A commissioner raises and lists refund circuit breakers and asks to lift one. Lifting needs a second commissioner.",
+	Description:       "A commissioner raises and lists refund circuit breakers.",
+}
+
+var circuitBreakerLiftAccess = httproute.Access{
+	Roles: []string{string(auth.RoleCommissioner), RoleRefundApprover}, Ownership: accessNone, Office: accessNone,
+	RequiresPrincipal: true,
+	Description:       "A commissioner or refund approver asks to lift a refund circuit breaker. A second officer decides the lift.",
 }
 
 var circuitBreakerDecisionAccess = httproute.Access{
-	Roles: []string{string(auth.RoleCommissioner)}, Ownership: accessNone, Office: accessNone,
+	Roles: []string{string(auth.RoleCommissioner), RoleRefundApprover}, Ownership: accessNone, Office: accessNone,
 	SeparationOfDuty: true, RequiresPrincipal: true,
-	Description: "A commissioner other than the one who asked to lift decides a circuit breaker lift. The requester receives 403 maker_is_approver.",
+	Description: "A commissioner or refund approver other than the one who asked to lift decides a circuit breaker lift. The requester receives 403 maker_is_approver.",
 }
 
 type circuitBreakerHandler struct {
@@ -31,7 +38,7 @@ func NewCircuitBreakerHandler(svc *CircuitBreakerService) http.Handler {
 	mux := httproute.NewMux()
 	mux.Handle(RefundCircuitBreakersPath, h.collection,
 		httproute.POST(circuitBreakerAccess), httproute.GET(circuitBreakerAccess))
-	mux.Handle(RefundCircuitBreakerLiftPath, h.lift, httproute.POST(circuitBreakerAccess))
+	mux.Handle(RefundCircuitBreakerLiftPath, h.lift, httproute.POST(circuitBreakerLiftAccess))
 	mux.Handle(RefundCircuitBreakerLiftDecisionPath, h.decision,
 		httproute.POST(circuitBreakerDecisionAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +48,7 @@ func NewCircuitBreakerHandler(svc *CircuitBreakerService) http.Handler {
 }
 
 func (h circuitBreakerHandler) prepare(w http.ResponseWriter, r *http.Request,
-	method string, read bool,
+	method string, read, lift bool,
 ) (auth.Principal, bool) {
 	w.Header().Set(refundCacheControl, refundCacheControlNoStore)
 	if r.Method != method {
@@ -57,6 +64,14 @@ func (h circuitBreakerHandler) prepare(w http.ResponseWriter, r *http.Request,
 	if h.svc == nil || h.svc.ready() != nil {
 		api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		return auth.Principal{}, false
+	}
+	if lift {
+		if !breakerLiftOfficer(actor) {
+			err := liftOfficerRequiredError()
+			api.WriteErrorProblem(w, r, h.svc.refuse(r.Context(), actor, circuitBreakerTargetKind, read, err))
+			return auth.Principal{}, false
+		}
+		return actor, true
 	}
 	if !breakerCommissioner(actor) {
 		err := commissionerRequiredError()
@@ -76,25 +91,27 @@ func (h circuitBreakerHandler) collection(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
 		return
 	}
-	actor, ok := h.prepare(w, r, http.MethodPost, false)
+	actor, ok := h.prepare(w, r, http.MethodPost, false, false)
 	if !ok {
 		return
 	}
-	var req CircuitBreakerRequest
-	if err := api.DecodeJSON(r, &req); err != nil {
-		api.WriteErrorProblem(w, r, err)
-		return
-	}
-	breaker, err := h.svc.Raise(r.Context(), actor, req)
-	if err != nil {
-		writePayoutError(w, r, h.svc.refuse(r.Context(), actor, circuitBreakerTargetKind, false, err))
-		return
-	}
-	writePayoutJSON(w, http.StatusCreated, breaker)
+	idempotency.New(h.svc.store).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req CircuitBreakerRequest
+		if err := api.DecodeJSON(r, &req); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+		breaker, err := h.svc.Raise(r.Context(), actor, req)
+		if err != nil {
+			writePayoutError(w, r, h.svc.refuse(r.Context(), actor, circuitBreakerTargetKind, false, err))
+			return
+		}
+		writePayoutJSON(w, http.StatusCreated, breaker)
+	})).ServeHTTP(w, r)
 }
 
 func (h circuitBreakerHandler) list(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.prepare(w, r, http.MethodGet, true)
+	actor, ok := h.prepare(w, r, http.MethodGet, true, false)
 	if !ok {
 		return
 	}
@@ -107,7 +124,7 @@ func (h circuitBreakerHandler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h circuitBreakerHandler) lift(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.prepare(w, r, http.MethodPost, false)
+	actor, ok := h.prepare(w, r, http.MethodPost, false, true)
 	if !ok {
 		return
 	}
@@ -121,7 +138,7 @@ func (h circuitBreakerHandler) lift(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h circuitBreakerHandler) decision(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.prepare(w, r, http.MethodPost, false)
+	actor, ok := h.prepare(w, r, http.MethodPost, false, true)
 	if !ok {
 		return
 	}

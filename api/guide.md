@@ -1936,7 +1936,8 @@ A `tighten` breaker supplies an `automatic_band` lower than the pack automatic
 band and is used instead of the pack band. The active breakers are read in the
 same transaction that routes the claim. An unknown scope, target, kind or
 non-lower band returns `422`; raising a second active breaker for the same
-scope and target answers `409 invalid_state`. A caller without the
+scope and target answers `409 breaker_active`, and repeating the request with
+the same `Idempotency-Key` replays the stored breaker. A caller without the
 `commissioner` role receives `403 role_missing`.
 
 `GET /api/v1/refund-circuit-breakers` lists every breaker in raise order.
@@ -1946,12 +1947,12 @@ releasing a payout batch that includes such a claim answers `409` with
 claim officer approves the claim or the breaker is lifted, and a claim an
 officer approved is not held.
 
-To lift a breaker, a commissioner sends
+To lift a breaker, a commissioner or refund approver sends
 `POST /api/v1/refund-circuit-breakers/{breaker}/lift`. The breaker moves to
-`lift_requested` and awaits a different commissioner, who sends `decision`
-`approve` or `reject` to
+`lift_requested` and awaits a different commissioner or refund approver, who
+sends `decision` `approve` or `reject` to
 `POST /api/v1/refund-circuit-breakers/{breaker}/lift/decision`. The requesting
-commissioner receives `403 maker_is_approver`; approving moves the breaker to
+officer receives `403 maker_is_approver`; approving moves the breaker to
 `lifted` and rejecting returns it to `active`. A breaker without a pending
 lift request answers `409 invalid_state`, and an unknown decision returns
 `422 decision_unknown` at `/decision`.
