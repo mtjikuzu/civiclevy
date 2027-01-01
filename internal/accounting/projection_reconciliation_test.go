@@ -272,10 +272,8 @@ func TestProjectionReconciliationRunDailyResumesAndStartsNextDay(t *testing.T) {
 	}
 }
 
-func TestProjectionReconciliationHelpersValidateInput(t *testing.T) {
+func TestProjectionReconciliationCheckpointParsing(t *testing.T) {
 	t.Parallel()
-	f := newPostingFixture(t)
-	ctx := t.Context()
 	if got, err := reconciliationCheckpoint(""); err != nil || got != 0 {
 		t.Fatalf("empty checkpoint = %d, %v", got, err)
 	}
@@ -287,6 +285,12 @@ func TestProjectionReconciliationHelpersValidateInput(t *testing.T) {
 			t.Fatalf("invalid checkpoint %q = %v", invalid, err)
 		}
 	}
+}
+
+func TestProjectionReconciliationHelpersValidateInput(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
 	err := f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := readReconciliationWindow(ctx, tx, JobRun{
 			AsOf: "bad", Kind: projectionReconciliationKind, ID: 1,
