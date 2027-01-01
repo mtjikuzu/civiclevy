@@ -112,7 +112,7 @@ func jl61File(t *testing.T, a *app, registration, day string) string {
 
 func jl61Pending(t *testing.T, a *app, ref string, attempt int64) {
 	t.Helper()
-	a.dispatchPass(t)
+	a.dispatchWhileAccountingUnavailable(t)
 	if h := a1xReadHandoff(t, a, ref); h.State != filing.HandoffStateRequested || h.JournalReference != "" {
 		t.Fatalf("in-flight handoff = %+v", h)
 	}

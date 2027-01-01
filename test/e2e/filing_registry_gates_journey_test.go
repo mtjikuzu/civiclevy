@@ -137,7 +137,7 @@ func j20SubmitWhileUnavailable(t *testing.T, a *app, dir, obligation string) str
 		`{"acknowledged_warnings":[]}`, "j20-december-submit")
 	journeyDecodeResponse[filing.ReturnVersionView](t, "J20 owner submits December return",
 		submitted, http.StatusCreated)
-	a.dispatchPass(t)
+	a.dispatchWhileAccountingUnavailable(t)
 	if got := readJSONString(t, a.filingStore,
 		`SELECT state FROM return_version WHERE "return" = $1 AND version_no = 1`,
 		opened.Reference); got != filing.ReturnStateHandedOver {

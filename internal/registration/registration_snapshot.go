@@ -52,16 +52,7 @@ func (s *Service) RegistrationSnapshotForService(ctx context.Context, requestID,
 
 func (s *Service) serviceSnapshot(ctx context.Context, requestID, ref, day, recorded string) (Snapshot, error) {
 	actor := auth.Principal{ID: domain.PrincipalID("principal-service"), Roles: []auth.Role{auth.RoleService}}
-	snap, err := s.registrationSnapshot(ctx, actor, requestID, ref, day, recorded, false)
-	if err != nil || snap.DatedFacts == nil {
-		return snap, err
-	}
-	tier, err := trustedTraderTier(ctx, s.store, snap.TaxpayerReference)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	snap.TrustedTraderTier = tier
-	return snap, nil
+	return s.registrationSnapshot(ctx, actor, requestID, ref, day, recorded, false)
 }
 
 // RegistrationSnapshotsForService pages the same audited V1 query as a
@@ -115,6 +106,9 @@ func (s *Service) registrationSnapshot(ctx context.Context, actor auth.Principal
 			return Snapshot{}, nil, err
 		}
 		result, err := s.snapshotWithFacts(ctx, tx, view, taxpayer, ref, at)
+		if err == nil && !scoped && result.DatedFacts != nil {
+			result.TrustedTraderTier, err = trustedTraderTier(ctx, tx, result.TaxpayerReference)
+		}
 		return result, nil, err
 	})
 }

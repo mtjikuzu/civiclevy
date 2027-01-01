@@ -2,11 +2,9 @@ package registration
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -67,40 +65,34 @@ func (s *Service) TaxpayerHistoryAsOf(ctx context.Context, actor auth.Principal,
 	})
 }
 
-func auditedSnapshot[T any](ctx context.Context, s *Service, actor auth.Principal, event auditReadInput, validation error, read snapshotRead[T]) (T, error) {
-	// Another writer can advance the chain head after our repeatable-read
-	// snapshot. Only retry a serialization abort, which rolls back the audit
-	// too. Recheck scope and rebuild the projection from the original cutoff.
-	// Concurrent event destinations can commit many audit rows during a burst
-	// before this transaction gets its turn at the head.
-	const maxAttempts = 100
-	for attempt := 1; ; attempt++ {
-		h, err := snapshotAttempt(ctx, s, actor, event, validation, read)
-		var pgErr *pgconn.PgError
-		if attempt == maxAttempts || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
-			return h, err
-		}
-	}
-}
-
-// A denial commits only the refusal audit. Any storage or audit failure
-// rolls the transaction back and withholds the projection.
+// snapshotRead must be side-effect free. A refusal is a decision to audit,
+// whereas a storage error aborts the read.
 type snapshotRead[T any] func(context.Context, pgx.Tx, *auditReadInput) (view T, denied, err error)
 
-func snapshotAttempt[T any](ctx context.Context, s *Service, actor auth.Principal, event auditReadInput, validation error, read snapshotRead[T]) (T, error) {
+// Keep scope, facts and audit inputs in one snapshot. The deferred audit
+// triggers must advance the chain head in a fresh read-committed transaction
+// so unrelated writers cannot invalidate the snapshot at commit.
+func auditedSnapshot[T any](ctx context.Context, s *Service, actor auth.Principal, event auditReadInput, validation error, read snapshotRead[T]) (T, error) {
 	var result, zero T
 	event.office = refusalOffice(actor)
 	denied := validation
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := historySnapshot(ctx, tx); err != nil {
-			return err
-		}
-		if denied == nil {
-			var err error
-			result, denied, err = read(ctx, tx, &event)
-			if err != nil {
+	if denied == nil {
+		err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, snapshotIsolation); err != nil {
 				return err
 			}
+			var err error
+			result, denied, err = read(ctx, tx, &event)
+			return err
+		})
+		if err != nil {
+			return zero, err
+		}
+	}
+
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, snapshotAuditIsolation); err != nil {
+			return err
 		}
 		if denied != nil {
 			event.reason = refusalReason(denied)
@@ -109,6 +101,9 @@ func snapshotAttempt[T any](ctx context.Context, s *Service, actor auth.Principa
 		return s.recordRead(ctx, tx, actor, event)
 	})
 	if err != nil {
+		return zero, err
+	}
+	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
 	if denied != nil {

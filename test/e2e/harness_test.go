@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
@@ -575,17 +576,39 @@ func (a *app) syncFiling(t *testing.T) {
 	}
 }
 
-// dispatchPass runs exactly one production delivery pass: one dispatcher poll
-// followed by the production after-poll hooks. It is only for apps started
-// with startAppWithSteppedDelivery.
 func (a *app) dispatchPass(t *testing.T) {
+	t.Helper()
+	result := a.runDispatchPass(t)
+	if result.Failed != 0 || result.DeadLettered != 0 {
+		t.Fatalf("delivery result = %+v", result)
+	}
+}
+
+func (a *app) dispatchWhileAccountingUnavailable(t *testing.T) {
+	t.Helper()
+	result := a.runDispatchPass(t)
+	if result.Failed == 1 && result.DeadLettered == 0 {
+		for _, d := range result.Deliveries {
+			if d.Outcome == delivery.OutcomeFailed && d.Destination == "accounting" && d.Error == simaccounting.ErrUnavailable.Error() {
+				return
+			}
+		}
+	}
+	t.Fatalf("expected only the unavailable Accounting handoff to fail, got %+v", result)
+}
+
+// runDispatchPass runs exactly one production delivery pass, including the
+// after-poll hooks. Each caller must check the expected delivery outcomes.
+func (a *app) runDispatchPass(t *testing.T) delivery.Result {
 	t.Helper()
 	if a.delivery != deliveryStepped {
 		t.Fatal("dispatchPass requires stepped delivery mode")
 	}
-	if _, err := a.services.DispatchPass(t.Context()); err != nil {
+	result, err := a.services.DispatchPass(t.Context())
+	if err != nil {
 		t.Fatalf("delivery pass: %v", err)
 	}
+	return result
 }
 
 func (a *app) waitReady(t *testing.T) {

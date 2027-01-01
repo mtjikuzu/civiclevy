@@ -141,7 +141,7 @@ func TestFilingJ19AmendmentWaitsForPriorThroughHTTP(t *testing.T) {
 
 func filingJ19AssertFirstInFlight(t *testing.T, a *app, ref string) {
 	t.Helper()
-	a.dispatchPass(t)
+	a.dispatchWhileAccountingUnavailable(t)
 	if got := filingJ19VersionState(t, a, ref, 1); got != filing.ReturnStateHandedOver {
 		t.Fatalf("version 1 state = %q, want handed_over", got)
 	}
@@ -200,7 +200,7 @@ func filingJ19AssertThirdRefused(t *testing.T, a *app, ref string) {
 func filingJ19AssertNothingReceived(t *testing.T, a *app, clk *filingClock, ref string) {
 	t.Helper()
 	clk.atLocal("2027-01-05", "10:00:00")
-	a.dispatchPass(t)
+	a.dispatchWhileAccountingUnavailable(t)
 	if got := readJSONCount(t, a.accountingStore, `SELECT count(*) FROM accounting.journal`); got != 0 {
 		t.Fatalf("Accounting journal rows while unavailable = %d, want 0", got)
 	}
