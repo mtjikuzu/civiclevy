@@ -17,7 +17,7 @@ import (
 
 const (
 	filingRuntimeRole   = "civiclevy_filing_runtime"
-	wantPaymentsVersion = 212
+	wantPaymentsVersion = 213
 )
 
 func TestPaymentsMigrations(t *testing.T) {
@@ -104,6 +104,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00117_payout_outcome.sql",
 		"00211_tourist_card_evidence.sql",
 		"00212_payout_recovery.sql",
+		"00213_payout_status_evidence.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -462,6 +463,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.payout_status_file", "INSERT", true},
 		{"payments.payout_status_file", "UPDATE", false},
 		{"payments.payout_status_file", "DELETE", false},
+		{"payments.payout_status_file_line", "SELECT", true},
+		{"payments.payout_status_file_line", "INSERT", true},
+		{"payments.payout_status_file_line", "UPDATE", false},
+		{"payments.payout_status_file_line", "DELETE", false},
 		{"payments.payout_verification_deposit", "SELECT", true},
 		{"payments.payout_verification_deposit", "INSERT", true},
 		{"payments.payout_verification_deposit", "UPDATE", false},

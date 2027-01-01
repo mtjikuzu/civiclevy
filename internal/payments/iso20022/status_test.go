@@ -115,3 +115,50 @@ func TestParseStatusTrimsAndParsesFractionalInstants(t *testing.T) {
 		t.Fatalf("report = %+v, %v", report, err)
 	}
 }
+
+func TestStatusRejectsAmbiguousFields(t *testing.T) {
+	t.Parallel()
+	const amount = `<Amt><InstdAmt Ccy="XXX">1.00</InstdAmt></Amt>`
+	for _, extra := range []string{
+		`<TxSts>RJCT</TxSts>`, `<OrgnlEndToEndId>RFC-2</OrgnlEndToEndId>`,
+		`<OrgnlTxRef>` + amount + amount + `</OrgnlTxRef>`,
+	} {
+		tx := `<TxInfAndSts><OrgnlEndToEndId>RFC-1</OrgnlEndToEndId><TxSts>ACSC</TxSts>` + extra + `</TxInfAndSts>`
+		if _, err := ParseStatus(statusTestDocument(statusTestBody("PART", tx))); !errors.Is(err, ErrStatusMalformed) {
+			t.Errorf("accepted ambiguous status %s", extra)
+		}
+	}
+}
+
+func TestStatusInstructedAmountAndCurrency(t *testing.T) {
+	t.Parallel()
+	tx := `<TxInfAndSts><OrgnlEndToEndId>RFC-1</OrgnlEndToEndId><TxSts>ACSC</TxSts>` +
+		`<OrgnlTxRef><Amt><InstdAmt Ccy="XXX"> 10.50 </InstdAmt></Amt></OrgnlTxRef></TxInfAndSts>`
+	data := statusTestDocument(statusTestBody("PART", tx))
+	for _, ns := range []string{statusReportNamespaceV9, statusReportNamespaceV10} {
+		report, err := ParseStatus([]byte(strings.Replace(string(data), statusTestNamespace, ns, 1)))
+		if err != nil || len(report.Transactions) != 1 {
+			t.Fatalf("report = %+v, %v", report, err)
+		}
+		amount := report.Transactions[0].Amount
+		if amount == nil || amount.Currency != testCurrency || amount.Value != "10.50" {
+			t.Errorf("amount = %+v", amount)
+		}
+	}
+}
+
+func TestFileCurrency(t *testing.T) {
+	t.Parallel()
+	file, err := Write(testBatch())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FileCurrency(file); err != nil || got != testCurrency {
+		t.Fatalf("currency = %q, %v", got, err)
+	}
+	for _, data := range []string{"<", `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09"/>`} {
+		if got, err := FileCurrency([]byte(data)); err == nil {
+			t.Errorf("invalid file currency = %q", got)
+		}
+	}
+}

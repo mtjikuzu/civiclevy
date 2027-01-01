@@ -74,6 +74,15 @@ func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, 
 func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int64,
 	pack *countrypack.Pack, actor domain.PrincipalID, intake string,
 ) (bool, error) {
+	held, err := refundSettlementHeld(ctx, tx, c.AccountReference, nil)
+	if held && intake == RefundIntakeClaim {
+		return false, refundSettlementConflict()
+	}
+	// Automatic intake leaves disputed accounts for reconciliation and
+	// continues scanning the remaining accounts.
+	if err != nil || held {
+		return false, err
+	}
 	c.amountMinor = minor
 	const insert = `INSERT INTO payments.refund_claim
 		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
@@ -92,7 +101,7 @@ func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int
 		query = insert + ` ON CONFLICT (account_reference,amount_minor) WHERE state='carried_forward'
 			DO NOTHING RETURNING reference`
 	}
-	err := tx.QueryRow(ctx, query,
+	err = tx.QueryRow(ctx, query,
 		c.TaxpayerReference, c.AccountReference, c.TaxType, c.PayoutAccountReference, minor, c.Currency,
 		pack.FractionalDigits, intake, c.State, c.CreditReference, actor, c.CreatedAt, pack.Edition,
 		c.RefundReference, c.CaseReference, c.RegistrationReference).Scan(&c.Reference)

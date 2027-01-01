@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	payoutForUpdate        = " FOR UPDATE"
 	payoutBatchTable       = "payments.payout_batch"
 	payoutInstructionTable = "payments.payout_instruction"
 	payoutBatchColumns     = `reference,state,currency,fractional_digits,total_minor,
@@ -100,7 +101,7 @@ func loadPayoutBatch(ctx context.Context, db store.DBTX, reference string,
 ) (storedPayoutBatch, error) {
 	query := `SELECT ` + payoutBatchColumns + ` FROM ` + payoutBatchTable + ` WHERE reference=$1`
 	if lock {
-		query += ` FOR UPDATE`
+		query += payoutForUpdate
 	}
 	row, err := scanPayoutBatch(db.QueryRow(ctx, query, reference))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -151,9 +152,16 @@ func utcTime(at **time.Time) {
 func listPayoutInstructions(ctx context.Context, db store.DBTX,
 	batchReference string,
 ) ([]storedPayoutInstruction, error) {
-	rows, err := db.Query(ctx, `SELECT `+payoutInstructionColumns+`
-		FROM `+payoutInstructionTable+` WHERE batch_reference=$1 ORDER BY line_number`,
-		batchReference)
+	return readPayoutInstructions(ctx, db, batchReference, false)
+}
+
+func readPayoutInstructions(ctx context.Context, db store.DBTX, batchReference string, lock bool) ([]storedPayoutInstruction, error) {
+	query := `SELECT ` + payoutInstructionColumns + `
+		FROM ` + payoutInstructionTable + ` WHERE batch_reference=$1 ORDER BY line_number`
+	if lock {
+		query += payoutForUpdate
+	}
+	rows, err := db.Query(ctx, query, batchReference)
 	if err != nil {
 		return nil, err
 	}

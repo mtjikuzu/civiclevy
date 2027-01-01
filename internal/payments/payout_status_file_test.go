@@ -30,6 +30,8 @@ type payoutStatusTestLine struct {
 	endToEnd string
 	status   string
 	reason   string
+	amount   string
+	currency string
 }
 
 func payoutStatusTestXML(messageID, originalID, created, group string,
@@ -42,7 +44,11 @@ func payoutStatusTestXML(messageID, originalID, created, group string,
 		`</GrpSts></OrgnlGrpInfAndSts><OrgnlPmtInfAndSts><OrgnlPmtInfId>` + originalID + `</OrgnlPmtInfId>`)
 	for _, line := range lines {
 		body.WriteString(`<TxInfAndSts><OrgnlEndToEndId>` + line.endToEnd + `</OrgnlEndToEndId><TxSts>` +
-			line.status + `</TxSts>` + payoutStatusReasonXML(line.reason) + `</TxInfAndSts>`)
+			line.status + `</TxSts>` + payoutStatusReasonXML(line.reason))
+		if line.amount != "" {
+			body.WriteString(`<OrgnlTxRef><Amt><InstdAmt Ccy="` + line.currency + `">` + line.amount + `</InstdAmt></Amt></OrgnlTxRef>`)
+		}
+		body.WriteString(`</TxInfAndSts>`)
 	}
 	body.WriteString(`</OrgnlPmtInfAndSts></CstmrPmtStsRpt></Document>`)
 	return []byte(body.String())
@@ -173,7 +179,7 @@ func TestPayoutStatusFileSettlesOneOfTwoInstructions(t *testing.T) {
 		t.Fatalf("duplicate status error = %v", err)
 	}
 	older := payoutStatusTestXML("STATUS-OLD", batch.Reference, "2026-12-15T12:04:00Z", "ACCP",
-		payoutStatusTestLine{endToEnd: payoutStatusTestSecond, status: "ACSC"})
+		payoutStatusTestLine{endToEnd: payoutStatusTestSecond, status: "PDNG"})
 	oldResult, err := svc.Load(t.Context(), actor, "req-status-old", older)
 	if err != nil || oldResult.Applied {
 		t.Fatalf("older status = %+v, err %v", oldResult, err)
@@ -190,7 +196,8 @@ func TestPayoutStatusFileSettlesOneOfTwoInstructions(t *testing.T) {
 	assertPayoutStatusState(t, env, batch.Reference, PayoutBatchStatePartSettled,
 		PayoutInstructionStateSent)
 	assertRefundDisbursedOutbox(t, env, 1)
-	second := payoutStatusTestXML("STATUS-2", batch.Reference, "2026-12-15T12:07:00Z", "ACCP",
+	// An earlier terminal line must settle the remaining instruction.
+	second := payoutStatusTestXML("STATUS-2", batch.Reference, "2026-12-15T12:04:00Z", "ACCP",
 		payoutStatusTestLine{endToEnd: payoutStatusTestSecond, status: "ACSC"})
 	done, err := svc.Load(t.Context(), actor, "req-status-two", second)
 	if err != nil || !done.Applied {
@@ -200,10 +207,16 @@ func TestPayoutStatusFileSettlesOneOfTwoInstructions(t *testing.T) {
 		PayoutInstructionStateSettled)
 	assertRefundDisbursedOutbox(t, env, 2)
 	assertRefundDisbursedPayload(t, env, payoutStatusTestSecond, "300.50")
+	later := payoutStatusTestXML("STATUS-3", batch.Reference, "2026-12-15T12:07:00Z", "ACCP",
+		payoutStatusTestLine{endToEnd: payoutStatusTestSecond, status: "ACSC"})
+	if repeated, err := svc.Load(t.Context(), actor, "req-status-later", later); err != nil || repeated.Applied {
+		t.Fatalf("repeat settlement = %+v, err %v", repeated, err)
+	}
+	assertRefundDisbursedOutbox(t, env, 2)
 	var statusFiles int
 	if err := env.store.QueryRow(t.Context(), `SELECT count(*) FROM payments.payout_status_file`).
-		Scan(&statusFiles); err != nil || statusFiles != 4 {
-		t.Fatalf("status file rows = %d, err %v; want 4", statusFiles, err)
+		Scan(&statusFiles); err != nil || statusFiles != 5 {
+		t.Fatalf("status file rows = %d, err %v; want 5", statusFiles, err)
 	}
 }
 

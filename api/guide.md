@@ -2409,7 +2409,9 @@ Payments checks the destination when preparing and sending a payout.
 A later change in verification status does not block settlement, rejection
 or recall of the released instruction.
 
-Statuses are applied in the order of the report's bank creation instant.
+The creation instant orders group acceptance. An earlier `ACSC` or `RJCT`
+for an instruction still in `sent` takes effect even if a newer report has
+already arrived for this batch.
 An accepted or rejected group, or a settled or rejected instruction, confirms
 receipt of the whole file before the status changes commit. This preserves
 the channel attempt count and last error. Neither the retry job nor another
@@ -2428,11 +2430,35 @@ settled reads `settled`. Once Accounting confirms an ordinary refund with
 `refund_settled`, the claim moves from `queued` to `paid`. A rejected
 transaction moves its `sent` instruction to `failed`. For ordinary refunds
 this sends `refund_failed` to Accounting with the bank reason. A repeated
-rejection changes nothing and sends no second instruction. A status
-report created before the latest applied report for the batch, or one that
-would move an instruction backwards, is stored with `applied` false and
-changes nothing. A caller without the release payout role receives `403` with
-`role_missing`.
+rejection changes nothing and sends no second instruction. A caller without
+the release payout role receives `403` with `role_missing`.
+
+Check the `201` response for `holds`, even when `applied` is true. Each hold
+identifies the one-based `line_number` across all payment groups, the
+`end_to_end_id` and the `reason`. Unaffected lines can still take effect.
+Confirming a pending handoff sets `applied` to true even when all lines are
+held. Held lines cannot settle or fail an instruction. The group cannot confirm an operator reimbursement or change
+batch status while a line in the report is held.
+
+- When supplied, `OrgnlTxRef/Amt/InstdAmt` must match the instruction in
+  minor units and its `Ccy` must match the frozen payment file. The reasons
+  are `invalid_amount`, `amount_differs` and `currency_mismatch`. A report
+  may omit the amount. An amount without its currency is held.
+- Every occurrence of a repeated identifier is held with
+  `duplicate_end_to_end_id`. A transaction inconsistent with a terminal
+  group status is held with `group_status_conflict`.
+- `settlement_after_failure` and `rejection_after_settlement` flag conflicting
+  outcomes. Neither reverses an earlier decision. A settlement reported for
+  a failed refund blocks further claims, batch preparation and release on
+  that ledger account with `409 refund_hold_active` at `/account`. Changing
+  the payout account cannot clear this hold. Pending sends are also blocked.
+
+For reconciliation, join `payments.payout_status_file_line.file_reference`
+to `payments.payout_status_file.reference`, then use the batch reference and
+end-to-end ID to find the instruction. The file row preserves the uploaded
+bytes. Its lines retain the status, bank reason, amount text, parsed minor
+units, currency and hold reason.
+Reports loaded before line storage began have only the original metadata.
 
 ### Payout outcomes
 
@@ -2455,9 +2481,13 @@ amount. Accounting links the reversal to the original credit. Missing or
 conflicting payment evidence requires reconciliation. No outcome resends
 a file.
 
-A returned debit on the refund paying account moves its settled refund
-instruction to `recalled` and sends `refund_recalled` with the bank return
-reason. When Accounting answers `refund_returned`, the claim moves from
+A returned debit on the refund paying account recalls a settled refund
+only when its magnitude equals the instruction amount. A short or excess
+return stays `unmatched` with reason `amount_differs` and the claim reference
+in `payments.bank_line.return_claim_reference` for reconciliation. The claim
+stays paid and no reversal is posted. An exact return moves the instruction
+to `recalled` and sends `refund_recalled` with the bank return reason.
+When Accounting answers `refund_returned`, the claim moves from
 `queued` or `paid` to `returned` and Payments publishes `refund_returned_notified`.
 A superseded destination stays superseded. Otherwise the account moves to
 `suspended` with the recorded bank reason.

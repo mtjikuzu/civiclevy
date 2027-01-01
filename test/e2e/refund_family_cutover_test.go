@@ -107,11 +107,16 @@ func payRefundCutoverClaim(t *testing.T, a *app) {
 	if released.State != paymentsmodule.PayoutBatchStateReleased {
 		t.Fatalf("released payout batch = %+v, want released", released)
 	}
+	// The adopted reservation can be reduced by set-off before release.
+	payable := refundLedger(t, a, refundCutoverReference).Payable
+	if payable == nil || len(released.Instructions) != 1 || released.Instructions[0].Amount != payable.Amount {
+		t.Fatalf("released instructions = %+v, want ledger payable %+v", released.Instructions, payable)
+	}
 	status := pain002Status(a.pack, pain002Spec{
 		MessageID: refundCutoverStatusFileID, CreatedOn: "2026-12-15T12:05:00Z",
 		OriginalMessageID: batch.Reference,
 		Lines: []paymentFileLine{{
-			Reference: refundCutoverReference, AmountMinor: 4000000,
+			Reference: refundCutoverReference, AmountMinor: jp20Minor(t, payable.Amount),
 			Status: "ACSC", ValueOn: "2026-12-15",
 		}},
 	})

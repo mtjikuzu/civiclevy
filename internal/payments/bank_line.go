@@ -41,9 +41,10 @@ const (
 )
 
 type bankLineResult struct {
-	outcome string
-	reason  string
-	payment string
+	outcome     string
+	reason      string
+	payment     string
+	returnClaim string
 }
 
 func unmatchedLine(reason string) bankLineResult {

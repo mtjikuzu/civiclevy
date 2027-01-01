@@ -43,15 +43,16 @@ const (
 
 // PayoutStatusFile is one loaded bank pain.002 status report for a batch.
 type PayoutStatusFile struct {
-	Reference         string    `json:"reference"`
-	MessageID         string    `json:"message_id"`
-	OriginalMessageID string    `json:"original_message_id"`
-	BatchReference    string    `json:"batch_reference"`
-	FileSHA256        string    `json:"file_sha256"`
-	CreatedAt         time.Time `json:"created_at"`
-	LoadedAt          time.Time `json:"loaded_at"`
-	LoadedBy          string    `json:"loaded_by"`
-	Applied           bool      `json:"applied"`
+	Reference         string             `json:"reference"`
+	MessageID         string             `json:"message_id"`
+	OriginalMessageID string             `json:"original_message_id"`
+	BatchReference    string             `json:"batch_reference"`
+	FileSHA256        string             `json:"file_sha256"`
+	CreatedAt         time.Time          `json:"created_at"`
+	LoadedAt          time.Time          `json:"loaded_at"`
+	LoadedBy          string             `json:"loaded_by"`
+	Applied           bool               `json:"applied"`
+	Holds             []PayoutStatusHold `json:"holds,omitempty"`
 }
 
 type storedPayoutStatusFile struct {
@@ -64,6 +65,8 @@ type storedPayoutStatusFile struct {
 	LoadedAt          time.Time
 	LoadedBy          string
 	Applied           bool
+	GroupStatus       string
+	Holds             []PayoutStatusHold
 	Revision          int
 }
 
@@ -98,7 +101,7 @@ func payoutStatusFileView(row storedPayoutStatusFile) PayoutStatusFile {
 		FileSHA256: row.FileSHA256,
 		CreatedAt:  row.CreatedAt.UTC().Truncate(time.Microsecond),
 		LoadedAt:   row.LoadedAt.UTC().Truncate(time.Microsecond),
-		LoadedBy:   row.LoadedBy, Applied: row.Applied,
+		LoadedBy:   row.LoadedBy, Applied: row.Applied, Holds: row.Holds,
 	}
 }
 
@@ -172,7 +175,9 @@ func payoutStatusFileRecord(actor auth.Principal, pack *countrypack.Pack,
 	row storedPayoutStatusFile, requestID string,
 ) HistoryChange {
 	state := "ignored"
-	if row.Applied {
+	if len(row.Holds) > 0 {
+		state = "held"
+	} else if row.Applied {
 		state = "applied"
 	}
 	return HistoryChange{

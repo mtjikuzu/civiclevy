@@ -33,6 +33,7 @@ type TransactionStatus struct {
 	EndToEndID string
 	Status     string
 	Reason     string
+	Amount     *InstructedAmount
 }
 
 // PaymentStatusReport and StatusTransaction name the same report and line for
@@ -58,9 +59,9 @@ type statusReportHeader struct {
 }
 
 type statusOriginalGroup struct {
-	MessageID   string `xml:"OrgnlMsgId"`
-	MessageName string `xml:"OrgnlMsgNmId"`
-	Status      string `xml:"GrpSts"`
+	MessageID   string   `xml:"OrgnlMsgId"`
+	MessageName string   `xml:"OrgnlMsgNmId"`
+	Status      []string `xml:"GrpSts"`
 }
 
 type statusPaymentGroup struct {
@@ -69,8 +70,9 @@ type statusPaymentGroup struct {
 }
 
 type statusTransactionEntry struct {
-	EndToEndID string             `xml:"OrgnlEndToEndId"`
-	Status     string             `xml:"TxSts"`
+	EndToEndID []string           `xml:"OrgnlEndToEndId"`
+	Status     []string           `xml:"TxSts"`
+	Amounts    []InstructedAmount `xml:"OrgnlTxRef>Amt>InstdAmt"`
 	Reason     statusReasonChoice `xml:"StsRsnInf"`
 }
 
@@ -168,7 +170,7 @@ func buildStatusReport(body statusReportBody) (StatusReport, error) {
 	if originalID == "" {
 		return StatusReport{}, fmt.Errorf("%w: original message id is required", ErrStatusMalformed)
 	}
-	groupStatus := strings.ToUpper(strings.TrimSpace(body.Original.Status))
+	groupStatus := strings.ToUpper(singleStatusValue(body.Original.Status))
 	if groupStatus == "" {
 		return StatusReport{}, fmt.Errorf("%w: group status is required", ErrStatusMalformed)
 	}
@@ -200,17 +202,33 @@ func parseStatusInstant(raw string) (time.Time, error) {
 	return instant.UTC(), nil
 }
 
+func singleStatusValue(values []string) string {
+	if len(values) != 1 {
+		return ""
+	}
+	return strings.TrimSpace(values[0])
+}
+
 func buildStatusTransactions(entries []statusTransactionEntry) ([]TransactionStatus, error) {
 	out := make([]TransactionStatus, 0, len(entries))
 	for _, entry := range entries {
-		endToEndID := strings.TrimSpace(entry.EndToEndID)
-		status := strings.ToUpper(strings.TrimSpace(entry.Status))
+		endToEndID := singleStatusValue(entry.EndToEndID)
+		status := strings.ToUpper(singleStatusValue(entry.Status))
 		if endToEndID == "" || status == "" {
 			return nil, fmt.Errorf("%w: transaction requires an end to end id and status", ErrStatusMalformed)
 		}
+		if len(entry.Amounts) > 1 {
+			return nil, fmt.Errorf("%w: multiple instructed amounts", ErrStatusMalformed)
+		}
+		var amount *InstructedAmount
+		if len(entry.Amounts) == 1 {
+			amount = &entry.Amounts[0]
+			amount.Value = strings.TrimSpace(amount.Value)
+			amount.Currency = strings.TrimSpace(amount.Currency)
+		}
 		out = append(out, TransactionStatus{
 			EndToEndID: endToEndID, Status: status,
-			Reason: strings.TrimSpace(entry.Reason.Reason.Code),
+			Reason: strings.TrimSpace(entry.Reason.Reason.Code), Amount: amount,
 		})
 	}
 	return out, nil
