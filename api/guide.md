@@ -1809,7 +1809,9 @@ A payments officer records the payout of an exit-validated claim with
 mode selects the rail and the refundable amount is the claim's VAT total. A
 claim waiting for an inspection answers `409 inspection_pending`; a claim that
 has not been exit validated answers `409 exit_not_validated`; a claim already
-paid answers `409 claim_already_paid`.
+paid answers `409 claim_already_paid`. A claim reserved for an operator
+reimbursement answers `409 invalid_state`, even if the claim still reads
+`exit_validated`.
 
 A `card` credit or `cash_desk` payment supplies the SHA-256 digest of the
 payment evidence in `evidence_sha256` and is confirmed at once. A cash desk
@@ -1835,7 +1837,9 @@ the authenticated principal's registered operator. A claim whose exit is not
 validated answers `409 exit_not_validated` at its claim pointer, a claim of
 another operator answers `403 not_claim_operator`, and a claim already paid
 answers `409 claim_already_paid`. A refused list creates no reimbursement or
-payout instruction.
+payout instruction. The request reserves every listed claim as soon as it
+succeeds. An individual payout already queued for any claim prevents the
+entire reimbursement with `409 exit_not_validated` at that claim.
 
 One prepared payout batch holds a single instruction for the total of the
 listed claims, paid to the operator's account. The refundable amount is each
@@ -1847,9 +1851,16 @@ with a `tourist_claim_paid` event and one `tourist_refund_paid` instruction to
 the ledger. A later settlement updates the instruction and batch without
 paying the claims again. A bank rejection confirms receipt of the file
 without paying claims.
+
 `GET /api/v1/operator-reimbursements/{reimbursement}` returns the
-reimbursement, its claim lines, total, state and payout batch reference to
-payments staff roles.
+reimbursement, its claim lines, total, state, payout batch reference and
+`payout_instruction_state` to payments staff roles. A bank rejection of
+the group or the individual instruction marks the instruction `failed`
+and records `RJCT` in its history. An unpaid reimbursement stays `pending`
+for reconciliation. A later acceptance or settlement cannot pay it.
+The claims remain reserved. Another reimbursement request answers
+`409 claim_already_paid` and an individual payout answers `409 invalid_state`.
+A rejection after confirmation does not reverse an existing posting.
 
 ### Bulk claim files
 
@@ -2274,8 +2285,14 @@ claim held by an active pause circuit breaker answers `409` with
 `breaker_active`. The database also refuses any instruction written for an
 account that is not verified.
 
-A claim may sit in one live batch at most. The officer who prepared a batch
-may withdraw a `prepared` batch with
+A claim may sit in one live batch at most. This includes each claim within
+an operator reimbursement. An individual claim reserved by an operator
+cannot be prepared separately (`422 claim_not_queued`). Signing a batch
+with conflicting tourist payout routes answers `409 invalid_state`. Channel
+retries also hold conflicting files. Reconcile the frozen files and channel
+receipts with bank evidence before taking further action.
+
+The officer who prepared a batch may withdraw a `prepared` batch with
 `POST /api/v1/payout-batches/{batch}/withdrawal`. The batch and its
 instructions move to `withdrawn`, and its claims remain `queued` so they can
 join a later batch. Another officer receives `403` with `owner_only`, and a
@@ -2329,6 +2346,11 @@ An accepted or rejected group, or a settled or rejected instruction, confirms
 receipt of the whole file before the status changes commit. This preserves
 the channel attempt count and last error. Neither the retry job nor another
 signature sends the file after that confirmation.
+
+If an operator confirmation or direct settlement conflicts with another
+payout for the same tourist claim, the import answers `409 invalid_state`
+and rolls back. Retain the report for reconciliation. A paid claim alone
+cannot establish settlement of an individual instruction.
 
 An accepted group moves a released batch to `accepted`. A settled transaction
 moves its `sent` instruction to `settled`. For ordinary refunds it publishes

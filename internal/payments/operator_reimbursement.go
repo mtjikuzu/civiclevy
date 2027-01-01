@@ -65,6 +65,7 @@ type OperatorReimbursement struct {
 	Operator               string                       `json:"operator"`
 	PayoutAccountReference string                       `json:"payout_account_reference"`
 	PayoutBatchReference   string                       `json:"payout_batch_reference"`
+	PayoutInstructionState string                       `json:"payout_instruction_state,omitempty"`
 	Total                  string                       `json:"total"`
 	Currency               string                       `json:"currency"`
 	Claims                 []OperatorReimbursementClaim `json:"claims"`

@@ -384,10 +384,23 @@ func (a *AssessmentService) assessLockedVersionTx(ctx context.Context, tx pgx.Tx
 	return 0, nil
 }
 
+// Both assessment and acknowledgement can advance the waiting version.
+// Take the parent first in a separate statement so the join plan cannot
+// acquire a version lock while waiting for the return.
+func lockReturnBeforeVersion(ctx context.Context, tx pgx.Tx, ref string) error {
+	return tx.QueryRow(ctx, `SELECT reference FROM tax_return WHERE reference=$1 FOR UPDATE`, ref).Scan(&ref)
+}
+
 func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 	versionNo int,
 ) (assessmentVersionRecord, bool, error) {
 	var record assessmentVersionRecord
+	if err := lockReturnBeforeVersion(ctx, tx, returnRef); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return record, false, nil
+		}
+		return record, false, fmt.Errorf("lock return %s for assessment: %w", returnRef, err)
+	}
 	err := tx.QueryRow(ctx,
 		`SELECT v."return", v.version_no, v.kind, v.state, v.channel,
 		        v.definition_code, v.definition_version, v.content, v.nil,
@@ -408,7 +421,7 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 		 LEFT JOIN registration_view rv
 		   ON rv.registration_reference = tr.registration_reference
 		 WHERE v."return" = $1 AND v.version_no = $2
-		 FOR UPDATE OF v, tr`, returnRef, versionNo).
+		 FOR UPDATE OF v`, returnRef, versionNo).
 		Scan(&record.returnRef, &record.versionNo, &record.kind, &record.state,
 			&record.channel, &record.definitionCode, &record.definitionVersion,
 			&record.content, &record.nil, &record.acknowledgedWarnings,

@@ -191,6 +191,21 @@ func TestOperatorPayoutRejection(t *testing.T) {
 			journeyStatus(t, "repeat signature", p.signBatch(p.batch, cast.TreasuryOfficer2.Token), http.StatusConflict)
 			p.checkHandoff("confirmed:1", false)
 			p.checkEffects(false)
+			p.refused(jp29StepReimburse, p.reimburse(cast.RefundOperator.Token, p.claims["D"].Reference),
+				http.StatusConflict, jp29ClaimsPointer, jp29ReasonPaid)
+			requireJourneyEqual(t, "rejected instruction", readJSONString(t, p.a.services.PaymentsStore,
+				`SELECT state FROM payments.payout_instruction WHERE batch_reference=$1`, p.batch), paymentsmodule.PayoutInstructionStateFailed)
+			requireJourneyEqual(t, "bank rejection evidence", readJSONCount(t, p.a.store,
+				`SELECT count(*) FROM history_record WHERE target=$1 AND action='payout_instruction_failed' AND reason LIKE 'RJCT%'`, p.batch+":"+p.ref), int64(1))
+			journeyStatus(t, jp29StepPayout, p.queueDirect(), http.StatusConflict)
+			late := journeyDecodeResponse[paymentsmodule.PayoutStatusFile](t, "late settlement",
+				p.a.doStatusFile(t, p.report("LATE", jp29Accepted, jp29Accepted)), http.StatusCreated)
+			requireJourneyEqual(t, "late settlement applied", late.Applied, false)
+			path := paymentsmodule.OperatorReimbursementsPath + "/" + p.ref
+			got := journeyDecodeResponse[paymentsmodule.OperatorReimbursement](t, "read rejected reimbursement", journeyCall(t, p.a, "read rejected reimbursement",
+				http.MethodGet, path, cast.PaymentsOfficer.Token, ""), http.StatusOK)
+			requireJourneyEqual(t, "reported rejection", got.PayoutInstructionState, paymentsmodule.PayoutInstructionStateFailed)
+			p.checkEffects(false)
 		})
 	}
 }

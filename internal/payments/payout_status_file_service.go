@@ -253,12 +253,23 @@ type statusApplication struct {
 	batch        storedPayoutBatch
 	instructions []storedPayoutInstruction
 	byEndToEnd   map[string]int
+	directClaims map[string]storedTouristClaim
 	beforeBatch  PayoutBatch
 	now          time.Time
 	applied      bool
 }
 
 func (a *statusApplication) apply(ctx context.Context) error {
+	// A later acceptance cannot reopen a rejected operator file.
+	if len(a.instructions) == 1 && a.instructions[0].OperatorReimbursementReference != "" &&
+		a.instructions[0].State == PayoutInstructionStateFailed {
+		return nil
+	}
+	claims, err := lockDirectClaims(ctx, a.tx, a.instructions)
+	if err != nil {
+		return err
+	}
+	a.directClaims = claims
 	if err := a.confirmReceipt(ctx); err != nil {
 		return err
 	}
@@ -269,12 +280,30 @@ func (a *statusApplication) apply(ctx context.Context) error {
 	}
 	// Process rejections first. An accepted group can contain a rejected
 	// operator instruction, which must never pay the underlying claims.
-	if payoutStatusGroupAccepted(a.in.report.GroupStatus) {
+	if a.in.report.GroupStatus == payoutStatusRejectedCode {
+		if err := a.rejectOperatorGroup(ctx); err != nil {
+			return err
+		}
+	} else if payoutStatusGroupAccepted(a.in.report.GroupStatus) {
 		if err := a.confirmAcceptedOperators(ctx); err != nil {
 			return err
 		}
 	}
 	return a.advanceBatch(ctx)
+}
+
+// A group-only RJCT is terminal for the single operator instruction.
+// Persist the same failure and audit evidence as a transaction rejection.
+func (a *statusApplication) rejectOperatorGroup(ctx context.Context) error {
+	for _, instruction := range a.instructions {
+		if instruction.OperatorReimbursementReference == "" {
+			continue
+		}
+		if err := a.rejectTransaction(ctx, iso20022.TransactionStatus{EndToEndID: instruction.EndToEndID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *statusApplication) confirmAcceptedOperators(ctx context.Context) error {
@@ -342,7 +371,9 @@ func (a *statusApplication) rejectTransaction(ctx context.Context,
 		return err
 	}
 	reason := strings.TrimSpace(item.Reason)
-	if reason == "" {
+	if before.OperatorReimbursementReference != "" {
+		reason = strings.TrimSpace(payoutStatusRejectedCode + " " + reason)
+	} else if reason == "" {
 		reason = PayoutOutcomeFailed
 	}
 	after, err := applyPayoutInstructionDecision(ctx, payoutInstructionTransition{
@@ -390,7 +421,7 @@ func (a *statusApplication) settleTransaction(ctx context.Context,
 			return err
 		}
 	case before.TouristClaimReference != "":
-		if err := a.svc.confirmTouristSettlement(ctx, a.tx, before, a.in.actor, a.in.requestID, a.now); err != nil {
+		if err := a.confirmTouristSettlement(ctx, before); err != nil {
 			return err
 		}
 	default:
@@ -445,29 +476,13 @@ func (s *PayoutStatusService) emitVerificationDepositPaid(ctx context.Context, t
 	return err
 }
 
-func (s *PayoutStatusService) confirmTouristSettlement(ctx context.Context, tx pgx.Tx,
-	instruction storedPayoutInstruction, actor auth.Principal, requestID string, at time.Time,
-) error {
-	claimRef := strings.TrimSpace(instruction.TouristClaimReference)
-	before, err := lockTouristClaim(ctx, tx, claimRef)
+func (a *statusApplication) confirmTouristSettlement(ctx context.Context, instruction storedPayoutInstruction) error {
+	s, tx, at := a.svc, a.tx, a.now
+	claimRef := instruction.TouristClaimReference
+	before := a.directClaims[claimRef]
+	payout, err := directInstructionPayout(ctx, tx, s.pack, before, instruction)
 	if err != nil {
 		return err
-	}
-	if before.State == TouristClaimStatePaid {
-		return nil
-	}
-	if before.State != TouristClaimStatePayoutQueued {
-		return domain.ErrConflict
-	}
-	payout, err := lockTouristPayout(ctx, tx, claimRef)
-	if err != nil {
-		return err
-	}
-	if payout.State == touristPayoutStatePaid {
-		return nil
-	}
-	if payout.State != touristPayoutStateQueued {
-		return domain.ErrConflict
 	}
 	money, err := domain.NewMoney(before.Currency, before.FractionalDigits, instruction.AmountMinor)
 	if err != nil {
@@ -493,11 +508,11 @@ func (s *PayoutStatusService) confirmTouristSettlement(ctx context.Context, tx p
 	record := audit.HistoryRecord{
 		Target: paid.Reference, TargetKind: touristClaimKind, TargetRevision: paid.Revision,
 		PreviousRevision: before.Revision, Action: touristPayoutPaidAction,
-		Actor: actor.ID, Office: string(actor.Office), Outcome: audit.OutcomeSuccess,
+		Actor: a.in.actor.ID, Office: string(a.in.actor.Office), Outcome: audit.OutcomeSuccess,
 		PreviousState: before.State, NextState: paid.State,
 		ChangedFields: []string{fieldState, "confirmed_at", fieldPayingAccount},
 		Purpose:       touristPayoutAuditPurpose, BasisReference: s.pack.Edition,
-		Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
+		Channel: channelForPaymentActor(a.in.actor), CorrelationReference: a.in.requestID,
 	}
 	return WriteHistory(ctx, tx, s.writer, HistoryChange{
 		Record: record, Before: before, After: paid,

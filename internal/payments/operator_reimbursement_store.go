@@ -3,7 +3,6 @@ package payments
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,28 +38,6 @@ func loadRefundOperatorForPrincipal(ctx context.Context, q operatorReimbursement
 		return storedRefundOperator{}, false, err
 	}
 	return row, true, nil
-}
-
-func lockOperatorReimbursementClaims(ctx context.Context, tx pgx.Tx,
-	refs []string,
-) (map[string]storedTouristClaim, error) {
-	sorted := slices.Clone(refs)
-	slices.Sort(sorted)
-	out := make(map[string]storedTouristClaim, len(sorted))
-	for _, ref := range sorted {
-		row, err := lockTouristClaim(ctx, tx, ref)
-		if err != nil {
-			return nil, err
-		}
-		out[ref] = row
-	}
-	return out, nil
-}
-
-func lockOperatorReimbursementDestination(ctx context.Context, tx pgx.Tx,
-	reference string,
-) (storedPayoutAccount, error) {
-	return lockTouristPayoutDestinationAccount(ctx, tx, reference)
 }
 
 func insertOperatorReimbursement(ctx context.Context, tx pgx.Tx,
@@ -143,17 +120,17 @@ func loadOperatorReimbursementClaims(ctx context.Context, q operatorReimbursemen
 	})
 }
 
-func operatorReimbursementBatchReference(ctx context.Context, q operatorReimbursementQueryer,
+func operatorReimbursementInstruction(ctx context.Context, q operatorReimbursementQueryer,
 	reimbursement string,
-) (string, error) {
-	var reference string
-	err := q.QueryRow(ctx, `SELECT batch_reference FROM `+payoutInstructionTable+`
+) (string, string, error) {
+	var batch, state string
+	err := q.QueryRow(ctx, `SELECT batch_reference, state FROM `+payoutInstructionTable+`
 		WHERE operator_reimbursement_reference = $1
-		ORDER BY created_at, batch_reference LIMIT 1`, reimbursement).Scan(&reference)
+		ORDER BY created_at, batch_reference LIMIT 1`, reimbursement).Scan(&batch, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", "", nil
 	}
-	return reference, err
+	return batch, state, err
 }
 
 func updateOperatorReimbursementConfirmed(ctx context.Context, tx pgx.Tx,
@@ -180,30 +157,31 @@ func confirmOperatorReimbursement(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return false, err
 	}
+	claims, err := lockReimbursementLines(ctx, tx, row)
+	if err != nil {
+		return false, err
+	}
 	if row.State == OperatorReimbursementStateConfirmed {
 		return false, nil
 	}
 	if row.State != OperatorReimbursementStatePending || pack == nil || writer == nil {
 		return false, domain.ErrUnavailable
 	}
-	err = payOperatorReimbursement(ctx, tx, pack, writer, row, at)
+	err = payOperatorReimbursement(ctx, tx, pack, writer, row, claims, at)
 	return err == nil, err
 }
 
 func payOperatorReimbursement(ctx context.Context, tx pgx.Tx,
-	pack *countrypack.Pack, writer *audit.Writer, row storedOperatorReimbursement, at time.Time,
+	pack *countrypack.Pack, writer *audit.Writer, row storedOperatorReimbursement,
+	claims []lockedReimbursementLine, at time.Time,
 ) error {
 	reference := row.Reference
-	claims, err := loadOperatorReimbursementClaims(ctx, tx, reference)
-	if err != nil {
-		return err
-	}
 	paying, err := operatorReimbursementPayingAccount(pack)
 	if err != nil {
 		return err
 	}
 	for _, claim := range claims {
-		input := reimbursedClaimConfirm{reimbursement: row, claim: claim, paying: paying, at: at}
+		input := reimbursedClaimConfirm{reimbursement: row, line: claim, paying: paying, at: at}
 		if err := confirmReimbursedClaim(ctx, tx, pack, writer, input); err != nil {
 			return err
 		}
@@ -228,7 +206,7 @@ func payOperatorReimbursement(ctx context.Context, tx pgx.Tx,
 
 type reimbursedClaimConfirm struct {
 	reimbursement storedOperatorReimbursement
-	claim         storedOperatorReimbursementClaim
+	line          lockedReimbursementLine
 	paying        string
 	at            time.Time
 }
@@ -236,16 +214,13 @@ type reimbursedClaimConfirm struct {
 func confirmReimbursedClaim(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 	writer *audit.Writer, in reimbursedClaimConfirm,
 ) error {
-	before, err := lockTouristClaim(ctx, tx, in.claim.Claim)
-	if err != nil {
-		return err
-	}
+	before := in.line.claim
 	after, err := updateTouristClaim(ctx, tx, before, TouristClaimStatePaid, "")
 	if err != nil {
 		return err
 	}
 	money, err := domain.NewMoney(in.reimbursement.Currency, in.reimbursement.FractionalDigits,
-		in.claim.AmountMinor)
+		in.line.amountMinor)
 	if err != nil {
 		return domain.ErrUnavailable
 	}

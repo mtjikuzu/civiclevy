@@ -47,9 +47,9 @@ func f2kSubmitAmendment(t *testing.T, handler http.Handler, ref, fields, key str
 		f2jV2Body, key), http.StatusCreated)
 }
 
-func f2kCount(t *testing.T, st *store.Store, query string, args ...any) int64 {
+func f2kCount(t *testing.T, st *store.Store, query string) int64 {
 	t.Helper()
-	return f2jCount(t, st, query, args...)
+	return f2jCount(t, st, query)
 }
 
 func f2kVersionState(t *testing.T, st *store.Store, ref string, version int) string {
@@ -575,6 +575,8 @@ func TestF2kAcknowledgementRacingAmendmentSubmissionSerialisesPerReturn(t *testi
 		handoffOne, handoffTwo, rawTwo)
 	f2kAmendDraft(t, handler, opened.Reference, f2kFieldsV3, f2kReason)
 	event := f2kAcknowledgementEvent(t, replyTwo)
+	const deadlocks = `SELECT deadlocks FROM pg_stat_database WHERE datname=current_database()`
+	before := f2kCount(t, filingStore, deadlocks)
 
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -594,6 +596,9 @@ func TestF2kAcknowledgementRacingAmendmentSubmissionSerialisesPerReturn(t *testi
 	}()
 	close(start)
 	wg.Wait()
+	if delta := f2kCount(t, filingStore, deadlocks) - before; delta != 0 {
+		t.Errorf("PostgreSQL recorded %d deadlocks during acknowledgement and assessment", delta)
+	}
 	if ackErr != nil {
 		t.Fatalf("acknowledge racing handoff: %v", ackErr)
 	}
