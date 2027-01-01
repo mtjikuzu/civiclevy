@@ -21892,6 +21892,15 @@ components:
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PlanMethod:
+      type: string
+      enum: [annuity, equal_principal, seasonal, step_up]
+      description: >-
+        The active pack must enable the method. Seasonal capital follows the
+        pack's weights for the instalment due months. Step-up capital grows by
+        the pack's stepUpRate each month. A disabled method returns 422
+        method_not_allowed at /method. For seasonal and step_up, a term that
+        rounds any capital to zero returns 422 invalid_instalments at /instalments.
     PlanRequest:
       type: object
       required: [track, instalments, method, down_payment]
@@ -21899,7 +21908,7 @@ components:
       properties:
         track: { type: string, description: Repayment track configured by the active pack. }
         instalments: { type: integer, minimum: 1, description: Number of monthly instalments in the term. }
-        method: { type: string, description: Repayment method configured by the active pack. }
+        method: { $ref: '#/components/schemas/PlanMethod' }
         down_payment: { type: string, description: Non-negative down payment at the pack scale. }
         accepted_terms: { type: boolean, description: True when the taxpayer accepted the terms shown; required for a self-service request. }
         acceptance_evidence_sha256: { type: string, description: SHA-256 digest of the evidence of the taxpayer's acceptance; required for an officer request and recorded on the plan. }
@@ -22062,7 +22071,7 @@ components:
       properties:
         track: { type: string, description: Repayment track configured by the active pack. }
         instalments: { type: integer, minimum: 1, description: Number of monthly instalments in the term. }
-        method: { type: string, description: Repayment method configured by the active pack. }
+        method: { $ref: '#/components/schemas/PlanMethod' }
         down_payment: { type: string, description: Non-negative down payment at the pack scale. }
     PlanSimulation:
       type: object
@@ -22074,7 +22083,7 @@ components:
         eligible: { type: boolean }
         track: { type: string }
         instalments: { type: integer, minimum: 1 }
-        method: { type: string }
+        method: { $ref: '#/components/schemas/PlanMethod' }
         arrears: { type: string }
         down_payment: { type: string }
         not_yet_due: { type: string, description: Assessed tax posted but not yet effective and not covered by the plan. }

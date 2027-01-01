@@ -2455,6 +2455,24 @@ obligation due on or before the day is outstanding (`returns_outstanding`, whose
 detail names the obligation), or when earlier plan defaults exceed the pack
 limit (`prior_default`). The schedule finances the arrears less the down payment
 in monthly instalments starting one month after the simulation day.
+
+Simulations and plan requests accept the same `method` values when enabled
+by the pack. Alongside `annuity` and `equal_principal`, the reference pack offers
+two ways to vary the capital due each month.
+
+- `seasonal` divides the financed amount in proportion to the weights of the
+  due months. `payments.plans.seasonalWeights` lists twelve positive integers
+  from January to December, repeating each year. With weights 1, 2 and 3 for
+  the three due months, 6000.00 gives capital of 1000.00, 2000.00 and 3000.00.
+- `step_up` increases each month's capital by the fraction in
+  `payments.plans.stepUpRate`. The reference value of `0.05` means 5% growth.
+  Rounding keeps capital non-decreasing.
+
+Both methods charge interest on the exact remaining balance. The final
+instalment takes the remaining capital after rounding. If any instalment would
+have zero capital, both endpoints return `422` with `invalid_instalments` at
+`/instalments`. Choose a shorter term or finance a larger amount.
+
 ## Refund operators
 
 Use `POST /api/v1/refund-operators` to register a tourist refund operator.

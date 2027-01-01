@@ -19,6 +19,8 @@ const PlanSimulationsPath = "/api/v1/taxpayer-accounts/{account}/plan-simulation
 const (
 	PlanMethodAnnuity        = countrypack.PlanMethodAnnuity
 	PlanMethodEqualPrincipal = countrypack.PlanMethodEqualPrincipal
+	PlanMethodSeasonal       = countrypack.PlanMethodSeasonal
+	PlanMethodStepUp         = countrypack.PlanMethodStepUp
 )
 
 // JSON Pointers, machine reasons and details used by the plan simulation.
@@ -126,7 +128,7 @@ func validatePlanSimulation(pack *countrypack.Pack, req PlanSimulationRequest) (
 	}
 	issues = append(issues, planTermIssues(req.Instalments, entry.MaxTermMonths, track != "" && trackOK)...)
 	method := strings.TrimSpace(req.Method)
-	if !planMethodAllowed(plans, method) {
+	if !slices.Contains(plans.Methods, method) {
 		issues = append(issues, api.FieldError{Pointer: planSimMethodPointer,
 			Reason: planSimReasonMethodNotAllowed, Detail: "Choose a repayment method allowed by the pack."})
 	}
@@ -151,13 +153,6 @@ func planTermIssues(count, limit int, trackOK bool) []api.FieldError {
 			Reason: planSimReasonTermTooLong, Detail: "instalments exceed the track's longest term."}}
 	}
 	return nil
-}
-
-func planMethodAllowed(plans countrypack.PaymentsPlansPolicy, method string) bool {
-	if method != PlanMethodAnnuity && method != PlanMethodEqualPrincipal {
-		return false
-	}
-	return slices.Contains(plans.Methods, method)
 }
 
 func planDownPaymentInput(pack *countrypack.Pack, raw string) (domain.Money, bool) {
@@ -322,6 +317,10 @@ func planNotYetDue(facts PlanFacts, currency string, scale int) (string, error) 
 func planSchedule(pack *countrypack.Pack, input planSimulationInput,
 	arrears domain.Money, day string,
 ) ([]PlanSimulationInstalment, error) {
+	base, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return nil, err
+	}
 	row, err := pack.Payments.Plans.InterestRates.Lookup(pack, day)
 	if err != nil {
 		return nil, err
@@ -330,34 +329,45 @@ func planSchedule(pack *countrypack.Pack, input planSimulationInput,
 	if err != nil {
 		return nil, err
 	}
-	computed, err := planMethodInstalments(input.Method, principal, row.Value,
-		input.Instalments, pack.Rounding)
+	computed, err := planMethodInstalments(pack, input, principal, row.Value, base.Month())
 	if err != nil {
 		return nil, err
 	}
-	return planScheduleView(computed, day)
+	return planScheduleView(computed, base, input.Method)
 }
 
-func planMethodInstalments(method string, principal domain.Money, rate domain.Decimal,
-	count int, rounding string,
+func planMethodInstalments(pack *countrypack.Pack, input planSimulationInput,
+	principal domain.Money, rate domain.Decimal, month time.Month,
 ) ([]schedule.Instalment, error) {
-	switch method {
+	count, rounding := input.Instalments, pack.Rounding
+	plans := pack.Payments.Plans
+	switch input.Method {
 	case PlanMethodAnnuity:
 		return schedule.Annuity(principal, rate, count, rounding)
 	case PlanMethodEqualPrincipal:
 		return schedule.EqualPrincipal(principal, rate, count, rounding)
+	case PlanMethodStepUp:
+		return schedule.StepUp(principal, rate, count, rounding, plans.StepUpRate)
+	case PlanMethodSeasonal:
+		// The first due month is one month ahead, and January is index zero.
+		weights := make([]int, count)
+		for i := range weights {
+			weights[i] = plans.SeasonalWeights[(int(month)+i)%12]
+		}
+		return schedule.Seasonal(principal, rate, count, rounding, weights)
 	default:
 		return nil, errPlanMethodNotSupported
 	}
 }
 
-func planScheduleView(computed []schedule.Instalment, day string) ([]PlanSimulationInstalment, error) {
-	base, err := time.Parse(time.DateOnly, day)
-	if err != nil {
-		return nil, err
-	}
+func planScheduleView(computed []schedule.Instalment, base time.Time, method string) ([]PlanSimulationInstalment, error) {
 	out := make([]PlanSimulationInstalment, 0, len(computed))
 	for index, item := range computed {
+		// The ledger requires positive capital even after rounding.
+		if (method == PlanMethodSeasonal || method == PlanMethodStepUp) && item.Capital.MinorUnits() == 0 {
+			return nil, newPlanValidationError(api.FieldError{Pointer: planSimInstalmentsPointer,
+				Reason: planSimReasonInvalidInstalments, Detail: "Choose a term that leaves positive capital in each instalment."})
+		}
 		out = append(out, PlanSimulationInstalment{
 			Number: index + 1, DueDate: addMonthsClamped(base, index+1),
 			Capital: item.Capital.String(), Interest: item.Interest.String(),

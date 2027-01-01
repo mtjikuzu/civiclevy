@@ -62,6 +62,8 @@ func jp21Adjust(pack *countrypack.Pack) {
 	for i := range pack.Payments.Plans.InterestRates {
 		pack.Payments.Plans.InterestRates[i].Value = zero
 	}
+	// January's plan has instalments due in February, March and April.
+	pack.Payments.Plans.SeasonalWeights = []int{1, 1, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1}
 }
 
 // jp21AdjustPropose is jp21Adjust with a default that proposes termination
@@ -156,11 +158,11 @@ func (j *jp21Journey) decideTermination(step, token, termination, decision strin
 
 // openPlan requests, submits and approves a reviewed plan for T2, then lets
 // the ledger book it.
-func (j *jp21Journey) openPlan() paymentsmodule.Plan {
+func (j *jp21Journey) openPlan(method string, count int) paymentsmodule.Plan {
 	t := j.t
 	draft := journeyDecodeResponse[paymentsmodule.Plan](t, "request plan",
 		j.requestPlan("request plan", cast.Taxpayer.Token, j.t2Account, paymentsmodule.PlanRequest{
-			Track: jp21Standard, Instalments: 10, Method: jp21EqualPrin,
+			Track: jp21Standard, Instalments: count, Method: method,
 			DownPayment: jp21Zero, AcceptedTerms: true,
 		}), http.StatusCreated)
 	if draft.State != paymentsmodule.PlanStateDraft || draft.Arrears != "20000.00" {
@@ -338,10 +340,69 @@ func jp21States(settled, unwound int) []string {
 func TestJP21ReviewedPlanDefaultsAndAcceleratesOnce(t *testing.T) {
 	t.Parallel()
 	j := jp21Start(t, jp21Adjust, true)
+	j.stepVariableSchedules()
 	plan := j.stepReviewedPlanActivates()
 	j.stepHardshipAndRefusals()
 	j.stepLateInstalmentGraceAndReminder(plan)
 	j.stepDefaultAccelerates(plan)
+}
+
+// Simulate before activation while the account is eligible. A 14000.00 down
+// payment leaves 6000.00 of T2's arrears to finance.
+func (j *jp21Journey) stepVariableSchedules() {
+	t := j.t
+	path := jp21AccountsPath + j.t2Account + "/plan-simulations"
+	simulate := func(method string) []paymentsmodule.PlanSimulationInstalment {
+		t.Helper()
+		req := paymentsmodule.PlanSimulationRequest{
+			Track: jp21Standard, Instalments: 3, Method: method, DownPayment: "14000.00",
+		}
+		sim := journeyDecodeResponse[paymentsmodule.PlanSimulation](t, method,
+			j.call(method, http.MethodPost, path, cast.Taxpayer.Token, req), http.StatusOK)
+		if sim.Method != method || len(sim.Schedule) != req.Instalments {
+			t.Fatalf("%s simulation = %+v", method, sim)
+		}
+		return sim.Schedule
+	}
+	seasonal := simulate("seasonal")
+	for i, want := range []string{"1000.00", jp21Instalment, "3000.00"} {
+		if seasonal[i].Capital != want {
+			t.Fatalf("seasonal capital %d = %s, want %s", i+1, seasonal[i].Capital, want)
+		}
+	}
+	var previous int64
+	for _, item := range simulate("step_up") {
+		amount, err := j.a.pack.MoneyMinor(item.Capital)
+		if err != nil || amount < previous || item.Interest != jp21Zero {
+			t.Fatalf("step_up instalment %+v after %d minor units: %v", item, previous, err)
+		}
+		previous = amount
+	}
+}
+
+func TestJP21VariablePlansSettleAfterReview(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{paymentsmodule.PlanMethodSeasonal, paymentsmodule.PlanMethodStepUp} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			j := jp21Start(t, jp21Adjust, false)
+			active := j.openPlan(method, 3)
+			if active.Method != method || active.State != paymentsmodule.PlanStateActive || len(active.Schedule) != 3 {
+				t.Fatalf("booked %s plan = %+v", method, active)
+			}
+			for i, item := range active.Schedule {
+				j.setDay(item.DueDate)
+				j.payInstalment(j.t2, active.Reference, fmt.Sprintf("PAY-JP21-V-%d", i+1), item.Capital)
+				ledger := j.ledgerInstalments(active.Reference)
+				if len(ledger) != 3 || ledger[i].Amount != item.Capital || ledger[i].State != accounting.PlanInstalmentSettled {
+					t.Fatalf("ledger after paying %+v = %+v", item, ledger)
+				}
+			}
+			if got := j.readPlan(active.Reference); got.State != paymentsmodule.PlanStateCompleted {
+				t.Fatalf("fully paid %s plan = %+v", method, got)
+			}
+		})
+	}
 }
 
 type jp21Termination struct {
@@ -370,7 +431,7 @@ func (j *jp21Journey) terminations(plan string) []jp21Termination {
 
 func (j *jp21Journey) stepReviewedPlanActivates() string {
 	t := j.t
-	active := j.openPlan()
+	active := j.openPlan(jp21EqualPrin, 10)
 	if active.State != paymentsmodule.PlanStateActive || active.DecidedBy == "" ||
 		len(active.InstalmentLiabilityReferences) != 10 {
 		t.Fatalf("booked plan = %+v, want active with ten instalment liabilities", active)
@@ -622,7 +683,7 @@ type jp21LiabilityDetail struct {
 func TestJP21ProposedDefaultWaitsForTwoOfficers(t *testing.T) {
 	t.Parallel()
 	j := jp21Start(t, jp21AdjustPropose, false)
-	plan := j.openPlan().Reference
+	plan := j.openPlan(jp21EqualPrin, 10).Reference
 
 	// The first instalment is late: grace on the 2nd, a proposal after it.
 	j.runWatch("2027-02-02")
