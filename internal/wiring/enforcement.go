@@ -29,6 +29,7 @@ func OpenEnforcementStore(ctx context.Context, url string, opts ...store.Option)
 // delivery dispatcher.
 func enforcementOutboxSource(st *store.Store) delivery.Source {
 	return delivery.Source{
+		OfficeScope:       systemOnlyScope,
 		Name:              enforcement.SourceName,
 		CloudEventsSource: enforcement.Source,
 		Store:             st,

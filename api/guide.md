@@ -1428,9 +1428,23 @@ Operation families:
   `GET /api/v1/deliveries?subject=draft-one` with an application reference
   to see the status across subscribers in their active office. Use
   `destination=local` alone or alongside the subject to narrow the list.
-  For events without an office, the service checks the current assignment
-  using the source's registration, account or taxpayer references. Events
-  with no known assignment stay hidden. A supervisor can use the exact
+  Registry's current assignment applies as soon as a transfer is accepted,
+  even when the recorded event or account still shows the former office.
+  An application without a taxpayer or registration uses its recorded office.
+  The following sources supply the identity for status and recovery.
+
+  | Source | Staff recovery authority |
+  | --- | --- |
+  | Registry | Taxpayer or registration, otherwise the event's own office |
+  | Filing | Ready registration for returns, obligations, notices, flags and handoff requests |
+  | Accounting | Account, liability, plan, refund payable or statement taxpayer. Handoff replies use the original Filing handoff. An acknowledgement must also match the posted journal. |
+  | Payments | Payment target, plan, refund claim or explicit taxpayer or registration |
+  | Simulated Enforcement and Audit | Trusted dispatcher only |
+
+  Missing or conflicting links stay hidden. Unassigned events such as
+  suspense items, generic instruction replies without taxpayer links and
+  system messages can only be recovered through the trusted dispatcher.
+  A supervisor can use the exact
   `dead_letter.handle` from status in a request such as
   `POST /api/v1/deliveries/dead-letters/accounting:7/requeue`, optionally
   with an `Idempotency-Key`. This returns the handle and `pending` state
@@ -1995,9 +2009,12 @@ each cleared `liability_reference`, `tax_type` and `amount`, the net
 `residual`, credited delay `interest`, the raised `payout` and the claim's
 `age_days`. The claimed `amount` equals the sum of set-offs and residual.
 The taxpayer owner, an agent with `request_refund` for the claim's tax type
-today, or a refund officer in the account's office may read the list.
-Another applicant or an officer of another office receives `404`. An
-insufficient mandate returns `403 mandate_action_missing` at `/mandate`.
+today, or a refund officer in the account's current Registry office may read
+the list. A transfer changes staff access on acceptance. Another applicant
+or an officer of another office receives `404` on the list. An insufficient
+mandate returns `403 mandate_action_missing` at `/mandate`. The individual
+claim and risk score retain their separate role grants without an office
+restriction.
 
 A refund officer records the outcome of verifying an amber or red claim with
 `POST /api/v1/refund-claims/{claim}/verification-outcome`. The body names a
@@ -2256,10 +2273,10 @@ receives `403` with `preparer_is_releaser`, and an officer who made or approved
 any claim in the batch receives `403` with `approver_is_releaser`. Release
 signs the frozen file, stores the signature and `signing_key_id` with the
 batch, moves the batch to `released` and its instructions to `sent`, and
-commits one pending channel handoff in the same transaction. The handoff is
-repeated until the channel confirms the message id; repeating a handoff does
-not create a second copy. A batch already released answers `409` with
-`batch_already_released`.
+commits one pending channel handoff in the same transaction. A repeat
+signature still answers `409` with `batch_already_released`. It can retry
+a pending handoff until the channel confirms the message or a matching
+bank report confirms receipt. The channel uses the same message ID on retry.
 
 A treasury officer with `release_payout` cancels a prepared batch with
 `POST /api/v1/payout-batches/{batch}/cancellation`. The batch moves to
@@ -2291,8 +2308,13 @@ batch does not hold returns `422` with `end_to_end_unknown` at `/file`. Status
 files are deduplicated by SHA-256 digest: loading the same file again returns
 `409` with `status_file_already_loaded` and changes nothing.
 
-Statuses are applied in the order of the report's bank creation instant. An
-accepted group moves a released batch to `accepted`. A settled transaction
+Statuses are applied in the order of the report's bank creation instant.
+An accepted or rejected group, or a settled or rejected instruction, confirms
+receipt of the whole file before the status changes commit. This preserves
+the channel attempt count and last error. Neither the retry job nor another
+signature sends the file after that confirmation.
+
+An accepted group moves a released batch to `accepted`. A settled transaction
 moves its `sent` instruction to `settled` and publishes `refund_disbursed` for
 the instruction payable amount; a batch with some instructions settled reads
 `part_settled` and one with every instruction settled reads `settled`. Once

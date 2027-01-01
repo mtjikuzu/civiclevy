@@ -436,7 +436,7 @@ func countRows(t *testing.T, st *store.Store, query string, args ...any) int64 {
 
 func assertAccountingSourceDescriptor(t *testing.T, accountingStore *store.Store) {
 	t.Helper()
-	source := accountingOutboxSource(accountingStore)
+	source := accountingOutboxSource(accountingStore, nil)
 	if source.Name != accountingcontract.SourceName || source.CloudEventsSource != accountingcontract.Source ||
 		source.Store != accountingStore ||
 		source.Tables.Outbox != "accounting.outbox" ||
@@ -484,6 +484,10 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 	handoff := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-refused", 1, instant)
 
 	assertFixtureRefusal(t, dispatcher, accountingStore, handoff.ID)
+	owners, err := accountingSubjects(filingStore)(t.Context(), accountingStore, wiringHandoffReference, "")
+	if err != nil || len(owners) != 1 || owners[0].Taxpayer != wiringTaxpayer || owners[0].Registration != wiringRegistration {
+		t.Fatalf("refusal assignment = %+v, %v", owners, err)
+	}
 	assertFilingHandoffRefused(t, dispatcher, filingStore)
 	assertNoAssessmentNotice(t, filingStore, registryStore)
 	if err := os.Remove(filepath.Join(dir, "refuse.json")); err != nil {

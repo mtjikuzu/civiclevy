@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -145,5 +146,50 @@ func TestHandoffReplyFailureRollsBackJournal(t *testing.T) {
 		AND NOT EXISTS (SELECT FROM instruction_refusal)`).Scan(&empty)
 	if err != nil || !empty {
 		t.Fatalf("rollback = %t, %v", empty, err)
+	}
+}
+
+func TestDeliveryHandoffNeedsMatchingJournal(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	ctx := t.Context()
+	payload := f.Handoff("SCOPE", 100)
+	if err := f.receiver().SendEvent(ctx, handoffDestination, requestedEvent(t, payload)); err != nil {
+		t.Fatal(err)
+	}
+	links, err := DeliveryHandoffs(ctx, f.store, "HO-SCOPE", "")
+	if err != nil || len(links) != 1 {
+		t.Fatalf("handoff links = %v, %v", links, err)
+	}
+	for id, ref := range links {
+		if ref != "HO-SCOPE" {
+			t.Fatalf("unexpected handoff %s", ref)
+		}
+		owners, err := DeliverySubjects(ctx, f.store, "", id)
+		if err != nil || len(owners) != 0 {
+			t.Fatalf("reply treated as direct account event: %+v, %v", owners, err)
+		}
+	}
+	if _, err := f.store.Exec(ctx, `INSERT INTO accounting.outbox
+		(event_id,specversion,event_type,source,subject,revision,sequence,event_time,data,envelope)
+		SELECT 'wrong-journal',specversion,event_type,source,subject,revision,nextval('outbox_sequence_seq'),event_time,
+		       data || '{"journal_reference":"JRN-999999"}',envelope FROM accounting.outbox WHERE subject='HO-SCOPE'`); err != nil {
+		t.Fatal(err)
+	}
+	if links, err := DeliveryHandoffs(ctx, f.store, "", "wrong-journal"); err != nil || len(links) != 0 {
+		t.Fatalf("conflicting journal: %+v, %v", links, err)
+	}
+}
+
+func TestDeliveryLookupPropagatesUnavailableSource(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := DeliverySubjects(ctx, f.store, "", "event"); err == nil {
+		t.Fatal("unavailable account lookup succeeded")
+	}
+	if _, err := DeliveryHandoffs(ctx, f.store, "", "event"); err == nil {
+		t.Fatal("unavailable handoff lookup succeeded")
 	}
 }

@@ -666,3 +666,27 @@ func TestF1xRefusalAfterAcknowledgementChangesNothing(t *testing.T) {
 			before, after)
 	}
 }
+
+func TestDeliveryHandoffAndRequestHaveSameRegistration(t *testing.T) {
+	t.Parallel()
+	st, _, ref, _ := f1uPrepareHandedOver(t)
+	event := f1xRequestedEvents(t, st)[0]
+	requests, err := filing.DeliverySubjects(t.Context(), st, event.subject, event.id)
+	if err != nil || len(requests) != 1 || requests[0].Registration != event.payload.RegistrationReference {
+		t.Fatalf("request assignment = %+v, %v", requests, err)
+	}
+	replies, err := filing.HandoffSubjects(t.Context(), st, map[string]string{"reply": ref, "unknown": "unknown"})
+	want := requests[0]
+	want.Reference = "reply"
+	if err != nil || len(replies) != 1 || replies[0] != want {
+		t.Fatalf("reply assignment = %+v, %v", replies, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := filing.DeliverySubjects(ctx, st, event.subject, event.id); err == nil {
+		t.Fatal("unavailable filing lookup succeeded")
+	}
+	if _, err := filing.HandoffSubjects(ctx, st, map[string]string{"reply": ref}); err == nil {
+		t.Fatal("unavailable reply lookup succeeded")
+	}
+}

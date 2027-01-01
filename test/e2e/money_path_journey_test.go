@@ -191,10 +191,8 @@ func TestFiledRefundBeforeEffectiveDay(t *testing.T) {
 	finishMoneyJourney(t, a)
 }
 
-// The filing hold and the subsequent payout review require separate decisions.
-func TestMoneyPathJourneyRefundHoldReleaseReservePay(t *testing.T) {
-	t.Parallel()
-	a := epStartApp(t, "money-path-refund")
+func approvedFiledRefund(t *testing.T, a *app) (*a1sParty, paymentsmodule.RefundClaim) {
+	t.Helper()
 	p, in, ref := filedRefund(t, a)
 	newFilingClock(t, a).atLocal(epDueDay, "09:00:00")
 	claim := jp12CreateClaim(t, a, in)
@@ -216,6 +214,14 @@ func TestMoneyPathJourneyRefundHoldReleaseReservePay(t *testing.T) {
 	a.finishDelivery(t)
 	jp12AssertAwaitingFunding(t, a, in, claim.Reference)
 
+	return p, claim
+}
+
+// The filing hold and the subsequent payout review require separate decisions.
+func TestMoneyPathJourneyRefundHoldReleaseReservePay(t *testing.T) {
+	t.Parallel()
+	a := epStartApp(t, "money-path-refund")
+	p, claim := approvedFiledRefund(t, a)
 	paySingleClaim(t, a, p.owner, claim.Reference, mpCredit, epDueDay)
 	jp12AssertSettledPayable(t, a, claim.Reference, mpCredit, "")
 	jp12AssertDisbursement(t, a, claim.Reference, mpCredit, epDueDay)

@@ -13,6 +13,7 @@ import (
 )
 
 type storedRefundClaim struct {
+	RegistrationReference  string
 	Reference              string
 	Taxpayer               string
 	AccountReference       string
@@ -29,7 +30,7 @@ type storedRefundClaim struct {
 }
 
 const refundClaimListColumns = `reference,taxpayer,account_reference,tax_type,payout_account_reference,
-	amount_minor,currency,fractional_digits,state,coalesce(refund_reference,''),created_at,revision,net_residual_minor`
+	amount_minor,currency,fractional_digits,state,coalesce(refund_reference,''),created_at,revision,net_residual_minor,coalesce(registration_reference,'')`
 
 func listRefundClaimsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) ([]storedRefundClaim, error) {
 	rows, err := db.Query(ctx, `SELECT `+refundClaimListColumns+` FROM payments.refund_claim
@@ -41,7 +42,7 @@ func listRefundClaimsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer str
 		var c storedRefundClaim
 		err := row.Scan(&c.Reference, &c.Taxpayer, &c.AccountReference, &c.TaxType,
 			&c.PayoutAccountReference, &c.AmountMinor, &c.Currency, &c.FractionalDigits, &c.State,
-			&c.RefundReference, &c.CreatedAt, &c.Revision, &c.ResidualMinor)
+			&c.RefundReference, &c.CreatedAt, &c.Revision, &c.ResidualMinor, &c.RegistrationReference)
 		c.CreatedAt = c.CreatedAt.UTC()
 		return c, err
 	})

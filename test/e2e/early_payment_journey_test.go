@@ -28,6 +28,18 @@ func epStartApp(t *testing.T, label string) *app {
 // and not paid.
 func epFileReturn(t *testing.T, a *app, token, registrationRef, key string) filing.ObligationView {
 	t.Helper()
+	obligation, ref := submitCleanVAT(t, a, token, registrationRef, key)
+	a.finishDelivery(t)
+	handoff := readJSONString(t, a.filingStore,
+		`SELECT state FROM filing.liability_handoff WHERE "return" = $1`, ref)
+	if handoff != filing.HandoffStateAcknowledged {
+		t.Fatalf("handoff state = %s, want acknowledged", handoff)
+	}
+	return obligation
+}
+
+func submitCleanVAT(t *testing.T, a *app, token, registrationRef, key string) (filing.ObligationView, string) {
+	t.Helper()
 	clk := newFilingClock(t, a)
 	clk.atLocal(epFiledDay, "09:00:00")
 	clk.runDailyWork()
@@ -39,13 +51,7 @@ func epFileReturn(t *testing.T, a *app, token, registrationRef, key string) fili
 	submitted := a.filingSubmitCall(t, "file return", http.MethodPost,
 		"/api/v1/returns/"+opened.Reference+"/submission", token, `{"acknowledged_warnings":[]}`, "ep-file-"+key)
 	journeyStatus(t, "file return", submitted, http.StatusCreated)
-	a.finishDelivery(t)
-	handoff := readJSONString(t, a.filingStore,
-		`SELECT state FROM filing.liability_handoff WHERE "return" = $1`, opened.Reference)
-	if handoff != filing.HandoffStateAcknowledged {
-		t.Fatalf("handoff state = %s, want acknowledged", handoff)
-	}
-	return obligation
+	return obligation, opened.Reference
 }
 
 // Pay against the order issued for this exact return period.

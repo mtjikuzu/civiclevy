@@ -274,7 +274,7 @@ func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
 		options = append(options, delivery.WithSource(filingOutboxSource(moduleStores.filing)))
 	}
 	if moduleStores.accounting != nil {
-		options = append(options, delivery.WithSource(accountingOutboxSource(moduleStores.accounting)))
+		options = append(options, delivery.WithSource(accountingOutboxSource(moduleStores.accounting, moduleStores.filing)))
 	}
 	if moduleStores.enforcement != nil {
 		options = append(options, delivery.WithSource(enforcementOutboxSource(moduleStores.enforcement)))

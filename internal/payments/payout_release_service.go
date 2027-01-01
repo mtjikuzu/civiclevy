@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -371,55 +372,83 @@ func (s *PayoutBatchService) handOff(ctx context.Context, reference string) erro
 	if s == nil || s.store == nil || s.clock == nil || s.channel == nil {
 		return domain.ErrUnavailable
 	}
-	handoff, err := loadPayoutHandoff(ctx, s.store, reference)
-	if err != nil {
-		return err
-	}
-	if handoff.State == payoutHandoffStateConfirmed {
-		return nil
-	}
-	row, err := loadPayoutBatch(ctx, s.store, reference, false)
-	if err != nil {
-		return err
-	}
-	if err := payoutBatchFileValid(row); err != nil {
-		return err
-	}
-	payload := PayoutHandoff{
-		MessageID: handoff.MessageID, BatchReference: row.Reference,
-		File: append([]byte(nil), row.FileBytes...), FileSHA256: row.FileSHA256,
-		KeyID: row.SigningKeyID, Signature: row.Signature,
-	}
-	now := s.clock.Now().UTC().Truncate(time.Microsecond)
-	if err := s.channel.HandOff(ctx, payload); err != nil {
-		bookkeeping := context.WithoutCancel(ctx)
-		_ = recordPayoutHandoffFailure(bookkeeping, s.store, reference,
-			strings.TrimSpace(err.Error()), now)
-		return err
-	}
-	return s.confirmHandoff(context.WithoutCancel(ctx), reference, now)
-}
-
-func (s *PayoutBatchService) confirmHandoff(ctx context.Context, reference string,
-	at time.Time,
-) error {
-	return s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := confirmPayoutHandoff(ctx, tx, reference, at); err != nil {
+	// The pending list is a hint. Serialize the final check and channel call
+	// with status imports and repeat signatures on the same batch row. Keep
+	// the commit independent of request cancellation once the channel ran.
+	var channelErr error
+	err := s.store.WithTx(context.WithoutCancel(ctx), func(bookkeeping context.Context, tx pgx.Tx) error {
+		row, handoff, err := lockReleasedPayout(ctx, tx, reference)
+		if err != nil || handoff.State == payoutHandoffStateConfirmed {
 			return err
 		}
 		instructions, err := listPayoutInstructions(ctx, tx, reference)
 		if err != nil {
 			return err
 		}
-		for _, instruction := range instructions {
-			if instruction.OperatorReimbursementReference == "" {
-				continue
-			}
-			if err := confirmOperatorReimbursement(ctx, tx, s.pack, s.writer,
-				instruction.OperatorReimbursementReference, at); err != nil {
-				return err
-			}
+		now := s.clock.Now().UTC().Truncate(time.Microsecond)
+		// Older releases can have a pending handoff and an already processed
+		// instruction. A batch file cannot be retried one line at a time.
+		if row.State != PayoutBatchStateReleased || slices.ContainsFunc(instructions, hasPayoutOutcome) {
+			return reconcilePayoutHandoff(ctx, tx, row.Reference, now)
 		}
-		return nil
+		if err := payoutBatchFileValid(row); err != nil {
+			return err
+		}
+		payload := PayoutHandoff{
+			MessageID: handoff.MessageID, BatchReference: row.Reference,
+			File: append([]byte(nil), row.FileBytes...), FileSHA256: row.FileSHA256,
+			KeyID: row.SigningKeyID, Signature: row.Signature,
+		}
+		channelErr = s.channel.HandOff(ctx, payload)
+		if channelErr != nil {
+			return recordPayoutHandoffFailure(bookkeeping, tx, reference, strings.TrimSpace(channelErr.Error()), now)
+		}
+		return s.confirmHandoff(bookkeeping, tx, reference, instructions, now)
 	})
+	return errors.Join(channelErr, err)
+}
+
+func hasPayoutOutcome(instruction storedPayoutInstruction) bool {
+	return instruction.State == PayoutInstructionStateSettled || payoutInstructionTerminal(instruction.State)
+}
+
+func lockReleasedPayout(ctx context.Context, tx pgx.Tx, reference string) (storedPayoutBatch, storedPayoutHandoff, error) {
+	row, err := loadPayoutBatch(ctx, tx, reference, true)
+	if err != nil {
+		return storedPayoutBatch{}, storedPayoutHandoff{}, err
+	}
+	handoff, err := releasedHandoff(ctx, tx, row)
+	return row, handoff, err
+}
+
+func releasedHandoff(ctx context.Context, tx pgx.Tx, row storedPayoutBatch) (storedPayoutHandoff, error) {
+	if payoutBatchStatusRank(row.State) < 0 {
+		return storedPayoutHandoff{}, domain.ErrConflict
+	}
+	handoff, err := loadPayoutHandoff(ctx, tx, row.Reference)
+	if err != nil {
+		return storedPayoutHandoff{}, err
+	}
+	if handoff.MessageID != row.Reference {
+		return storedPayoutHandoff{}, domain.ErrUnavailable
+	}
+	return handoff, nil
+}
+
+func (s *PayoutBatchService) confirmHandoff(ctx context.Context, tx pgx.Tx, reference string,
+	instructions []storedPayoutInstruction, at time.Time,
+) error {
+	if err := confirmPayoutHandoff(ctx, tx, reference, at); err != nil {
+		return err
+	}
+	for _, instruction := range instructions {
+		if instruction.OperatorReimbursementReference == "" {
+			continue
+		}
+		if err := confirmOperatorReimbursement(ctx, tx, s.pack, s.writer,
+			instruction.OperatorReimbursementReference, at); err != nil {
+			return err
+		}
+	}
+	return nil
 }

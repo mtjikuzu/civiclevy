@@ -36,7 +36,7 @@ func newRefundReadEnv(t *testing.T) (*testEnv, string) {
 	return env, payout
 }
 
-func seedRefundRegistrationView(t *testing.T, env *testEnv) {
+func seedRefundRegistrationView(t *testing.T, env *testEnv) string {
 	t.Helper()
 	var registration string
 	if err := env.ledger.QueryRow(t.Context(),
@@ -49,6 +49,7 @@ func seedRefundRegistrationView(t *testing.T, env *testEnv) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return registration
 }
 
 func approveRefundSetOff(t *testing.T, env *testEnv, refundReference, account, amount string) {
@@ -133,7 +134,7 @@ func TestRefundClaimListShowsSetOffResidualAndScopesOfficers(t *testing.T) {
 	postRefundAssessment(t, env, "CREDIT", -27500, "2026-02-10", false)
 	postRefundAssessment(t, env, "DEBT", 7500, "2026-02-11", false)
 	account := ledgerVATAccount(t, env)
-	seedRefundRegistrationView(t, env)
+	registration := seedRefundRegistrationView(t, env)
 	body := payoutHistoryRequest(t, env, "owner", "/api/v1/taxpayer-accounts/"+account+"/refund-claims",
 		`{"amount":"200.00","payout_account_reference":"`+payout+`"}`, http.StatusCreated)
 	var claim struct {
@@ -167,6 +168,13 @@ func TestRefundClaimListShowsSetOffResidualAndScopesOfficers(t *testing.T) {
 	setOff, _ := env.pack.MoneyMinor(item.SetOffs[0].Amount)
 	if setOff+residual != amount {
 		t.Fatalf("set-off %d + residual %d != amount %d", setOff, residual, amount)
+	}
+	payoutHistoryRequest(t, env, "refund-officer-a", path, "", http.StatusNotFound)
+	if _, err := env.db.Exec(t.Context(), `INSERT INTO type_registration
+		(reference,taxpayer,type,state,requested_start,effective_start,requester,requested_at,pack_version,revision,created_at,updated_at)
+		VALUES ($1,'taxpayer-payout','vat','active','2026-01-01','2026-01-01','principal-owner',$2,$3,1,$2,$2)`,
+		registration, env.clock.Now(), env.pack.Edition); err != nil {
+		t.Fatal(err)
 	}
 	payoutHistoryRequest(t, env, "refund-officer-a", path, "", http.StatusOK)
 	payoutHistoryRequest(t, env, "refund-officer-b", path, "", http.StatusNotFound)

@@ -66,7 +66,7 @@ func newRefundListFixture(t *testing.T) *refundListFixture {
 func refundListLedger(currency string) *refundTestLedger {
 	l := refundLedger(currency)
 	l.balance.Accounts = []RefundableAccount{
-		{AccountReference: refundTestAccount, TaxType: "vat", Office: "A"},
+		{AccountReference: refundTestAccount, RegistrationReference: "REG-1", TaxType: "vat", Office: "A"},
 		{AccountReference: "other", TaxType: "vat", Office: "A"},
 	}
 	l.refundLedger = RefundLedger{
@@ -211,6 +211,15 @@ func TestRefundClaimListAccessRules(t *testing.T) {
 			Office: "C", Offices: []auth.Office{"A"}}, http.MethodGet, "", nil, 403, "office_scope", false},
 		{"officer no office", auth.Principal{ID: "refund-officer-d", Roles: []auth.Role{RoleRefundOfficer}},
 			http.MethodGet, "", nil, 403, "office_scope", false},
+		{"officer missing account", officerA, http.MethodGet, "", func(f *refundListFixture) {
+			f.ledger.balance.Accounts = nil
+		}, 404, "not found", false},
+		{"officer conflicting accounts", officerA, http.MethodGet, "", func(f *refundListFixture) {
+			f.ledger.balance.Accounts = append(f.ledger.balance.Accounts, RefundableAccount{AccountReference: refundTestAccount, RegistrationReference: "other"})
+		}, 404, "not found", false},
+		{"officer assignment unavailable", officerA, http.MethodGet, "", func(f *refundListFixture) {
+			f.registry.scopeErr = domain.ErrUnavailable
+		}, 503, "", false},
 		{"officer ledger error", officerA, http.MethodGet, "", func(f *refundListFixture) {
 			f.ledger.balanceErr = errors.New("ledger unavailable")
 		}, 503, "", false},
@@ -273,4 +282,37 @@ func TestRefundClaimListUnavailableWithoutWiring(t *testing.T) {
 	assertPayoutHTTPProblem(t, h, payoutOwner(), payoutHTTPProblemCase{
 		method: http.MethodGet, path: refundListPath(payoutTestTaxpayer), status: http.StatusServiceUnavailable,
 	})
+}
+
+func (r *payoutTestRegistry) AssignedSubjectsForService(_ context.Context, office string, subjects []domain.OfficeSubject) ([]string, error) {
+	var allowed []string
+	for _, s := range subjects {
+		if office == "A" && s.Taxpayer == payoutTestTaxpayer && s.Registration == "REG-1" && s.TaxType == "vat" {
+			allowed = append(allowed, s.Reference)
+		}
+	}
+	return allowed, r.scopeErr
+}
+
+func TestDeliveryRejectsConflictingRefundOwner(t *testing.T) {
+	t.Parallel()
+	f := newRefundListFixture(t)
+	ctx := t.Context()
+	_, err := f.store.Exec(ctx, `INSERT INTO payments.outbox
+		(event_id,specversion,event_type,source,subject,revision,sequence,event_time,data,envelope)
+		SELECT id,'1.0','io.civiclevy.payments.refund_cancelled','urn:civiclevy:payments',$1,1,seq,now(),
+		       jsonb_build_object('refund_reference',$1::text,'taxpayer_reference',payer),'{}'
+		FROM (VALUES ('correct',1,$2::text),('conflict',2,'other')) v(id,seq,payer)`, f.claim.Reference, f.claim.Taxpayer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := DeliverySubjects(ctx, f.store, f.claim.Reference, "")
+	if err != nil || len(links) != 1 || links[0].Reference != "correct" || links[0].Taxpayer != f.claim.Taxpayer {
+		t.Fatalf("delivery links = %+v, %v", links, err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := DeliverySubjects(cancelled, f.store, f.claim.Reference, ""); err == nil {
+		t.Fatal("unavailable refund lookup succeeded")
+	}
 }

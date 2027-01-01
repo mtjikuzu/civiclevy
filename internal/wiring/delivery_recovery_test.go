@@ -83,11 +83,15 @@ func failLiabilityDelivery(t *testing.T) deliveryFixture {
 	f := newDeliveryFixture(t)
 	c := f.clock
 	accounting, registry, d := f.stores.Accounting, f.stores.Registry, f.dispatcher
-	f.exec(t, `INSERT INTO accounting.registration_view
+	seedAccountingOwner(t, registry, c.Now())
+	f.exec(t, `INSERT INTO registry.type_registration
+		(reference,taxpayer,type,state,requested_start,requester,requested_at,pack_version,revision,effective_start,created_at,updated_at)
+		VALUES ('REG-1','TP-000001','vat','active','2026-12-15','owner',now(),'EXAMPLE-1',1,'2026-12-15',now(),now());
+		INSERT INTO accounting.registration_view
 		(registration_reference,tax_type,taxpayer_reference,office,registration_status,tax_type_status,registry_revision)
-		VALUES ('REG-1','vat','TP-1','A','active','active',1);
+		VALUES ('REG-1','vat','TP-000001','A','active','active',1);
 		INSERT INTO accounting.taxpayer_account (registration_reference,taxpayer_reference,tax_type,currency)
-		VALUES ('REG-1','TP-1','vat','example');
+		VALUES ('REG-1','TP-000001','vat','example');
 		INSERT INTO accounting.liability (account_id,origin,origin_reference,period_start,period_end,settlement)
 		VALUES (1,'return','return-1','2026-01-01','2026-03-31','open');
 		CREATE FUNCTION reject_fact() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -160,13 +164,21 @@ func TestTransferredOrUnknownDeliveryCannotBeRecoveredByOriginalOffice(t *testin
 	t.Parallel()
 	f := failLiabilityDelivery(t)
 	path := recoveryURL("accounting:1")
-	f.exec(t, `UPDATE accounting.registration_view SET office='B'`)
+	f.exec(t, `UPDATE registry.party SET office='B'`)
 	f.request(t, "A", http.MethodPost, path, 404)
 	if v := f.status(t, "A", liabilityStatusPath); len(v.Deliveries) != 0 {
 		t.Fatalf("previous office: %+v", v)
 	}
 	if v := f.status(t, "B", liabilityStatusPath); v.Status != "failed" {
 		t.Fatalf("new office: %+v", v)
+	}
+	f.exec(t, `UPDATE accounting.registration_view SET office='B'`)
+	f.request(t, "A", http.MethodPost, path, 404)
+	if v := f.status(t, "A", liabilityStatusPath); len(v.Deliveries) != 0 {
+		t.Fatalf("previous office after projection: %+v", v)
+	}
+	if v := f.status(t, "B", liabilityStatusPath); v.Status != "failed" {
+		t.Fatalf("after projection: %+v", v)
 	}
 	f.exec(t, `DELETE FROM accounting.registration_view`)
 	f.request(t, "B", http.MethodPost, path, 404)
@@ -274,11 +286,12 @@ func TestPendingDeliveriesUseSourceAssignmentWithoutPayloadOffice(t *testing.T) 
 	if err := outbox.AppendProfileReplacement(ctx, f.stores.Registry, "request", wiringTaxpayer, f.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
-	f.exec(t, `INSERT INTO filing.registration_view(registration_reference,office,view_state)
-		VALUES ('CLREG-0000000000000001','A','ready');
+	f.exec(t, `INSERT INTO filing.registration_view(registration_reference,office,view_state,taxpayer_reference,tax_type)
+		VALUES ('CLREG-0000000000000001','A','ready','TP-000001','vat');
 		INSERT INTO registry.type_registration
 		(reference,taxpayer,type,state,requested_start,requester,requested_at,pack_version,revision,effective_start,created_at,updated_at)
-		VALUES ('CLREG-0000000000000099','TP-000001','vat','active','2026-12-15','owner',now(),'EXAMPLE-1',1,'2026-12-15',now(),now())`)
+		VALUES ('CLREG-0000000000000001','TP-000001','vat','closed','2026-12-15','owner',now(),'EXAMPLE-1',1,'2026-12-15',now(),now()),
+		('CLREG-0000000000000099','TP-000001','vat','active','2026-12-15','owner',now(),'EXAMPLE-1',1,'2026-12-15',now(),now())`)
 	appendAccountingHandoffEvent(t, f.stores.Filing, "handoff", 1, f.clock.Now())
 	sender := payments.NewHandler(f.stores.Payments, f.clock, 2, payments.ModeSimulated, EnqueueSimulatedPayment)
 	ctx = auth.WithPrincipal(ctx, auth.Principal{ID: "service", Roles: []auth.Role{auth.RoleService}})
@@ -287,12 +300,30 @@ func TestPendingDeliveriesUseSourceAssignmentWithoutPayloadOffice(t *testing.T) 
 	if rec.Code != 201 {
 		t.Fatalf("payment: %d %s", rec.Code, rec.Body)
 	}
-	for _, subject := range []string{"certificate:request", wiringRegistration, "CLREG-0000000000000099"} {
+	insertRawRegistryEvent(t, f.stores.Registry, rawRegistryEvent{
+		ID: "old-office", Subject: "registered", Type: outbox.EventType("application_submitted"),
+		Data: map[string]any{"office": "A", "taxpayer_reference": wiringTaxpayer},
+	})
+	insertRawRegistryEvent(t, f.stores.Registry, rawRegistryEvent{
+		ID: "mixed", Subject: "mixed", Type: outbox.EventType("application_submitted"),
+		Data: map[string]any{"office": "A", "registration_reference": wiringRegistration, "taxpayer_reference": "unknown"},
+	})
+	f.checkPendingOffice(t, "A", "B")
+	f.exec(t, `UPDATE registry.party SET office='B'`)
+	f.checkPendingOffice(t, "B", "A")
+}
+
+func (f deliveryFixture) checkPendingOffice(t *testing.T, owner, other auth.Office) {
+	t.Helper()
+	if v := f.status(t, owner, delivery.Path+"?subject=mixed"); len(v.Deliveries) != 0 {
+		t.Fatalf("mixed owner: %+v", v)
+	}
+	for _, subject := range []string{"certificate:request", "registered", wiringRegistration, "CLREG-0000000000000099"} {
 		path := delivery.Path + "?subject=" + subject
-		if v := f.status(t, "A", path); len(v.Deliveries) == 0 || v.Deliveries[0].State != delivery.StatePending {
+		if v := f.status(t, owner, path); len(v.Deliveries) == 0 || v.Deliveries[0].State != delivery.StatePending {
 			t.Fatalf("%s: %+v", subject, v)
 		}
-		if v := f.status(t, "B", path); len(v.Deliveries) != 0 {
+		if v := f.status(t, other, path); len(v.Deliveries) != 0 {
 			t.Fatalf("%s other office: %+v", subject, v)
 		}
 	}

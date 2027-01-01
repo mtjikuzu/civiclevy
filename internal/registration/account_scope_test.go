@@ -40,3 +40,21 @@ func TestAccountOfficeUsesCurrentAssignment(t *testing.T) {
 		t.Fatalf("unknown client office = %q, %v", office, err)
 	}
 }
+
+func TestAssignedSubjectsRejectsIncompleteAndMixedLinks(t *testing.T) {
+	t.Parallel()
+	scene := e8fNewScene(t, 1)
+	subjects := []domain.OfficeSubject{
+		{Reference: "actual", Taxpayer: scene.mandates[0].Client},
+		{Reference: "mixed", Taxpayer: scene.mandates[0].Client},
+		{Reference: "mixed", Taxpayer: scene.rep.Taxpayer.Reference},
+		{Reference: "missing", Taxpayer: scene.mandates[0].Client, Registration: "missing"},
+	}
+	got, err := scene.s.svc.AssignedSubjectsForService(t.Context(), "A", subjects)
+	if err != nil || len(got) != 1 || got[0] != "actual" {
+		t.Fatalf("assigned subjects=%v, %v", got, err)
+	}
+	if _, err := (&Service{}).AssignedSubjectsForService(t.Context(), "A", subjects); err == nil {
+		t.Fatal("missing registry allowed")
+	}
+}

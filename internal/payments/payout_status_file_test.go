@@ -604,3 +604,122 @@ func TestRefundSettlementConsumerMarksQueuedClaimPaidOnce(t *testing.T) {
 		t.Fatalf("unwired consumer = %v", err)
 	}
 }
+
+func TestConcurrentBankReportsResolvePendingHandoffOnce(t *testing.T) {
+	t.Parallel()
+	env := newPayoutReleaseTestEnv(t)
+	env.channel.failRemaining = 1
+	env.channel.failAfterStore = true
+	batch := releasedBatchForStatusTest(t, env)
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStatePending, 1)
+	svc := statusServiceForTest(env)
+	type result struct {
+		file PayoutStatusFile
+		err  error
+	}
+	results := make(chan result, 2)
+	for _, id := range []string{"REPLY-A", "REPLY-B"} {
+		go func() {
+			xml := payoutStatusTestXML(id, batch.Reference, "2026-12-15T12:05:00Z", "ACSC", payoutStatusTestLine{endToEnd: payoutBatchTestClaimOne, status: "ACSC"})
+			file, err := svc.Load(t.Context(), fundingOfficer(payoutBatchTestActor), id, xml)
+			results <- result{file, err}
+		}()
+	}
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.file.Applied == second.file.Applied {
+		t.Fatalf("concurrent status: %+v, %+v", first, second)
+	}
+	assertRefundDisbursedOutbox(t, env, 1)
+	if err := env.svc.RetryHandoffs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStateConfirmed, 1)
+	if calls, writes, _ := env.channel.counts(); calls != 1 || writes != 1 {
+		t.Fatalf("channel calls=%d writes=%d", calls, writes)
+	}
+}
+
+func TestRejectedInstructionStopsPendingPayout(t *testing.T) {
+	t.Parallel()
+	env := newPayoutReleaseTestEnv(t)
+	env.channel.failRemaining = 1
+	batch := releasedBatchForStatusTest(t, env)
+	load := func(code string) {
+		t.Helper()
+		xml := payoutStatusTestXML(code, batch.Reference, "2026-12-15T12:05:00Z", "PDNG", payoutStatusTestLine{endToEnd: payoutBatchTestClaimOne, status: code})
+		if _, err := statusServiceForTest(env).Load(t.Context(), fundingOfficer(payoutBatchTestActor), code, xml); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load("PDNG")
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStatePending, 1)
+	load("RJCT")
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStateConfirmed, 1)
+	// A pre-existing interrupted handoff must also be safe on the retry path.
+	if _, err := env.store.Exec(t.Context(), `UPDATE payments.payout_handoff SET state='pending', confirmed_at=NULL WHERE batch_reference=$1`, batch.Reference); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.RetryHandoffs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStateConfirmed, 1)
+	if calls, writes, _ := env.channel.counts(); calls != 1 || writes != 0 {
+		t.Fatalf("channel calls=%d writes=%d", calls, writes)
+	}
+}
+
+func TestBankConfirmationRollsBackWithSettlement(t *testing.T) {
+	t.Parallel()
+	env := newPayoutReleaseTestEnv(t)
+	env.channel.failRemaining = 1
+	batch := releasedBatchForStatusTest(t, env)
+	svc := statusServiceForTest(env)
+	xml := payoutStatusTestXML("BANK", batch.Reference, "2026-12-15T12:05:00Z", "ACSC",
+		payoutStatusTestLine{endToEnd: payoutBatchTestClaimOne, status: "ACSC"})
+	env.pack.Accounting.BankAccounts = nil
+	if _, err := svc.Load(t.Context(), fundingOfficer(payoutBatchTestActor), "missing-bank", xml); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("no refund bank: %v", err)
+	}
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStatePending, 1)
+	assertRefundDisbursedOutbox(t, env, 0)
+}
+
+func TestBankGroupConfirmsBeforeFirstSend(t *testing.T) {
+	t.Parallel()
+	env := newPayoutReleaseTestEnv(t)
+	batch := prepareReleaseBatch(t, env.payoutBatchTestEnv)
+	actor := fundingOfficer(payoutReleaseTestActor)
+	err := env.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, err := env.svc.releaseTx(ctx, tx, actor, "release", batch.Reference)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := payoutStatusTestXML("BANK", batch.Reference, "2026-12-15T12:05:00Z", "RJCT")
+	file, err := statusServiceForTest(env).Load(t.Context(), actor, "group", xml)
+	if err != nil || !file.Applied {
+		t.Fatalf("bank rejection: %+v, %v", file, err)
+	}
+	if err := env.svc.handOff(t.Context(), batch.Reference); err != nil {
+		t.Fatal(err)
+	}
+	assertPayoutHandoffState(t, env, batch.Reference, payoutHandoffStateConfirmed, 0)
+	if calls, _, _ := env.channel.counts(); calls != 0 {
+		t.Fatalf("channel called %d times", calls)
+	}
+}
+
+func TestUnreleasedBatchCannotConfirmBankReceipt(t *testing.T) {
+	t.Parallel()
+	env := newPayoutReleaseTestEnv(t)
+	batch := prepareReleaseBatch(t, env.payoutBatchTestEnv)
+	xml := payoutStatusTestXML("BEFORE-RELEASE", batch.Reference, "2026-12-15T12:05:00Z", "ACSC",
+		payoutStatusTestLine{endToEnd: payoutBatchTestClaimOne, status: "ACSC"})
+	_, err := statusServiceForTest(env).Load(t.Context(), fundingOfficer(payoutBatchTestActor), "early", xml)
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("unreleased status: %v", err)
+	}
+	assertPayoutBatchUntouchedByRelease(t, env, batch.Reference)
+	assertRefundDisbursedOutbox(t, env, 0)
+}

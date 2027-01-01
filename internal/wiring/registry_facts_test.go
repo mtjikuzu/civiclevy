@@ -395,3 +395,12 @@ func TestRegistryFactsAdapterHonoursCancellation(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryFactsFailsClosedWithoutOfficeLookup(t *testing.T) {
+	t.Parallel()
+	for _, facts := range []*RegistryFacts{nil, NewRegistryFacts(&fakeRegistryFactsSource{}), NewRegistryFacts(&registration.Service{})} {
+		if _, err := facts.AssignedSubjectsForService(t.Context(), "A", nil); err == nil {
+			t.Fatal("unavailable registry authorized office")
+		}
+	}
+}
