@@ -61,13 +61,25 @@ func TestBuildClearanceWiresServiceForHandlerAndScheduler(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CommitCaseTx: %v", err)
 	}
-	handler := clearance.NewHandler(svc)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"/api/v1/task-notices/"+strconv.FormatInt(committed.Tasks[0].ID, 10)+"/acknowledge", http.NoBody)
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("acknowledge status = %d body=%s", rec.Code, rec.Body.String())
+	handler := auth.Middleware(auth.NewSyntheticResolver(wiring.DemoPrincipals()))(clearance.NewHandler(svc))
+	path := "/api/v1/task-notices/" + strconv.FormatInt(committed.Tasks[0].ID, 10) + "/acknowledge"
+	for _, tc := range []struct {
+		token string
+		want  int
+	}{
+		{"", http.StatusUnauthorized},
+		{"applicant-1", http.StatusForbidden},
+		{"service", http.StatusOK},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, http.NoBody)
+		if tc.token != "" {
+			req.Header.Set(auth.SyntheticPrincipalHeader, tc.token)
+		}
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("acknowledge as %q status = %d, want %d body=%s", tc.token, rec.Code, tc.want, rec.Body.String())
+		}
 	}
 	if job := (clearanceDailyJob{svc: nil}); job.RunDaily(t.Context(), "req") != nil {
 		t.Fatal("nil clearance job returned error")
