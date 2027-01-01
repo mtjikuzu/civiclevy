@@ -2,6 +2,7 @@
 package sender
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -14,12 +15,15 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+// EnqueueFunc commits one envelope through its owning module.
+type EnqueueFunc func(context.Context, *store.Store, string, Event) error
+
 // Config binds an intake route to a single source and its message builder.
-// FamilyOf names the switchable sender family of each message; when it is set,
-// enqueue locks that family row while it appends the message.
+// Enqueue belongs to the outbox owner and enforces any family switch atomically.
 type Config struct {
 	Path, Name, Source, Prefix string
 	Build                      func([]byte, int) (Outgoing, []api.FieldError, error)
+	Enqueue                    EnqueueFunc
 	FamilyOf                   func(Outgoing) (string, bool)
 }
 
@@ -38,7 +42,7 @@ func (cfg Config) Handler(st *store.Store, c clock.Clock, scale int, mode string
 			api.WriteErrorProblem(w, r, domain.NewForbidden(domain.ReasonSimulatedSenderDisabled, "/", "The simulated "+cfg.Name+" sender is disabled."))
 		case actor.ID == "" || !actor.HasRole(auth.RoleService):
 			api.WriteErrorProblem(w, r, domain.NewForbidden(domain.ReasonRoleMissing, "/roles", "A service principal is required."))
-		case st == nil:
+		case st == nil || cfg.Enqueue == nil:
 			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		default:
 			post.ServeHTTP(w, r)

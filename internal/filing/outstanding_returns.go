@@ -3,7 +3,8 @@ package filing
 import (
 	"context"
 	"fmt"
-	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -31,16 +32,16 @@ func (q *OutstandingReturnsQuery) OutstandingReturns(ctx context.Context,
 	if q == nil || q.Store == nil {
 		return nil, fmt.Errorf("filing outstanding returns: filing store unavailable")
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(taxpayer) == "" || strings.TrimSpace(taxType) == "" {
-		return nil, fmt.Errorf("filing outstanding returns query requires a taxpayer and tax type")
-	}
 	if !validDay(through) {
 		return nil, fmt.Errorf("filing outstanding returns through date %q is invalid", through)
 	}
-	rows, err := q.Store.Query(ctx,
+	return readSnapshot(ctx, q.Store, readScope{taxpayer: taxpayer, taxType: taxType}, func(tx pgx.Tx) ([]OutstandingReturn, error) {
+		return outstandingThrough(ctx, tx, taxpayer, taxType, through)
+	})
+}
+
+func outstandingThrough(ctx context.Context, tx pgx.Tx, taxpayer, taxType, through string) ([]OutstandingReturn, error) {
+	rows, err := tx.Query(ctx,
 		`SELECT o.reference, o.period_start, o.period_end,
 		        CASE WHEN o.extended_due_date <> '' THEN o.extended_due_date
 		             ELSE o.effective_due_date END AS due_date
@@ -59,18 +60,5 @@ func (q *OutstandingReturnsQuery) OutstandingReturns(ctx context.Context,
 		return nil, fmt.Errorf("read filing outstanding returns for %s/%s: %w",
 			taxpayer, taxType, err)
 	}
-	defer rows.Close()
-	items := make([]OutstandingReturn, 0)
-	for rows.Next() {
-		var item OutstandingReturn
-		if err := rows.Scan(&item.Obligation, &item.PeriodStart, &item.PeriodEnd,
-			&item.DueDate); err != nil {
-			return nil, fmt.Errorf("scan filing outstanding return: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate filing outstanding returns: %w", err)
-	}
-	return items, nil
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[OutstandingReturn])
 }

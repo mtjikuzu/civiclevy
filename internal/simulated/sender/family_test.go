@@ -39,11 +39,12 @@ func TestSenderFamilyLockRefusesUnknownFamilyAndMissingRow(t *testing.T) {
 	}{
 		{"no family", func(sender.Outgoing) (string, bool) { return "", false }},
 		{"missing family row", func(sender.Outgoing) (string, bool) { return "missing", true }},
+		{"wrong family", func(sender.Outgoing) (string, bool) { return "clearing", true }},
 	} {
 		cfg := sender.Config{
 			Path: "/api/v1/sender-family-lock-test", Name: "Test",
 			Source: paymentcontract.Source, Prefix: "payments",
-			Build: build, FamilyOf: tc.family,
+			Build: build, FamilyOf: tc.family, Enqueue: wiring.EnqueueSimulatedPayment,
 		}
 		handler := cfg.Handler(st, clock.NewFixedClock(time.Unix(1, 0)), 2, "simulated")
 		ctx := auth.WithPrincipal(context.Background(), auth.Principal{

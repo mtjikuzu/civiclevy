@@ -126,7 +126,7 @@ func TestSenderFamilyTakeoverAllowsOpenRefundReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	simulated := payments.NewHandler(paymentsStore, fixture.Clock, fixture.Pack.FractionalDigits, payments.ModeSimulated)
+	simulated := payments.NewHandler(paymentsStore, fixture.Clock, fixture.Pack.FractionalDigits, payments.ModeSimulated, EnqueueSimulatedPayment)
 	body := fmt.Sprintf(senderFamilySimulatedMsg, senderFamilyRefundRef, account)
 	rec := senderFamilyHTTP(t, simulated, payments.Path, body, auth.RoleService)
 	if rec.Code != http.StatusCreated {
@@ -188,7 +188,7 @@ func TestSenderFamilyTakeoverFirstRefusesMessage(t *testing.T) {
 	c := clock.NewFixedClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
 	ledger := &blockingSenderFamilyLedger{entered: make(chan struct{}), release: make(chan struct{})}
 	familyHandler := newSenderFamilyHTTPHandler(st, ledger, c)
-	simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated)
+	simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated, EnqueueSimulatedPayment)
 	takeoverResult := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		takeoverResult <- senderFamilyHTTP(t, familyHandler, senderFamilyRefundPath, "", paymentsmodule.RolePaymentsOfficer)
@@ -223,7 +223,7 @@ func TestSenderFamilyMessageFirstCommitsBeforeTakeover(t *testing.T) {
 		Source: paymentcontract.Source, Kind: "refund", Reference: "REF-2",
 	}}}
 	familyHandler := newSenderFamilyHTTPHandler(st, ledger, c)
-	simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated)
+	simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated, EnqueueSimulatedPayment)
 	locked := lockSenderFamilyOutbox(t, base)
 	messageResult := make(chan *httptest.ResponseRecorder, 1)
 	go func() {

@@ -48,8 +48,8 @@ func TestFilingOpenedPeriodsPortReadsRealObligations(t *testing.T) {
 	insertOpenedPeriod(t, st, "2026-09-01", "2026-10-01", "2026-10-01", filing.ObligationScheduled)
 
 	c := mutableWiringClock{now: time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)}
-	port := newFilingOpenedPeriods(st, pack, &c)
-	got, err := port.OpenedThrough(t.Context(), nil, registration)
+	port := newFilingOpenedPeriods(st, pack)
+	got, err := port.OpenedThrough(t.Context(), c.Now(), registration)
 	if err != nil {
 		t.Fatalf("OpenedThrough: %v", err)
 	}
@@ -57,14 +57,14 @@ func TestFilingOpenedPeriodsPortReadsRealObligations(t *testing.T) {
 		t.Fatalf("OpenedThrough = %s, want %s", got, want)
 	}
 	c.now = time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
-	got, err = port.OpenedThrough(t.Context(), nil, registration)
+	got, err = port.OpenedThrough(t.Context(), c.Now(), registration)
 	if err != nil {
 		t.Fatalf("OpenedThrough next month: %v", err)
 	}
 	if want := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
 		t.Fatalf("OpenedThrough next month = %s, want %s", got, want)
 	}
-	empty, err := port.OpenedThrough(t.Context(), nil, "typereg-empty")
+	empty, err := port.OpenedThrough(t.Context(), c.Now(), "typereg-empty")
 	if err != nil || !empty.IsZero() {
 		t.Fatalf("OpenedThrough empty = %s, %v; want zero", empty, err)
 	}
@@ -77,27 +77,27 @@ func TestFilingOpenedPeriodsPortRefusesInvalidUse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	if _, err := (*filingOpenedPeriods)(nil).OpenedThrough(t.Context(), nil, "reg"); err == nil {
+	if _, err := (*filingOpenedPeriods)(nil).OpenedThrough(t.Context(), c.Now(), "reg"); err == nil {
 		t.Fatal("nil port returned nil error")
 	}
-	if _, err := newFilingOpenedPeriods(nil, pack, c).OpenedThrough(t.Context(), nil, "reg"); err == nil {
+	if _, err := newFilingOpenedPeriods(nil, pack).OpenedThrough(t.Context(), c.Now(), "reg"); err == nil {
 		t.Fatal("nil store returned nil error")
 	}
 	st := openFilingOpenedStore(t)
-	if _, err := newFilingOpenedPeriods(st, pack, c).OpenedThrough(t.Context(), nil, ""); err == nil {
+	if _, err := newFilingOpenedPeriods(st, pack).OpenedThrough(t.Context(), c.Now(), ""); err == nil {
 		t.Fatal("empty registration returned nil error")
 	}
-	if _, err := newFilingOpenedPeriods(st, nil, c).OpenedThrough(t.Context(), nil, "reg"); err == nil {
+	if _, err := newFilingOpenedPeriods(st, nil).OpenedThrough(t.Context(), c.Now(), "reg"); err == nil {
 		t.Fatal("nil pack returned nil error")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := newFilingOpenedPeriods(st, pack, c).OpenedThrough(ctx, nil, "reg"); err == nil {
+	if _, err := newFilingOpenedPeriods(st, pack).OpenedThrough(ctx, c.Now(), "reg"); err == nil {
 		t.Fatal("canceled context returned nil error")
 	}
 	badPack := *pack
 	badPack.Timezone = "Not/AZone"
-	if _, err := newFilingOpenedPeriods(st, &badPack, c).OpenedThrough(t.Context(), nil, "reg"); err == nil {
+	if _, err := newFilingOpenedPeriods(st, &badPack).OpenedThrough(t.Context(), c.Now(), "reg"); err == nil {
 		t.Fatal("invalid timezone returned nil error")
 	}
 }

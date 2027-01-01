@@ -17,9 +17,9 @@ const (
 )
 
 // NewHandler checks mode and role even on a replay of an earlier request.
-func NewHandler(st *store.Store, c clock.Clock, scale int, mode string) http.Handler {
+func NewHandler(st *store.Store, c clock.Clock, scale int, mode string, enqueue sender.EnqueueFunc) http.Handler {
 	cfg := sender.Config{Path: Path, Name: "Payments", Source: Source, Prefix: paymentcontract.SimulatedSenderPrefix,
-		Build: BuildMessage, FamilyOf: messageFamily}
+		Build: BuildMessage, FamilyOf: messageFamily, Enqueue: enqueue}
 	return cfg.Handler(st, c, scale, mode)
 }
 

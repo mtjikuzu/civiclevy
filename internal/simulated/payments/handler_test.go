@@ -61,7 +61,7 @@ func TestPaymentsIntakeRejectsBeforeEnqueue(t *testing.T) {
 		{"precision", payments.ModeSimulated, http.MethodPost, auth.RoleService, strings.Replace(clearedBody, "12.3", "12.301", 1), 422, "amount_scale_invalid", "/amount"},
 		{"settlement precision", payments.ModeSimulated, http.MethodPost, auth.RoleService, strings.Replace(clearedBody, "}", `,"settled_amount":"1.001"}`, 1), 422, "amount_scale_invalid", "/settled_amount"},
 	} {
-		rec := send(t, payments.NewHandler(st, clock.NewFixedClock(time.Unix(1, 0)), 2, tc.mode), tc.method, tc.role, tc.body)
+		rec := send(t, payments.NewHandler(st, clock.NewFixedClock(time.Unix(1, 0)), 2, tc.mode, wiring.EnqueueSimulatedPayment), tc.method, tc.role, tc.body)
 		var problem api.Problem
 		if rec.Code != tc.status || rec.Header().Get("Content-Type") != api.ProblemMediaType || json.Unmarshal(rec.Body.Bytes(), &problem) != nil || problem.Status != tc.status {
 			t.Fatalf("%s response = %d %s", tc.name, rec.Code, rec.Body)
@@ -80,7 +80,7 @@ func TestPaymentWithoutTargetUsesReferenceAndPackScale(t *testing.T) {
 	t.Parallel()
 	st := openStore(t)
 	c := clock.NewFixedClock(time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC))
-	h := payments.NewHandler(st, c, 3, payments.ModeSimulated)
+	h := payments.NewHandler(st, c, 3, payments.ModeSimulated, wiring.EnqueueSimulatedPayment)
 	rec := send(t, h, http.MethodPost, auth.RoleService, clearedBody)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("response = %d %s", rec.Code, rec.Body)

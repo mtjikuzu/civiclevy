@@ -71,8 +71,8 @@ func saveFrequency(ctx context.Context, tx pgx.Tx, c frequencyChange, now time.T
 	return nil
 }
 
-// The local Filing projection and decision commit together. Serialize with
-// resumption and respect periods already opened ahead of the calendar.
+// Serialize the Registry decision and instruction with resumption. Ask Filing
+// for opened periods at the same instant used to choose the effective date.
 func applyFrequency(ctx context.Context, tx pgx.Tx, opened OpenedPeriodsPort,
 	c *frequencyChange, start string, now time.Time,
 ) error {
@@ -82,7 +82,7 @@ func applyFrequency(ctx context.Context, tx pgx.Tx, opened OpenedPeriodsPort,
 	if opened == nil {
 		return errors.New("filing opened-periods port unavailable")
 	}
-	latest, err := opened.OpenedThrough(ctx, tx, c.Registration)
+	latest, err := opened.OpenedThrough(ctx, now, c.Registration)
 	if err != nil {
 		return err
 	}

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sync"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // LocalScheduleProjection answers the registry's opened-periods port as an
@@ -48,11 +46,11 @@ func (p *LocalScheduleProjection) SeedOpenedPeriod(registration, periodStart str
 
 // OpenedThrough returns the start of the latest opened period for registration,
 // or the zero time when no period is open.
-func (p *LocalScheduleProjection) OpenedThrough(_ context.Context, tx pgx.Tx,
+func (p *LocalScheduleProjection) OpenedThrough(_ context.Context, cutoff time.Time,
 	registration string,
 ) (time.Time, error) {
-	if tx == nil {
-		return time.Time{}, fmt.Errorf("read opened filing periods: transaction unavailable")
+	if cutoff.IsZero() {
+		return time.Time{}, fmt.Errorf("read opened filing periods: cutoff unavailable")
 	}
 	if registration == "" {
 		return time.Time{}, fmt.Errorf("read opened filing periods: registration unavailable")

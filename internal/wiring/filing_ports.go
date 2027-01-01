@@ -3,7 +3,6 @@ package wiring
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -90,13 +89,6 @@ func (p *filingPorts) requireStore(operation string) error {
 	return nil
 }
 
-func requireFilingReadQuery(operation string, query registration.FilingQuery) error {
-	if strings.TrimSpace(query.Taxpayer) == "" || strings.TrimSpace(query.TaxType) == "" {
-		return fmt.Errorf("filing %s query requires a taxpayer and tax type", operation)
-	}
-	return nil
-}
-
 // OutstandingReturns lists obligations due on or before query.Through that
 // are not filed, cancelled or waived. The due date is the extended due date
 // when one applies, otherwise the effective due date.
@@ -133,64 +125,23 @@ func (p *filingPorts) UnpostedReturns(ctx context.Context,
 	if err := p.requireStore("unposted returns"); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(query.Taxpayer) == "" || strings.TrimSpace(query.TaxType) == "" {
-		return nil, fmt.Errorf("filing unposted returns query requires a taxpayer and tax type")
-	}
-	items, err := p.unpostedReturnVersions(ctx, query)
-	if err != nil {
-		return nil, err
-	}
 	day, err := p.overdueUnfiledDay()
 	if err != nil {
 		return nil, err
 	}
-	unfiled, err := p.overdueUnfiledReturns(ctx, query, day)
+	items, err := (filing.RegistryReads{Store: p.store}).UnpostedReturns(ctx, query.Taxpayer, query.TaxType, day)
 	if err != nil {
 		return nil, err
 	}
-	return append(items, unfiled...), nil
-}
-
-func (p *filingPorts) unpostedReturnVersions(ctx context.Context,
-	query registration.UnpostedReturnsQuery,
-) ([]registration.UnpostedReturn, error) {
-	rows, err := p.store.Query(ctx,
-		`SELECT o.reference, rv.tax_type, v.filed_at
-		 FROM return_version v
-		 JOIN tax_return tr ON tr.reference = v."return"
-		 JOIN obligation o ON o.reference = tr.obligation
-		 JOIN registration_view rv
-		   ON rv.registration_reference = tr.registration_reference
-		 WHERE rv.taxpayer_reference = $1
-		   AND rv.tax_type = $2
-		   AND v.state IN ('submitted', 'awaiting_prior', 'awaiting_approval',
-		                   'assessed', 'handed_over')
-		 ORDER BY v.filed_at, tr.reference, v.version_no`,
-		query.Taxpayer, query.TaxType)
-	if err != nil {
-		return nil, fmt.Errorf("read filing unposted returns for %s/%s: %w",
-			query.Taxpayer, query.TaxType, err)
+	out := make([]registration.UnpostedReturn, 0, len(items))
+	for _, item := range items {
+		out = append(out, registration.UnpostedReturn{Obligation: item.Obligation, TaxType: item.TaxType, UnpostedAt: item.UnpostedAt})
 	}
-	defer rows.Close()
-	items := make([]registration.UnpostedReturn, 0)
-	for rows.Next() {
-		var item registration.UnpostedReturn
-		if err := rows.Scan(&item.Obligation, &item.TaxType, &item.UnpostedAt); err != nil {
-			return nil, fmt.Errorf("scan filing unposted return: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate filing unposted returns: %w", err)
-	}
-	return items, nil
+	return out, nil
 }
 
 func (p *filingPorts) overdueUnfiledDay() (string, error) {
-	now := clock.RealClock{}.Now().UTC()
-	if p.clock != nil {
-		now = p.clock.Now().UTC()
-	}
+	now := p.clock.Now().UTC()
 	if p.pack == nil {
 		return now.Format(time.DateOnly), nil
 	}
@@ -201,43 +152,6 @@ func (p *filingPorts) overdueUnfiledDay() (string, error) {
 	return day, nil
 }
 
-func (p *filingPorts) overdueUnfiledReturns(ctx context.Context,
-	query registration.UnpostedReturnsQuery, day string,
-) ([]registration.UnpostedReturn, error) {
-	rows, err := p.store.Query(ctx,
-		`SELECT o.reference, rv.tax_type
-		 FROM obligation o
-		 JOIN registration_view rv
-		   ON rv.registration_reference = o.registration_reference
-		 WHERE rv.taxpayer_reference = $1
-		   AND rv.tax_type = $2
-		   AND o.state NOT IN ('filed', 'cancelled', 'waived')
-		   AND o.filed_return = ''
-		   AND (CASE WHEN o.extended_due_date <> '' THEN o.extended_due_date
-		             ELSE o.effective_due_date END) < $3
-		 ORDER BY (CASE WHEN o.extended_due_date <> '' THEN o.extended_due_date
-		                ELSE o.effective_due_date END),
-		          o.period_start, o.period_end, o.reference`,
-		query.Taxpayer, query.TaxType, day)
-	if err != nil {
-		return nil, fmt.Errorf("read filing overdue unfiled returns for %s/%s: %w",
-			query.Taxpayer, query.TaxType, err)
-	}
-	defer rows.Close()
-	items := make([]registration.UnpostedReturn, 0)
-	for rows.Next() {
-		var item registration.UnpostedReturn
-		if err := rows.Scan(&item.Obligation, &item.TaxType); err != nil {
-			return nil, fmt.Errorf("scan filing overdue unfiled return: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate filing overdue unfiled returns: %w", err)
-	}
-	return items, nil
-}
-
 // DraftReturns lists return references that still have an editable draft for
 // one taxpayer and tax type.
 func (p *filingPorts) DraftReturns(ctx context.Context,
@@ -246,34 +160,5 @@ func (p *filingPorts) DraftReturns(ctx context.Context,
 	if err := p.requireStore("draft returns"); err != nil {
 		return nil, err
 	}
-	if err := requireFilingReadQuery("draft returns", query); err != nil {
-		return nil, err
-	}
-	rows, err := p.store.Query(ctx,
-		`SELECT tr.reference
-		 FROM return_draft d
-		 JOIN tax_return tr ON tr.reference = d."return"
-		 JOIN registration_view rv
-		   ON rv.registration_reference = tr.registration_reference
-		 WHERE rv.taxpayer_reference = $1
-		   AND rv.tax_type = $2
-		 ORDER BY tr.reference`,
-		query.Taxpayer, query.TaxType)
-	if err != nil {
-		return nil, fmt.Errorf("read filing draft returns for %s/%s: %w",
-			query.Taxpayer, query.TaxType, err)
-	}
-	defer rows.Close()
-	refs := make([]string, 0)
-	for rows.Next() {
-		var ref string
-		if err := rows.Scan(&ref); err != nil {
-			return nil, fmt.Errorf("scan filing draft return: %w", err)
-		}
-		refs = append(refs, ref)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate filing draft returns: %w", err)
-	}
-	return refs, nil
+	return (filing.RegistryReads{Store: p.store}).DraftReturns(ctx, query.Taxpayer, query.TaxType)
 }

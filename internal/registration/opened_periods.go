@@ -3,14 +3,12 @@ package registration
 import (
 	"context"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // OpenedPeriodsPort asks Filing which periods it has already opened for a
-// registration.
+// registration at the decision instant. Filing reads its own committed snapshot.
 type OpenedPeriodsPort interface {
-	OpenedThrough(ctx context.Context, tx pgx.Tx, registration string) (time.Time, error)
+	OpenedThrough(ctx context.Context, cutoff time.Time, registration string) (time.Time, error)
 }
 
 // WithOpenedPeriodsPort replaces the Filing opened-periods port.

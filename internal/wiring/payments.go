@@ -235,3 +235,8 @@ func (r paymentRoute) deliver(ctx context.Context, event delivery.Event, action 
 	}
 	return nil
 }
+
+// EnqueueSimulatedPayment adapts the shared sender envelope to the Payments outbox.
+func EnqueueSimulatedPayment(ctx context.Context, st *store.Store, family string, event sender.Event) error {
+	return paymentsmodule.EnqueueSimulated(ctx, st, family, paymentsmodule.Event(event))
+}
