@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -110,6 +111,58 @@ func TestTouristClaimPayoutCardConfirmsAndSendsLedgerInstruction(t *testing.T) {
 	assertTouristPayoutInstruction(t, rt, claim.Reference)
 	assertTouristClaimPaidEvent(t, rt, claim.Reference)
 	assertTouristPayoutHistory(t, rt, claim.Reference)
+}
+
+func TestTouristCardReceiptPaysOnlyOneClaim(t *testing.T) {
+	t.Parallel()
+	rt := newTouristPayoutRuntime(t)
+	claims := []TouristClaim{
+		rt.issueClaim(t, "card", "INV-1", "240.00", "240.00"),
+		rt.issueClaim(t, "card", "INV-2", "240.00", "240.00"),
+	}
+	for _, claim := range claims {
+		rt.validateExit(t, claim)
+	}
+	bodies := []string{evidencePayoutBody(), strings.ToLower(evidencePayoutBody())}
+	var results [2]*httptest.ResponseRecorder
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i, claim := range claims {
+		wg.Go(func() {
+			<-start
+			results[i] = rt.postPayout(t, payoutOfficerPrincipal(), claim.Reference, bodies[i])
+		})
+	}
+	close(start)
+	wg.Wait()
+	winner := 0
+	if results[1].Code == http.StatusOK {
+		winner = 1
+	}
+	if rec := results[winner]; rec.Code != http.StatusOK {
+		t.Fatalf("card payout = %d %s", rec.Code, rec.Body)
+	}
+	assertBatchProblem(t, results[1-winner], http.StatusConflict, "/evidence_sha256", "evidence_conflict")
+	assertStoredTouristPayout(t, rt, claims[winner].Reference)
+	assertTouristPayoutInstruction(t, rt, claims[winner].Reference)
+	assertTouristClaimPaidEvent(t, rt, claims[winner].Reference)
+
+	other := claims[1-winner].Reference
+	var state string
+	var payouts, instructions, events int
+	err := rt.store.QueryRow(t.Context(), `SELECT state,
+		(SELECT count(*) FROM payments.tourist_payout WHERE claim=$1),
+		(SELECT count(*) FROM payments.instruction WHERE reference=$1 AND message=$2),
+		(SELECT count(*) FROM payments.outbox WHERE subject=$1 AND event_type=$3)
+		FROM payments.tourist_claim WHERE reference=$1`, other, touristRefundPaidMessage, TouristClaimPaidType).
+		Scan(&state, &payouts, &instructions, &events)
+	if err != nil || state != TouristClaimStateExitValidated || payouts != 0 || instructions != 0 || events != 0 {
+		t.Fatalf("refused claim = %s, payouts=%d instructions=%d events=%d, %v", state, payouts, instructions, events, err)
+	}
+	fresh := `{"evidence_sha256":"` + strings.Repeat("a", 64) + `"}`
+	if rec := rt.postPayout(t, payoutOfficerPrincipal(), other, fresh); rec.Code != http.StatusOK {
+		t.Fatalf("fresh receipt = %d %s", rec.Code, rec.Body)
+	}
 }
 
 func assertStoredTouristPayout(t *testing.T, rt touristPayoutRuntime, claim string) {

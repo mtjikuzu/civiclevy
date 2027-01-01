@@ -65,6 +65,10 @@ func insertTouristPayout(ctx context.Context, tx pgx.Tx, row storedTouristPayout
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 		row.Claim, row.Mode, row.AmountMinor, row.PayingAccount, account,
 		row.EvidenceSHA256, row.State, row.RecordedBy, row.RecordedAt, row.Revision)
+	if isUniqueViolation(err, "tourist_payout_card_evidence_idx") {
+		return domain.NewConflict(domain.ReasonEvidenceConflict, payoutVerificationEvidencePointer,
+			"This card receipt has already been used for a payout.")
+	}
 	return err
 }
 

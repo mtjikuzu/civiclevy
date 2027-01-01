@@ -110,8 +110,11 @@ func TestOperatorReimbursementClaimRefusal(t *testing.T) {
 		code  domain.Code
 	}{
 		{name: "own validated", row: storedTouristClaim{
-			OperatorPrincipal: string(actor), State: TouristClaimStateExitValidated,
+			OperatorPrincipal: string(actor), State: TouristClaimStateExitValidated, PayoutMode: "operator",
 		}, actor: actor},
+		{name: "missing mode", row: storedTouristClaim{
+			OperatorPrincipal: string(actor), State: TouristClaimStateExitValidated,
+		}, actor: actor, code: domain.ReasonInvalidState},
 		{name: "other operator", row: storedTouristClaim{
 			OperatorPrincipal: "operator-two", State: TouristClaimStateExitValidated,
 		}, actor: actor, code: domain.ReasonNotClaimOperator},
@@ -285,11 +288,11 @@ func TestOperatorReimbursementClaimAmountsPackGuards(t *testing.T) {
 	pack := refundReadPack(t)
 	rows := map[string]storedTouristClaim{
 		"claim-a": {
-			OperatorPrincipal: "operator", State: TouristClaimStateExitValidated,
+			OperatorPrincipal: "operator", State: TouristClaimStateExitValidated, PayoutMode: "operator",
 			Currency: pack.Currency, FractionalDigits: pack.FractionalDigits,
 		},
 		"claim-b": {
-			OperatorPrincipal: "operator", State: TouristClaimStateExitValidated,
+			OperatorPrincipal: "operator", State: TouristClaimStateExitValidated, PayoutMode: "operator",
 			Currency: "other", FractionalDigits: pack.FractionalDigits,
 		},
 	}
