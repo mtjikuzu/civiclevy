@@ -16,7 +16,8 @@ The only country pack shipped is the fictional Republic of Example, so nothing h
 - **Tax types.** Taxpayers request, activate, cancel and withdraw tax-type registrations, with eligibility rules evaluated from the country pack.
 - **Maintenance.** Profile amendments, document replacement, segmentation and effective permissions, each with revision checks and history.
 - **Filing and returns.** [File a return](api/guide.md#filing-a-return) against a dated obligation, validate a draft, obtain a signed receipt and track assessment and posting. Agents can submit batches and intake officers can record paper receipts.
-- **Accounting ledger.** A double-entry ledger posts Filing's assessed liabilities and keeps one set of rows for the taxpayer and revenue views. It allocates payments, charges interest and late-payment penalties, supports bank reconciliation, a suspense queue and approved adjustment, waiver and write-off journals, and closes accounting periods with financial statements. Payment evidence comes from a simulated Payments sender until a real Payments module exists.
+- **Accounting ledger.** A double-entry ledger posts Filing's assessed liabilities and keeps one set of rows for the taxpayer and revenue views. It allocates payments, charges interest and late-payment penalties, supports bank reconciliation, a suspense queue and approved adjustment, waiver and write-off journals, and closes accounting periods with financial statements.
+- **Payments.** Issue [payment orders](api/guide.md#payment-orders) and signed receipts, match bank transfers, run cash desks and handle dishonoured cheques. Payments also manages instalment plans, [refund claims](api/guide.md#refund-claims), payout accounts and batches, and tourist VAT refunds. Accounting posts the resulting movements.
 - **Suspension and closure.** Clearance uses dated balances read from the Accounting ledger. Deregistration waits for tax that is posted but not yet due, while suspension and office transfer show it without blocking. A future suspension rechecks clearance on its start date. A closure refund needs settlement confirmation, not just delivery of the refund task.
 - **Office transfers.** [Handover](api/guide.md#handing-over-and-accepting-a-transfer) gives the destination access to the dossier. Only acceptance moves the home office. The daily run also opens promotion transfers and processes dormancy and deregistration.
 - **Structures and ownership.** Parent and branch structures, memberships, mandates and representative agents, and declared and effective beneficial ownership with an export.
@@ -33,7 +34,7 @@ The [Registry event catalogue](api/asyncapi.yaml) links outbox events, destinati
 - **Register integrity.** Lifecycle states are explicit state machines, and every change is kept in the history.
 - **Stack.** One Go service using standard-library HTTP and PostgreSQL 18, with separate command-line tools for field capture, migration and offline verification.
 
-Architecture and contributor rules are in [`ARCHITECTURE.md`](ARCHITECTURE.md). The build specification is [`specs/registry-build-pack.md`](specs/registry-build-pack.md), and the product requirements are under [`specs/`](specs/).
+Architecture and contributor rules are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Try the demo
 
@@ -97,7 +98,9 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it protected routes answer `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
-The Filing API and the registry checks run against real Filing by default: the service prepares obligations and checks outstanding returns, drafts and unposted versions against Filing's own tables. The in-memory simulation remains only as a test double for registry unit tests. The real Accounting ledger answers Filing handoffs by default and is the registry's only balance source. The service rejects `CIVICLEVY_ACCOUNTING_MODE=simulated`. `CIVICLEVY_ACCOUNTING_BANK_STATEMENT_MAX_BYTES` sets the largest accepted bank statement upload in bytes and defaults to 64 MiB. Payments, Audit and Enforcement remain simulated. See the [backend and database diagrams](docs/filing.md) and [Filing event catalogue](api/asyncapi-filing.yaml).
+Registry asks Filing to prepare obligations and check outstanding returns, drafts, unposted versions and opened periods. The in-memory simulation remains only as a test double for registry unit tests. The real Accounting ledger answers Filing handoffs by default and is the registry's only balance source. The service rejects `CIVICLEVY_ACCOUNTING_MODE=simulated`. `CIVICLEVY_ACCOUNTING_BANK_STATEMENT_MAX_BYTES` sets the largest accepted bank statement upload in bytes and defaults to 64 MiB. Audit and Enforcement remain simulated. See the [backend and database diagrams](docs/filing.md) and [Filing event catalogue](api/asyncapi-filing.yaml).
+
+Payments runs in the service. The [four sender families](api/guide.md#payment-sender-families) start in the `simulated` state and switch independently to `real` through takeover. The demo enables the [simulated intake](api/guide.md#simulated-payments) with `CIVICLEVY_PAYMENTS_MODE=simulated`. It cannot send messages for a family after takeover. See the [Payments event catalogue](api/asyncapi-payments.yaml).
 
 ### Database schema and roles
 
@@ -265,7 +268,7 @@ For current validity including expiry, use the online verification link.
 ## Development
 
 ```sh
-make test        # go test ./...
+make test        # full suite with bounded database concurrency
 make lint        # golangci-lint run
 make cover       # coverage profile in coverage.out
 ```
@@ -274,15 +277,11 @@ The full suite needs `CIVICLEVY_TEST_DATABASE_URL` pointing to a PostgreSQL serv
 
 ## Roadmap
 
-CivicLevy has three working modules: the Registry, Filing and Returns, and the Accounting ledger. See the [changelog](CHANGELOG.md) for what the first tagged release contains.
-
-The next release is Payments: a real Payments module to replace the simulated Payments sender, with payment orders and receipts, refund claims and payout, instalment plans, tourist VAT refunds and cash-desk sessions. Later work includes notices and objections, debt management and enforcement, real country packs and certification mappings. Certification mappings are aspirational and not claimed today. The full outline, with no dates and no committed order beyond "next", is in [`ROADMAP.md`](ROADMAP.md).
-
-The detailed backlogs are [`specs/roadmap-v1.2.md`](specs/roadmap-v1.2.md) for the registry, [`specs/roadmap-filing-v1.md`](specs/roadmap-filing-v1.md) for Filing, with its [test plan](specs/filing-test-plan.md) and [journey catalogue](specs/filing-journeys.md), and [`specs/roadmap-ledger-v1.md`](specs/roadmap-ledger-v1.md) for Accounting. The Filing and Accounting product requirements the project adopted are private and held outside this repository.
+Registry, Filing and Returns, Accounting and Payments run in one service. The [changelog](CHANGELOG.md) records tagged releases. The [roadmap](ROADMAP.md) covers possible work on notices, objections, enforcement and independently reviewed country packs. Certification mappings are aspirational. CivicLevy claims no certification.
 
 ## Support and funding
 
-CivicLevy is seeking grants, cloud and developer-tooling credits, and partner revenue authorities or researchers for pilots. Funding would go to the work in [`ROADMAP.md`](ROADMAP.md), starting with the Payments module, and to keeping the quality gates and documentation current.
+CivicLevy is seeking grants, cloud and developer-tooling credits, and partner revenue authorities or researchers for pilots. Funding would go to the work in [`ROADMAP.md`](ROADMAP.md) and to keeping the quality gates and documentation current.
 
 To get in touch about funding, credits or a pilot, open a GitHub issue with a title starting `partnership`. Discussions are not enabled, so an issue is the way to reach the maintainer. Use the issue for the shape of the partnership and keep any personal or confidential details out of it. For a security problem, use [`SECURITY.md`](SECURITY.md) instead.
 

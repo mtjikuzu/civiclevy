@@ -466,7 +466,9 @@ func adminPool(ctx context.Context, base string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.MaxConns = 8
+	// Queue callers locally instead of holding idle backends for every
+	// parallel test waiting on the same four server-wide slots.
+	cfg.MaxConns = adminSlots / 2
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err

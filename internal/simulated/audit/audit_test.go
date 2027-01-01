@@ -1,11 +1,13 @@
 package audit
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/disputecontract"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/sender"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -44,5 +46,17 @@ func TestAuditMessageContract(t *testing.T) {
 	p := msg.Payload.(disputecontract.Payload)
 	if p.SchemaID != "DisputeHoldLifted" || p.SchemaVersion != 1 || p.Amount != "2.500" || msg.Subject != p.LiabilityReference {
 		t.Fatalf("lift payload: %+v", p)
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := sender.Event{ID: "audit-lift", Source: disputecontract.Source, Type: msg.EventType, Subject: msg.Subject, Time: p.EffectiveAt, SpecVersion: "1.0", Data: data}
+	if err := enqueue(t.Context(), st, "", event); err != nil {
+		t.Fatal(err)
+	}
+	var stored sender.Event
+	if err := st.QueryRow(t.Context(), `SELECT envelope FROM audit.outbox WHERE event_id=$1`, event.ID).Scan(&stored); err != nil || stored.Sequence < 1 || stored.Subject != event.Subject {
+		t.Fatalf("stored audit envelope = %+v, %v", stored, err)
 	}
 }

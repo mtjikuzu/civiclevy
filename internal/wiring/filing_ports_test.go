@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -440,5 +442,31 @@ func TestF2oFilingModeSelectsRealOrSimulatedAndRefusesUnknown(t *testing.T) {
 	}
 	if _, err := normalizeFilingMode(FilingModeSimulated); err == nil {
 		t.Fatal("normalizeFilingMode(simulated) returned nil error, want refusal")
+	}
+}
+
+func TestRegistryReadsRefuseUnreadyFilingViews(t *testing.T) {
+	t.Parallel()
+	_, _, st := openModuleStores(t)
+	seedFilingReadViews(t, st)
+	c, pack := wiringPack(t)
+	ports := newFilingPortsAt(st, pack, c)
+	opened := newFilingOpenedPeriods(st, pack)
+	ctx := t.Context()
+	q := registration.FilingQuery{Taxpayer: f2oTaxpayer, TaxType: f2oTaxType, Through: "2027-01-01"}
+	for _, state := range []string{"stale", "bootstrapping"} {
+		if _, err := st.Exec(ctx, `UPDATE registration_view SET view_state=$1 WHERE registration_reference=$2`, state, f2oRegistration); err != nil {
+			t.Fatal(err)
+		}
+		_, draftErr := ports.DraftReturns(ctx, q)
+		_, unpostedErr := ports.UnpostedReturns(ctx, registration.UnpostedReturnsQuery{Taxpayer: q.Taxpayer, TaxType: q.TaxType})
+		_, openErr := opened.OpenedThrough(ctx, c.Now(), f2oRegistration)
+		_, dueErr := ports.OutstandingReturns(ctx, q)
+		for name, err := range map[string]error{"draft": draftErr, "unposted": unpostedErr, "opened": openErr, "due": dueErr} {
+			var conflict domain.ConflictError
+			if !errors.As(err, &conflict) || conflict.Conflict().Reason != domain.ReasonRegistrationViewNotReady {
+				t.Errorf("%s on %s view returned %v, want registration_view_not_ready", name, state, err)
+			}
+		}
 	}
 }

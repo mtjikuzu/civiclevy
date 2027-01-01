@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 func TestSimulatedPaymentsRefusesSwitchedFamily(t *testing.T) {
@@ -21,7 +22,7 @@ func TestSimulatedPaymentsRefusesSwitchedFamily(t *testing.T) {
 		WHERE family = 'refund'`); err != nil {
 		t.Fatal(err)
 	}
-	h := payments.NewHandler(st, clock.NewFixedClock(time.Unix(1, 0)), 2, payments.ModeSimulated)
+	h := payments.NewHandler(st, clock.NewFixedClock(time.Unix(1, 0)), 2, payments.ModeSimulated, wiring.EnqueueSimulatedPayment)
 	rec := send(t, h, http.MethodPost, auth.RoleService,
 		`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.50"}`)
 	var problem api.Problem

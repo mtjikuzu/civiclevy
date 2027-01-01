@@ -343,6 +343,9 @@ func TestAdminPoolReusesPoolPerBase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("adminPool second: %v", err)
 	}
+	if got := first.Config().MaxConns; got > adminSlots/2 {
+		t.Fatalf("one package reserves up to %d admin sessions for %d shared slots", got, adminSlots)
+	}
 	if first != second {
 		t.Fatal("adminPool returned a different pool for the same base")
 	}

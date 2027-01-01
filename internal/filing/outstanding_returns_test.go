@@ -3,6 +3,7 @@ package filing_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -97,5 +98,46 @@ func TestOutstandingReturnsQueryRejectsUnavailableInput(t *testing.T) {
 	}
 	if _, err := query.OutstandingReturns(t.Context(), outstandingTaxpayer, "vat", "not-a-day"); err == nil {
 		t.Fatal("outstanding returns with invalid day succeeded")
+	}
+}
+
+func TestRegistryReadsApplyLocalCutoffs(t *testing.T) {
+	t.Parallel()
+	st := openFilingTestStore(t)
+	seedOutstandingReturnFixture(t, st)
+	q := filing.RegistryReads{Store: st}
+	ctx := t.Context()
+	for _, tc := range []struct {
+		day   string
+		count int
+	}{{"2027-01-20", 0}, {"2027-01-21", 1}, {"2027-02-19", 1}, {"2027-02-20", 2}} {
+		rows, err := q.UnpostedReturns(ctx, outstandingTaxpayer, "vat", tc.day)
+		if err != nil || len(rows) != tc.count {
+			t.Fatalf("unposted on %s = %+v, %v", tc.day, rows, err)
+		}
+	}
+	if _, err := q.UnpostedReturns(ctx, outstandingTaxpayer, "vat", "invalid"); err == nil {
+		t.Fatal("invalid overdue cutoff accepted")
+	}
+	if start, err := q.OpenedThrough(ctx, "typereg-returns", "2026-08-31"); err != nil || !start.IsZero() {
+		t.Fatalf("before first opening = %v, %v", start, err)
+	}
+	if start, err := q.OpenedThrough(ctx, "typereg-returns", "2027-01-01"); err != nil || start.Format(time.DateOnly) != "2027-01-01" {
+		t.Fatalf("on opening day = %v, %v", start, err)
+	}
+	if _, err := q.OpenedThrough(ctx, "typereg-returns", "invalid"); err == nil {
+		t.Fatal("invalid opening cutoff accepted")
+	}
+	if _, err := q.DraftReturns(ctx, "", "vat"); err == nil {
+		t.Fatal("missing taxpayer accepted")
+	}
+	if _, err := st.Exec(ctx, `UPDATE registration_view SET view_state='stale' WHERE registration_reference='typereg-returns'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.DraftReturns(ctx, outstandingTaxpayer, "vat"); err == nil {
+		t.Fatal("stale view accepted")
+	}
+	if _, err := q.DraftReturns(ctx, outstandingTaxpayer, "payroll"); err != nil {
+		t.Fatalf("unrelated stale view blocked payroll: %v", err)
 	}
 }

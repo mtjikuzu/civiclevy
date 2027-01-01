@@ -175,7 +175,7 @@ func TestE10dFilingSkipsAlreadyOpenedQuarterThroughAugust(t *testing.T) {
 
 type failingOpenedPeriods struct{ err error }
 
-func (f failingOpenedPeriods) OpenedThrough(context.Context, pgx.Tx, string) (time.Time, error) {
+func (f failingOpenedPeriods) OpenedThrough(context.Context, time.Time, string) (time.Time, error) {
 	return time.Time{}, f.err
 }
 

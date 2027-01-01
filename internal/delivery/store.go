@@ -136,6 +136,7 @@ type claimedEvent struct {
 	message      Event
 	source       *sourceBinding
 	payloadError error
+	decodeError  error
 }
 
 func (c *claimedEvent) meta() eventMeta {
@@ -145,25 +146,27 @@ func (c *claimedEvent) meta() eventMeta {
 	return metaFromEvent(c.event)
 }
 
-func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
-	if len(d.registry.Names()) == 0 {
-		return nil
+// prepareSource only wakes destinations with outstanding work. Starting every
+// possible source/destination pair at once exhausts the module pools on idle polls.
+func (d *Dispatcher) prepareSource(ctx context.Context, source *sourceBinding, now time.Time, names []string) ([]string, error) {
+	if err := d.validateTaskDestinations(ctx, source); err != nil {
+		return nil, err
 	}
-	if err := d.validateSources(ctx); err != nil {
-		return err
-	}
-	for i := range d.sources {
-		source := &d.sources[i]
-		if source.store == nil {
-			return fmt.Errorf("source %q store unavailable", source.name())
-		}
-		if err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			return d.materializeSource(ctx, tx, source, now)
-		}); err != nil {
+	var ready []string
+	err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := d.materializeSource(ctx, tx, source, now); err != nil {
 			return err
 		}
-	}
-	return nil
+		rows, err := tx.Query(ctx, fmt.Sprintf(`SELECT DISTINCT destination FROM %s
+			WHERE destination=ANY($1) AND state IN ('pending','claimed')
+			ORDER BY destination`, source.tables.Deliveries), names)
+		if err != nil {
+			return err
+		}
+		ready, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ready, err
 }
 
 func (d *Dispatcher) validateSources(ctx context.Context) error {
@@ -281,32 +284,16 @@ func (d *Dispatcher) validateTaskDestinations(ctx context.Context, source *sourc
 	return nil
 }
 
-func (d *Dispatcher) claimReady(ctx context.Context) ([]claimedEvent, error) {
-	return d.claimReadyFor(ctx, d.registry.Names())
-}
-
-func (d *Dispatcher) claimReadyFor(ctx context.Context, destinations []string) ([]claimedEvent, error) {
-	if d.sourceErr != nil {
-		return nil, d.sourceErr
-	}
+func (d *Dispatcher) claimReadyFor(ctx context.Context, source *sourceBinding, destinations []string) ([]claimedEvent, error) {
 	now := d.clock.Now().UTC()
-	claimed := make([]claimedEvent, 0)
-	for i := range d.sources {
-		source := &d.sources[i]
-		if source.store == nil {
-			return nil, fmt.Errorf("source %q store unavailable", source.name())
-		}
-		err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			rows, err := d.claimSource(ctx, tx, source, destinations, now)
-			if err != nil {
-				return err
-			}
-			claimed = append(claimed, rows...)
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
+	var claimed []claimedEvent
+	err := source.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		claimed, err = d.claimSource(ctx, tx, source, destinations, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return claimed, nil
 }
@@ -320,7 +307,9 @@ func (d *Dispatcher) claimSource(ctx context.Context, tx pgx.Tx, source *sourceB
 	claimed := make([]claimedEvent, 0, len(candidates))
 	for i := range candidates {
 		c := candidates[i]
-		if !d.registry.subscribed(c.destination, c.meta()) {
+		// An undecodable envelope already has a durable destination. Record
+		// its failure without sending it or trusting its routing metadata.
+		if c.decodeError == nil && !d.registry.subscribed(c.destination, c.meta()) {
 			continue
 		}
 		if err := d.claimCandidate(ctx, tx, source, &c, now); err != nil {
@@ -402,7 +391,8 @@ func selectCandidates(ctx context.Context, tx pgx.Tx, source *sourceBinding, des
 		}
 		event, err := decodeSourceEnvelope(source, envelope)
 		if err != nil {
-			return nil, fmt.Errorf("decode event envelope %s: %w", c.eventID, err)
+			c.decodeError = fmt.Errorf("decode event envelope %s: %w", c.eventID, err)
+			event = Event{PayloadError: fmt.Errorf("decode event envelope %s", c.eventID)}
 		}
 		c.applyDecoded(source, event)
 		out = append(out, c)

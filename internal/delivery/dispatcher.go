@@ -130,54 +130,70 @@ func (d *Dispatcher) DispatchDue(ctx context.Context) (Result, error) {
 	if d.store == nil {
 		return Result{}, fmt.Errorf("delivery store unavailable")
 	}
+	if d.sourceErr != nil {
+		return Result{}, d.sourceErr
+	}
 	destinations := d.registry.Names()
 	if len(destinations) == 0 {
 		return Result{}, nil
 	}
-	if err := d.materialize(ctx, d.clock.Now().UTC()); err != nil {
-		return Result{}, err
-	}
-	results := make([]Result, len(destinations))
-	errs := make([]error, len(destinations))
-	var wg sync.WaitGroup
-	for i, destination := range destinations {
-		wg.Add(1)
-		go func(i int, destination string) {
-			defer wg.Done()
-			results[i], errs[i] = d.dispatchDestination(ctx, destination)
-		}(i, destination)
-	}
-	wg.Wait()
-	result := Result{}
-	var firstErr error
-	for i := range destinations {
-		result.Acknowledged += results[i].Acknowledged
-		result.Failed += results[i].Failed
-		result.DeadLettered += results[i].DeadLettered
-		result.Deliveries = append(result.Deliveries, results[i].Deliveries...)
-		if firstErr == nil && errs[i] != nil {
-			firstErr = errs[i]
+	now := d.clock.Now().UTC()
+	return dispatchAll(len(d.sources), func(i int) (Result, error) {
+		// Each poll owns just one outbox. A blocked validation, failed
+		// transaction or bad route cannot strand another outbox's leases.
+		result, err := d.dispatchSource(ctx, &d.sources[i], now, destinations)
+		if err != nil {
+			return result, fmt.Errorf("poll source %q: %w", d.sources[i].name(), err)
 		}
-	}
-	return result, firstErr
+		return result, nil
+	})
 }
 
-func (d *Dispatcher) dispatchDestination(ctx context.Context, destination string) (Result, error) {
-	result := Result{}
+func (d *Dispatcher) dispatchSource(ctx context.Context, source *sourceBinding, now time.Time, destinations []string) (Result, error) {
+	ready, err := d.prepareSource(ctx, source, now, destinations)
+	if err != nil {
+		return Result{}, err
+	}
+	return dispatchAll(len(ready), func(i int) (Result, error) {
+		return d.dispatchDestination(ctx, source, ready[i])
+	})
+}
+
+func dispatchAll(count int, run func(int) (Result, error)) (Result, error) {
+	results := make([]Result, count)
+	errs := make([]error, count)
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Go(func() { results[i], errs[i] = run(i) })
+	}
+	wg.Wait()
+	var total Result
+	for _, r := range results {
+		total.Acknowledged += r.Acknowledged
+		total.Failed += r.Failed
+		total.DeadLettered += r.DeadLettered
+		total.Deliveries = append(total.Deliveries, r.Deliveries...)
+	}
+	return total, errors.Join(errs...)
+}
+
+func (d *Dispatcher) dispatchDestination(ctx context.Context, source *sourceBinding, destination string) (Result, error) {
+	var result Result
+	var failures []error
 	for {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return result, errors.Join(append(failures, err)...)
 		}
-		claimed, err := d.claimReadyFor(ctx, []string{destination})
-		if err != nil {
-			return result, err
-		}
-		if len(claimed) == 0 {
-			return result, nil
+		claimed, err := d.claimReadyFor(ctx, source, []string{destination})
+		if err != nil || len(claimed) == 0 {
+			return result, errors.Join(append(failures, err)...)
 		}
 		for i := range claimed {
+			if err := claimed[i].decodeError; err != nil {
+				failures = append(failures, err)
+			}
 			if err := d.deliver(ctx, claimed[i], &result); err != nil {
-				return result, err
+				return result, errors.Join(append(failures, err)...)
 			}
 		}
 	}

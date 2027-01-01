@@ -3,11 +3,7 @@ package filing
 import (
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
-
-type projectionTx struct{ pgx.Tx }
 
 func TestLocalScheduleProjectionOpenedThrough(t *testing.T) {
 	t.Parallel()
@@ -17,27 +13,27 @@ func TestLocalScheduleProjectionOpenedThrough(t *testing.T) {
 	requireNoError(t, projection.SeedOpenedPeriod("reg-1", "2026-08-01"), "seed August")
 	requireNoError(t, projection.SeedOpenedPeriod("reg-1", "2026-07-01"), "seed July")
 
-	got, err := projection.OpenedThrough(t.Context(), projectionTx{}, "reg-1")
+	got, err := projection.OpenedThrough(t.Context(), opened, "reg-1")
 	requireNoError(t, err, "opened period")
 	requireThat(t, got.Equal(opened), "opened = %v, want %v", got, opened)
 
-	got, err = projection.OpenedThrough(t.Context(), projectionTx{}, "missing")
+	got, err = projection.OpenedThrough(t.Context(), opened, "missing")
 	requireNoError(t, err, "no opened period")
 	requireThat(t, got.IsZero(), "no opened period = %v, want zero", got)
 
-	_, err = projection.OpenedThrough(t.Context(), nil, "reg-1")
-	requireErrorContains(t, err, "transaction unavailable")
-	_, err = projection.OpenedThrough(t.Context(), projectionTx{}, "")
+	_, err = projection.OpenedThrough(t.Context(), time.Time{}, "reg-1")
+	requireErrorContains(t, err, "cutoff unavailable")
+	_, err = projection.OpenedThrough(t.Context(), opened, "")
 	requireErrorContains(t, err, "registration unavailable")
 
 	var zero *LocalScheduleProjection
-	got, err = zero.OpenedThrough(t.Context(), projectionTx{}, "reg-1")
+	got, err = zero.OpenedThrough(t.Context(), opened, "reg-1")
 	requireNoError(t, err, "nil projection")
 	requireThat(t, got.IsZero(), "nil projection = %v, want zero", got)
 
 	var zeroValue LocalScheduleProjection
 	requireNoError(t, zeroValue.SeedOpenedPeriod("reg-1", "2026-06-01"), "zero-value seed")
-	got, err = zeroValue.OpenedThrough(t.Context(), projectionTx{}, "reg-1")
+	got, err = zeroValue.OpenedThrough(t.Context(), opened, "reg-1")
 	requireNoError(t, err, "zero-value opened period")
 	requireThat(t, got.Equal(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)), "zero-value opened = %v", got)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -318,4 +319,68 @@ func TestSourceConfigurationValidation(t *testing.T) {
 	if invalidDispatcher.sourceErr == nil {
 		t.Fatal("invalid source error = nil, want validation error")
 	}
+}
+
+func TestSourceFailureDoesNotStrandHealthyDeliveries(t *testing.T) {
+	t.Parallel()
+	for _, fault := range []string{"unavailable", "destination", "claim", "envelope"} {
+		t.Run(fault, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.NewRegistryAdmin(t)
+			healthy := commitEvent(t, st, transition("healthy", "application_submitted", "draft", "submitted"))
+			bad := secondSource()
+			want := secondSourceName
+			switch fault {
+			case "unavailable":
+				bad.Store = storetest.NewRegistryAdmin(t)
+				bad.Store.Close()
+			case "destination":
+				createSecondSourceTables(t, st)
+				commitSecondEvent(t, st, secondEnvelope{ID: "bad-route", Type: outbox.TaskEventType,
+					Data: json.RawMessage(`{"destination":"missing"}`), Time: testInstant})
+				want = "bad-route"
+			case "claim":
+				createSecondSourceTables(t, st)
+				commitSecondEvent(t, st, secondEnvelope{ID: "bad-claim", Type: "io.civiclevy.second.notice",
+					Subject: "secondary", Data: json.RawMessage(`{}`), Time: testInstant})
+				createFailTrigger(t, st, bad.Tables.Deliveries, "UPDATE", "reject_claim")
+				want = "forced failure"
+			case "envelope":
+				createSecondSourceTables(t, st)
+				corrupt := commitEvent(t, st, transition("corrupt", "application_submitted", "draft", "submitted"))
+				if _, err := st.Exec(t.Context(), `UPDATE domain_events_outbox SET envelope='123' WHERE event_id=$1`, corrupt.ID); err != nil {
+					t.Fatal(err)
+				}
+				want = corrupt.ID
+			}
+			registry := testRegistry(t, map[string]Sender{"local": SenderFunc(func(context.Context, string, outbox.Event) error { return nil })})
+			d := NewDispatcher(st, newTestClock(testInstant), testConfig(), registry, WithSource(RegistrySource()), WithSource(bad))
+			got, err := d.DispatchDue(t.Context())
+			ack := slices.ContainsFunc(got.Deliveries, func(o Outcome) bool { return o.EventID == healthy.ID && o.Outcome == OutcomeAcknowledged })
+			if fault == "envelope" && (got.Failed != 1 || !slices.ContainsFunc(got.Deliveries, func(o Outcome) bool { return o.EventID == want && o.Outcome == OutcomeFailed })) {
+				t.Fatalf("corrupt envelope escaped retry accounting: %+v", got)
+			}
+			if err == nil || !strings.Contains(err.Error(), want) || got.Acknowledged != 1 || !ack {
+				t.Fatalf("dispatch = %+v, %v, want healthy acknowledgement and error identifying %s", got, err, want)
+			}
+		})
+	}
+}
+
+// Lease tests stop between the materialization and claim phases of a poll.
+func (d *Dispatcher) materialize(ctx context.Context, now time.Time) error {
+	names := d.registry.Names()
+	if len(names) == 0 {
+		return nil
+	}
+	for i := range d.sources {
+		if _, err := d.prepareSource(ctx, &d.sources[i], now, names); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Dispatcher) claimReady(ctx context.Context) ([]claimedEvent, error) {
+	return d.claimReadyFor(ctx, &d.sources[0], d.registry.Names())
 }

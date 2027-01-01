@@ -870,3 +870,25 @@ func TestCleanupPoolDatabasesDropError(t *testing.T) {
 		t.Fatal("cleanup dropped slot database despite malformed base")
 	}
 }
+
+func TestPoolReleasesSurplusIdleBackendsAfterBurst(t *testing.T) {
+	t.Parallel()
+	p := &slotPool{base: baseURL(t), scope: registryOnly, variant: "idle-burst"}
+	var slots []*slot
+	for range 5 {
+		s, err := p.get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		slots = append(slots, s)
+		t.Cleanup(func() { _ = p.destroySlot(context.Background(), s) })
+	}
+	for _, s := range slots {
+		if err := p.release(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(p.free) > 4 || slots[4].reset != nil {
+		t.Fatalf("kept %d slots, excess reset connection open = %t", len(p.free), slots[4].reset != nil)
+	}
+}

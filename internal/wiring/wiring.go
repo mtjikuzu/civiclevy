@@ -292,7 +292,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.RegistrationPage(pack),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
 		server.WithRoute(simaudit.Path, simaudit.NewHandler(config.auditStore, c, pack.Currency, pack.FractionalDigits, getenv(simaudit.ModeEnv))),
-		server.WithRoute(payments.Path, payments.NewHandler(config.paymentsStore, c, pack.FractionalDigits, getenv(payments.ModeEnv))),
+		server.WithRoute(payments.Path, payments.NewHandler(config.paymentsStore, c, pack.FractionalDigits, getenv(payments.ModeEnv), EnqueueSimulatedPayment)),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),
 		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
@@ -318,7 +318,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	regOpts = append(regOpts,
 		registration.WithDailyWorkHook(filingDaily.RunScheduledDaily),
 		registration.WithPayoutAccountPort(paymentsmodule.PayoutAccountQuery{Store: config.paymentsStore}),
-		registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)),
+		registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack)),
 		registration.WithFilingInstructionPort(instructions),
 	)
 	regOpts = withFilingReadPorts(regOpts, config.filingStore, pack, c)
@@ -722,7 +722,7 @@ func SyntheticPrincipalsEnabled(getenv func(string) string) bool {
 // from this table.
 func DemoPrincipals() map[string]auth.Principal {
 	const profileScope = "/profile"
-	return map[string]auth.Principal{
+	principals := map[string]auth.Principal{
 		"applicant-1": {
 			ID:    domain.PrincipalID("principal-applicant-1"),
 			Roles: []auth.Role{auth.RoleApplicant},
@@ -855,6 +855,31 @@ func DemoPrincipals() map[string]auth.Principal {
 			Offices: []auth.Office{"A"},
 		},
 	}
+	add := func(token string, office auth.Office, roles ...auth.Role) {
+		p := auth.Principal{ID: domain.PrincipalID("principal-" + token), Roles: roles, Office: office}
+		if office != "" {
+			p.Offices = []auth.Office{office}
+		}
+		principals[token] = p
+	}
+	add("applicant-3", "", auth.RoleApplicant)
+	add("applicant-4", "", auth.RoleApplicant)
+	add("maker-a2", "A", auth.RoleMaker)
+	add("checker-supervisor-a", "A", auth.RoleChecker, auth.RoleSupervisor)
+	for _, suffix := range []string{"-a", "-b"} {
+		add("payments-officer"+suffix, "A", paymentsmodule.RolePaymentsOfficer)
+		add("refund-officer"+suffix, "A", paymentsmodule.RoleRefundOfficer)
+		add("treasury-officer"+suffix, "A", "treasury_officer")
+		add("till-supervisor"+suffix, "A", paymentsmodule.RoleTillSupervisor)
+		add("refund-operator"+suffix, "A", paymentsmodule.RoleRefundOperator)
+	}
+	add("refund-officer-other-office", "B", paymentsmodule.RoleRefundOfficer)
+	add("refund-approver-a", "A", paymentsmodule.RoleRefundApprover, "treasury_officer", paymentsmodule.RoleRefundOfficer)
+	add("refund-approver-b", "A", paymentsmodule.RoleRefundApprover)
+	add("cashier-a", "A", paymentsmodule.RoleCashier)
+	add("customs-officer-a", "A", paymentsmodule.RoleCustomsOfficer)
+	add("accounting-officer-b", "B", "accounting_officer")
+	return principals
 }
 
 type taxpayerAllocator struct {

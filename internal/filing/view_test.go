@@ -28,14 +28,18 @@ type fakeSnapshotReader struct {
 	release   chan struct{}
 }
 
-func (f *fakeSnapshotReader) RegistrationSnapshot(_ context.Context, ref string) (filing.Snapshot, error) {
+func (f *fakeSnapshotReader) RegistrationSnapshot(ctx context.Context, ref string) (filing.Snapshot, error) {
 	f.mu.Lock()
 	f.calls++
 	call := f.calls
 	f.mu.Unlock()
 	if call == f.first && f.started != nil {
 		close(f.started)
-		<-f.release
+		select {
+		case <-f.release:
+		case <-ctx.Done():
+			return filing.Snapshot{}, ctx.Err()
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -302,16 +306,7 @@ func TestF1bBufferedChangeDuringSnapshotLoadAppliesOnce(t *testing.T) {
 		first:     1, started: make(chan struct{}), release: make(chan struct{}),
 	}
 	receiver, st := newTestViewReceiver(t, reader)
-	startErr := make(chan error, 1)
-	go func() {
-		startErr <- receiver.Receive(t.Context(), filing.Destination,
-			viewStartEvent(t, "evt-start-1", "typereg-1"))
-	}()
-	select {
-	case <-reader.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("snapshot read did not start")
-	}
+	startErr := startSnapshot(t, receiver, reader)
 	bound := boundEvent(t, "evt-bound-1", map[string]any{"actor": "principal-new"})
 	if err := receiver.Receive(t.Context(), filing.Destination, bound); err != nil {
 		t.Fatalf("buffered account_bound delivery: %v", err)
@@ -438,12 +433,7 @@ func TestF1bMalformedBufferedEventRefusedBeforeBuffering(t *testing.T) {
 		first:     1, started: make(chan struct{}), release: make(chan struct{}),
 	}
 	receiver, st := newTestViewReceiver(t, reader)
-	startErr := make(chan error, 1)
-	go func() {
-		startErr <- receiver.Receive(t.Context(), filing.Destination,
-			viewStartEvent(t, "evt-start-1", "typereg-1"))
-	}()
-	<-reader.started
+	startErr := startSnapshot(t, receiver, reader)
 	bad := boundEvent(t, "evt-bad", map[string]any{"actor": "principal-new"})
 	bad.Data = json.RawMessage(`{"schema_id":"TransitionData","schema_version":99}`)
 	if err := receiver.Receive(t.Context(), filing.Destination, bad); err == nil {
@@ -677,4 +667,21 @@ func TestF1bProjectorDefaultsAndAccountBoundWithoutTargetChangesNothing(t *testi
 	if got := readStoredView(t, st, "typereg-1"); got.owner != "principal-owner" || got.revision != 1 {
 		t.Fatalf("view after unknown account_bound = %+v", got)
 	}
+}
+
+func startSnapshot(t *testing.T, receiver *filing.ViewReceiver, reader *fakeSnapshotReader) <-chan error {
+	t.Helper()
+	event := viewStartEvent(t, "evt-start-1", "typereg-1")
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- receiver.Receive(t.Context(), filing.Destination, event)
+	}()
+	select {
+	case err := <-startErr:
+		t.Fatalf("receiver finished before snapshot read: %v", err)
+	case <-reader.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("snapshot read did not start")
+	}
+	return startErr
 }

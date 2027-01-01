@@ -375,7 +375,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(accounting.ChargeRunsPath+"/", chargeRuns),
 		server.WithRoute(delivery.Path, deliveryHandler),
 		server.WithRoute(simaudit.Path, simaudit.NewHandler(nil, c, pack.Currency, pack.FractionalDigits, "")),
-		server.WithRoute(payments.Path, payments.NewHandler(nil, c, pack.FractionalDigits, "")),
+		server.WithRoute(payments.Path, payments.NewHandler(nil, c, pack.FractionalDigits, "", wiring.EnqueueSimulatedPayment)),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
 		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
 		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
