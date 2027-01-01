@@ -192,7 +192,7 @@ func TestOperatorPayoutRejection(t *testing.T) {
 			p.checkHandoff("confirmed:1", false)
 			p.checkEffects(false)
 			p.refused(jp29StepReimburse, p.reimburse(cast.RefundOperator.Token, p.claims["D"].Reference),
-				http.StatusConflict, jp29ClaimsPointer, jp29ReasonPaid)
+				http.StatusConflict, jp29ClaimsPointer, "invalid_state")
 			requireJourneyEqual(t, "rejected instruction", readJSONString(t, p.a.services.PaymentsStore,
 				`SELECT state FROM payments.payout_instruction WHERE batch_reference=$1`, p.batch), paymentsmodule.PayoutInstructionStateFailed)
 			requireJourneyEqual(t, "bank rejection evidence", readJSONCount(t, p.a.store,

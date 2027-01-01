@@ -79,6 +79,10 @@ x-catalogue:
     - '#/channels/payment_instructions/messages/refund_interest_due'
   payment_problem_reported:
     - '#/channels/payment_instructions/messages/payment_problem_reported'
+  tourist_refund_reversed:
+    - '#/channels/payment_instructions/messages/tourist_refund_reversed'
+  verification_deposit_reversed:
+    - '#/channels/payment_instructions/messages/verification_deposit_reversed'
   tourist_refund_paid:
     - '#/channels/payment_instructions/messages/tourist_refund_paid'
   verification_deposit_paid:
@@ -277,6 +281,14 @@ channels:
         summary: Payments reports an attributed problem with a cleared payment.
         x-actions: [payment_problem_reported]
         payload: {$ref: '#/components/schemas/PaymentProblemReported'}
+      tourist_refund_reversed:
+        summary: Payments requests reversal of the original bank credit.
+        x-actions: [tourist_refund_reversed]
+        payload: {$ref: '#/components/schemas/TouristRefundReversed'}
+      verification_deposit_reversed:
+        summary: Payments requests reversal of the original bank credit.
+        x-actions: [verification_deposit_reversed]
+        payload: {$ref: '#/components/schemas/VerificationDepositReversed'}
       tourist_refund_paid:
         summary: Payments confirms a tourist refund.
         x-actions: [tourist_refund_paid]
@@ -422,6 +434,8 @@ components:
             - {$ref: '#/components/schemas/RefundInterestDue'}
             - {$ref: '#/components/schemas/RefundInterestDueV2'}
             - {$ref: '#/components/schemas/PaymentProblemReported'}
+            - {$ref: '#/components/schemas/TouristRefundReversed'}
+            - {$ref: '#/components/schemas/VerificationDepositReversed'}
             - {$ref: '#/components/schemas/TouristRefundPaid'}
             - {$ref: '#/components/schemas/VerificationDepositPaid'}
             - {$ref: '#/components/schemas/PlanActivated'}
@@ -560,11 +574,28 @@ components:
         class: {type: string, enum: [dishonoured, unclaimed, written_back, fraudulent]}
         source_party: {type: string, enum: [authority, taxpayer]}
         statement_line_reference: {type: string, minLength: 1, description: Required on version 2. Reference of the bank statement line evidencing the return.}
+    TouristRefundReversed:
+      type: object
+      required: [schema_id, schema_version, payment_reference, amount]
+      properties:
+        schema_id: {type: string, const: TouristRefundReversed}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+    VerificationDepositReversed:
+      type: object
+      required: [schema_id, schema_version, payment_reference, amount]
+      properties:
+        schema_id: {type: string, const: VerificationDepositReversed}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
     TouristRefundPaid:
       type: object
       required: [schema_id, schema_version, claim_reference, amount, bank_account]
       properties:
         schema_id: {type: string, const: TouristRefundPaid}
+        attempt: {type: integer, minimum: 1, description: Explicit payout attempt. Omitted on the first payment.}
         schema_version: {type: integer, const: 1}
         claim_reference: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/InstructionAmount'}

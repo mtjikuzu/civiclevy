@@ -501,6 +501,8 @@ func TestPaymentsInstructionsReachAccounting(t *testing.T) {
 		{"refund_failed", refundRef, referenceOnly},
 		{"refund_recalled", refundRef, referenceOnly},
 		{"refund_interest_due", refundRef, `"refund_reference":"REF-2","days_of_delay":30`},
+		{"tourist_refund_reversed", "CLM-3", `"payment_reference":"CLM-3","amount":"24.00"`},
+		{"verification_deposit_reversed", "VD-3", `"payment_reference":"VD-3","amount":"0.37"`},
 		{"tourist_refund_paid", "CLM-3", `"claim_reference":"CLM-3","amount":"24","bank_account":"BANK-2"`},
 		{"verification_deposit_paid", "VD-3", `"deposit_reference":"VD-3","amount":"0.37","bank_account":"refunds"`},
 		{"payment_problem_reported", "PAY-12", `"payment_reference":"PAY-12","class":"dishonoured","source_party":"taxpayer"`},

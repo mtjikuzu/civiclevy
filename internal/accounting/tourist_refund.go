@@ -34,10 +34,11 @@ func TouristRefundHandler(st *Store, c clock.Clock, pack *countrypack.Pack, publ
 		if err != nil {
 			return domain.ErrMalformedPayload
 		}
+		ref := paymentcontract.TouristPaymentReference(paid.ClaimReference, paid.Attempt)
 		claim := generalPosting{
-			kind: TouristRefundKind, message: touristRefundPaid, reference: paid.ClaimReference,
+			kind: TouristRefundKind, message: touristRefundPaid, reference: ref,
 			bank: paid.BankAccount, minor: minor, eventID: in.EventID,
-			digest: paidRefundDigest(paid.ClaimReference, pack.Currency, minor, paid.BankAccount),
+			digest: paidRefundDigest(ref, pack.Currency, minor, paid.BankAccount),
 			resolve: func(pack *countrypack.Pack, day string) (countrypack.PostingRule, string, error) {
 				rule, err := pack.ResolvePostingRule(countrypack.PostingKey{Kind: TouristRefundKind, BankAccount: paid.BankAccount}, day)
 				if err == nil && !refundBankMatches(pack, paid.BankAccount, rule.Credit) {

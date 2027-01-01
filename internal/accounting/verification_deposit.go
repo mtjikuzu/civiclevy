@@ -16,8 +16,7 @@ import (
 const VerificationDepositKind = "verification_deposit"
 
 const (
-	verificationDepositReversalKind = "verification_deposit_reversal"
-	verificationDepositPaid         = paymentcontract.VerificationDepositAction
+	verificationDepositPaid = paymentcontract.VerificationDepositAction
 	// VerificationDepositAmountExceedsLimit is the refusal reason above the pack maximum.
 	VerificationDepositAmountExceedsLimit = "amount_exceeds_limit"
 )

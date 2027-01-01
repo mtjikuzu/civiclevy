@@ -41,6 +41,10 @@ func BuildMessage(raw []byte, scale int) (Outgoing, []api.FieldError, error) {
 
 func buildInstruction(action string, def Definition, fields map[string]json.RawMessage, scale int) (Outgoing, []api.FieldError, error) {
 	for name, value := range fields {
+		// Only an explicit retry in Payments can allocate another attempt.
+		if strings.EqualFold(name, "attempt") {
+			return Outgoing{}, nil, api.ErrBadJSON
+		}
 		if strings.EqualFold(name, "schema_id") || strings.EqualFold(name, "schema_version") || string(value) == "null" {
 			return Outgoing{}, nil, api.ErrBadJSON
 		}

@@ -36,8 +36,8 @@ func livePayoutBatchClaimColumn(ctx context.Context, db store.DBTX,
 	column string, refs []string,
 ) (map[string]bool, error) {
 	rows, err := db.Query(ctx, `SELECT `+column+` FROM `+payoutInstructionTable+`
-		WHERE `+column+` = ANY($1::text[]) AND state <> $2`,
-		refs, PayoutInstructionStateWithdrawn)
+		WHERE `+column+` = ANY($1::text[]) AND state <> 'withdrawn'
+		  AND (tourist_claim_reference IS NULL OR state IN ('queued','sent','settled'))`, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -158,14 +158,7 @@ func listPayoutInstructions(ctx context.Context, db store.DBTX,
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedPayoutInstruction, error) {
-		var item storedPayoutInstruction
-		err := row.Scan(&item.BatchReference, &item.LineNumber, &item.ClaimReference,
-			&item.TouristClaimReference, &item.OperatorReimbursementReference,
-			&item.VerificationDepositReference,
-			&item.PayoutAccountReference, &item.EndToEndID,
-			&item.AmountMinor, &item.State, &item.CreatedAt)
-		item.CreatedAt = item.CreatedAt.UTC()
-		return item, err
+		return scanPayoutInstruction(row)
 	})
 }
 

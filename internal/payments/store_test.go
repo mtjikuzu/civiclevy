@@ -17,7 +17,7 @@ import (
 
 const (
 	filingRuntimeRole   = "civiclevy_filing_runtime"
-	wantPaymentsVersion = 211
+	wantPaymentsVersion = 212
 )
 
 func TestPaymentsMigrations(t *testing.T) {
@@ -103,6 +103,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00116_payout_account_micro_deposit.sql",
 		"00117_payout_outcome.sql",
 		"00211_tourist_card_evidence.sql",
+		"00212_payout_recovery.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||

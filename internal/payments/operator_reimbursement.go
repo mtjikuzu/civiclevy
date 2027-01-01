@@ -20,6 +20,7 @@ const (
 
 	OperatorReimbursementStatePending   = "pending"
 	OperatorReimbursementStateConfirmed = "confirmed"
+	OperatorReimbursementStateCancelled = "cancelled"
 
 	operatorReimbursementTargetKind        = "operator_reimbursement"
 	operatorReimbursementPurpose           = "operator_reimbursement"

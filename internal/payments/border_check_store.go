@@ -20,7 +20,7 @@ const (
 
 	touristClaimColumns = `reference, state, to_char(planned_departure,'YYYY-MM-DD'),
 		payout_mode, currency, fractional_digits, verification_code_hash, issued_at, revision, reason,
-		operator_principal`
+		operator_principal,payout_attempt`
 
 	borderCheckColumns = `reference, claim, officer, residency_rule, state, reason,
 		inspection_officer, opened_at, decided_at, revision`
@@ -38,6 +38,7 @@ type storedTouristClaim struct {
 	Revision          int
 	Reason            string
 	OperatorPrincipal string
+	PayoutAttempt     int
 }
 
 type storedBorderCheck struct {
@@ -63,7 +64,7 @@ func scanStoredTouristClaim(row pgx.Row) (storedTouristClaim, error) {
 	var claim storedTouristClaim
 	err := row.Scan(&claim.Reference, &claim.State, &claim.PlannedDeparture,
 		&claim.PayoutMode, &claim.Currency, &claim.FractionalDigits, &claim.CodeHash,
-		&claim.IssuedAt, &claim.Revision, &claim.Reason, &claim.OperatorPrincipal)
+		&claim.IssuedAt, &claim.Revision, &claim.Reason, &claim.OperatorPrincipal, &claim.PayoutAttempt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedTouristClaim{}, domain.ErrNotFound
 	}
@@ -83,7 +84,8 @@ func updateTouristClaim(ctx context.Context, tx pgx.Tx, before storedTouristClai
 			"The claim cannot move to that state.")
 	}
 	row, err := scanStoredTouristClaim(tx.QueryRow(ctx,
-		`UPDATE payments.tourist_claim SET state = $3, reason = $4, revision = revision + 1
+		`UPDATE payments.tourist_claim SET state = $3, reason = $4, revision = revision + 1,
+		    payout_attempt = payout_attempt + CASE WHEN state IN ('paid','payout_queued') AND $3='exit_validated' THEN 1 ELSE 0 END
 		 WHERE reference = $1 AND revision = $2
 		 RETURNING `+touristClaimColumns, before.Reference, before.Revision, next, reason))
 	if errors.Is(err, domain.ErrNotFound) {

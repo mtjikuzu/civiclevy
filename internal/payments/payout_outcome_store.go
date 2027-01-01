@@ -9,27 +9,30 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func lockPayoutInstructionByReference(ctx context.Context, tx pgx.Tx,
+func findPayoutInstructionByReference(ctx context.Context, tx pgx.Tx,
 	reference string,
 ) (storedPayoutInstruction, error) {
-	row, err := scanPayoutInstruction(tx.QueryRow(ctx, `SELECT `+payoutOutcomeInstructionColumns+`
+	// The legacy claim alias identifies only the first attempt. A late
+	// return must never be applied to a subsequent payment.
+	row, err := scanPayoutInstruction(tx.QueryRow(ctx, `SELECT `+payoutInstructionColumns+`
 		FROM payments.payout_instruction i
-		WHERE (i.end_to_end_id=$1 OR i.claim_reference=$1 OR i.tourist_claim_reference=$1)
+		WHERE (i.end_to_end_id=$1 OR i.claim_reference=$1 OR
+		       (i.tourist_claim_reference=$1 AND i.end_to_end_id=$3))
 		  AND i.state <> $2
-		ORDER BY i.created_at DESC, i.line_number DESC
-		LIMIT 1 FOR UPDATE OF i`, reference, PayoutInstructionStateWithdrawn))
+		ORDER BY (i.end_to_end_id=$1) DESC, i.created_at DESC, i.line_number DESC
+		LIMIT 1`, reference, PayoutInstructionStateWithdrawn, touristPayoutEndToEndID(reference)))
 	return row, payoutOutcomeScanError(err)
 }
 
 func lockSettledRefundInstruction(ctx context.Context, tx pgx.Tx,
 	reference string,
 ) (storedPayoutInstruction, bool, error) {
-	row, err := scanPayoutInstruction(tx.QueryRow(ctx, `SELECT `+payoutOutcomeInstructionColumns+`
+	row, err := scanPayoutInstruction(tx.QueryRow(ctx, `SELECT `+payoutInstructionColumns+`
 		FROM payments.payout_instruction i
 		WHERE (i.end_to_end_id=$1 OR i.claim_reference=$1)
 		  AND i.claim_reference IS NOT NULL
 		  AND i.state=$2
-		ORDER BY i.created_at DESC, i.line_number DESC
+		ORDER BY (i.end_to_end_id=$1) DESC, i.created_at DESC, i.line_number DESC
 		LIMIT 1 FOR UPDATE OF i`, reference, PayoutInstructionStateSettled))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedPayoutInstruction{}, false, nil
@@ -55,14 +58,10 @@ func firstSettledRefundInstruction(ctx context.Context, tx pgx.Tx,
 	return storedPayoutInstruction{}, false, nil
 }
 
-const payoutOutcomeInstructionColumns = `i.batch_reference,i.line_number,
-	COALESCE(i.claim_reference,''),COALESCE(i.tourist_claim_reference,''),
-	i.payout_account_reference,i.end_to_end_id,i.amount_minor,i.state,i.created_at`
-
 func scanPayoutInstruction(row pgx.Row) (storedPayoutInstruction, error) {
 	var item storedPayoutInstruction
 	err := row.Scan(&item.BatchReference, &item.LineNumber, &item.ClaimReference,
-		&item.TouristClaimReference, &item.PayoutAccountReference, &item.EndToEndID,
+		&item.TouristClaimReference, &item.OperatorReimbursementReference, &item.VerificationDepositReference, &item.PayoutAccountReference, &item.EndToEndID,
 		&item.AmountMinor, &item.State, &item.CreatedAt)
 	item.CreatedAt = item.CreatedAt.UTC()
 	return item, err

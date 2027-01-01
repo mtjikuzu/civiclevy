@@ -204,6 +204,7 @@ type storedPayoutInstruction struct {
 
 type batchClaim struct {
 	kind             string
+	attempt          int
 	reference        string
 	taxpayer         string
 	payoutAccountRef string

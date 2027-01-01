@@ -16,12 +16,13 @@ import (
 )
 
 // generalPosting books one Payments instruction that touches only the general
-// ledger: debit one pack account and credit a paying bank account. Its identity
+// ledger, either a bank credit or its linked reversal. Its identity
 // is the source, kind and business reference, and its digest covers the money
 // and destination independently of delivery metadata.
 type generalPosting struct {
 	kind, message, reference, bank, digest, eventID string
 	minor                                           int64
+	reverses                                        int64
 	resolve                                         func(*countrypack.Pack, string) (countrypack.PostingRule, string, error)
 }
 
@@ -107,16 +108,20 @@ func (p generalPosting) insert(ctx context.Context, tx pgx.Tx, pack *countrypack
 	}
 	var entryID int64
 	err = tx.QueryRow(ctx, `INSERT INTO ledger_entry
-		(journal_id, source, kind, business_reference, content_sha256, effective_on, currency)
-		VALUES ($1, $2, $3, $4, $5, $6::text::date, $7) RETURNING id`,
-		j.ID, paymentcontract.Source, p.kind, p.reference, p.digest, day, pack.Currency).Scan(&entryID)
+		(journal_id, source, kind, business_reference, content_sha256, effective_on, currency, reverses_entry_id)
+		VALUES ($1, $2, $3, $4, $5, $6::text::date, $7, NULLIF($8::bigint, 0)) RETURNING id`,
+		j.ID, paymentcontract.Source, p.kind, p.reference, p.digest, day, pack.Currency, p.reverses).Scan(&entryID)
 	if err != nil {
 		return 0, "", err
 	}
+	debitBank, creditBank := "", p.bank
+	if p.reverses != 0 {
+		debitBank, creditBank = p.bank, ""
+	}
 	_, err = tx.Exec(ctx, `INSERT INTO ledger_line
 		(entry_id, line_no, ledger_account, side, amount_minor, bank_account)
-		VALUES ($1, 1, $2, 'debit', $3, ''), ($1, 2, $4, 'credit', $3, $5)`,
-		entryID, rule.Debit, p.minor, rule.Credit, p.bank)
+		VALUES ($1, 1, $2, 'debit', $3, $5), ($1, 2, $4, 'credit', $3, $6)`,
+		entryID, rule.Debit, p.minor, rule.Credit, debitBank, creditBank)
 	return j.ID, j.Reference, err
 }
 

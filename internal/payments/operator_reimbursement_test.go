@@ -515,7 +515,8 @@ func TestOperatorReimbursementRefusesCommissionAboveCapAndPendingDuplicate(t *te
 	rec = rt.post(t, rt.operatorAct,
 		operatorReimbursementBody(rt.account.Reference, claim.Reference))
 	if rec.Code != http.StatusConflict ||
-		!strings.Contains(rec.Body.String(), `"reason":"claim_already_paid"`) {
+		!strings.Contains(rec.Body.String(), `"reason":"invalid_state"`) ||
+		!strings.Contains(rec.Body.String(), `"pointer":"/claims"`) {
 		t.Fatalf("pending duplicate = %d %s", rec.Code, rec.Body)
 	}
 	var count int

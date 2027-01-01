@@ -96,8 +96,8 @@ func movementKinds() map[string]movementKind {
 	pair(refundKind, refundReversalKind, payments)
 	pair(RefundAgencyOffsetKind, refundAgencyOffsetReversalKind, payments)
 	pair(refundInterestKind, "refund_interest_reversal", payments)
-	pair("tourist_refund", "tourist_refund_reversal", payments)
-	pair(VerificationDepositKind, verificationDepositReversalKind, payments)
+	pair(TouristRefundKind, TouristReversalKind, payments)
+	pair(VerificationDepositKind, DepositReversalKind, payments)
 	pair("plan_capital", "plan_capital_reversal", payments)
 	pair("plan_interest", "plan_interest_reversal", payments)
 	// Recognition rides in the allocation that clears the interest, and is

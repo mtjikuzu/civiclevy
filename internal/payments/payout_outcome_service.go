@@ -52,10 +52,8 @@ func applyPayoutInstructionDecision(ctx context.Context,
 		in.before.LineNumber, in.before.State, in.decision.to); err != nil {
 		return storedPayoutInstruction{}, err
 	}
-	if in.before.ClaimReference != "" {
-		if err := sendPayoutRefundDecision(ctx, in.tx, in.decision, in.before.ClaimReference, in.at); err != nil {
-			return storedPayoutInstruction{}, err
-		}
+	if err := in.recoverPayout(ctx); err != nil {
+		return storedPayoutInstruction{}, err
 	}
 	after := in.before
 	after.State = in.decision.to
@@ -116,14 +114,16 @@ func (s *PayoutOutcomeService) RecordOutcome(ctx context.Context, actor auth.Pri
 	}
 	var out PayoutInstruction
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		before, err := lockPayoutInstructionByReference(ctx, tx, reference)
+		before, err := findPayoutInstructionByReference(ctx, tx, reference)
 		if err != nil {
 			return err
 		}
 		if err := checkPayoutOutcomeState(before.State, decision); err != nil {
 			return err
 		}
-		batch, err := loadPayoutBatch(ctx, tx, before.BatchReference, false)
+		// Serialize with channel handoff and status imports. The conditional
+		// instruction update below rechecks state after any lock wait.
+		batch, err := loadPayoutBatch(ctx, tx, before.BatchReference, true)
 		if err != nil {
 			return err
 		}

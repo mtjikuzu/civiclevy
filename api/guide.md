@@ -1830,6 +1830,14 @@ prepared payout batch as an instruction when its reference is listed in
 `tourist_refund_paid` with the claim reference, amount and paying account to
 the ledger, and publishes `tourist_claim_paid`.
 
+A rejected direct instruction returns the claim to `exit_validated`. A
+write-back or unclaimed payment also returns the claim to `exit_validated`
+and requests a reversal of the original credit. Until Accounting confirms
+that reversal, a new request answers `409 invalid_state`. To retry, record
+the payout again with a verified destination and prepare and sign a new
+batch. Each attempt has its own bank identifier. Use the `end_to_end_id`
+from the relevant batch when recording an outcome.
+
 
 ### Operator reimbursements
 
@@ -1859,8 +1867,16 @@ batch routes. The reimbursement becomes `confirmed` when the channel confirms
 delivery or the bank accepts or settles the payout. Each claim becomes `paid`
 with a `tourist_claim_paid` event and one `tourist_refund_paid` instruction to
 the ledger. A later settlement updates the instruction and batch without
-paying the claims again. A bank rejection confirms receipt of the file
-without paying claims.
+paying the claims again. A rejection before confirmation leaves the claims
+unpaid. A rejection after confirmation, or a return after settlement, reverses
+each claim's credit and moves each claim back to `exit_validated`. The
+reimbursement returns to `pending` with its claims reserved for reconciliation.
+An attempt to reimburse a reserved claim answers `409 invalid_state` at
+`/claims`. An already paid claim still answers `409 claim_already_paid`.
+
+Cancelling or withdrawing the prepared batch before release marks the
+reimbursement `cancelled` and releases its claims. The original lines remain
+readable. The operator can submit a new request for the unpaid claims.
 
 `GET /api/v1/operator-reimbursements/{reimbursement}` returns the
 reimbursement, its claim lines, total, state, payout batch reference and
@@ -2351,6 +2367,10 @@ batch does not hold returns `422` with `end_to_end_unknown` at `/file`. Status
 files are deduplicated by SHA-256 digest: loading the same file again returns
 `409` with `status_file_already_loaded` and changes nothing.
 
+Payments checks the destination when preparing and sending a payout.
+A later change in verification status does not block settlement, rejection
+or recall of the released instruction.
+
 Statuses are applied in the order of the report's bank creation instant.
 An accepted or rejected group, or a settled or rejected instruction, confirms
 receipt of the whole file before the status changes commit. This preserves
@@ -2381,7 +2401,7 @@ changes nothing. A caller without the release payout role receives `403` with
 A treasury officer with `release_payout` records an officer's outcome for one
 payout instruction with `POST /api/v1/payout-instructions/{instruction}/outcome`.
 The instruction is named by its `end_to_end_id`. The body carries `outcome` and
-an optional bank `reason`. `failed` moves a `sent` instruction to `failed` and
+an optional bank `reason`. For ordinary refunds, `failed` moves a `sent` instruction to `failed` and
 sends `refund_failed`. `unclaimed` moves a `settled` instruction to `unclaimed`
 and `written_back` moves one to `recalled`; both send `refund_recalled`. An
 unknown outcome returns `422` with `outcome_unknown` at `/outcome`. An
@@ -2390,11 +2410,19 @@ transition, returns `409` with `payout_already_settled`. An unknown instruction
 returns `404`; a caller without the release payout role receives `403` with
 `role_missing`.
 
+For tourist and verification deposit payments, a failure before payment
+creates no ledger entry. A return of a paid instruction requests
+`tourist_refund_reversed` or `verification_deposit_reversed` for the original
+amount. Accounting links the reversal to the original credit. Missing or
+conflicting payment evidence requires reconciliation. No outcome resends
+a file.
+
 A returned debit on the refund paying account moves its settled refund
 instruction to `recalled` and sends `refund_recalled` with the bank return
 reason. When Accounting answers `refund_returned`, the claim moves from
-`queued` or `paid` to `returned`, its payout account moves to `suspended` with
-the recorded bank reason, and Payments publishes `refund_returned_notified`.
+`queued` or `paid` to `returned` and Payments publishes `refund_returned_notified`.
+A superseded destination stays superseded. Otherwise the account moves to
+`suspended` with the recorded bank reason.
 A new claim to the suspended account is refused with `409 account_suspended`.
 A returned claim is closed; paying again needs a new claim.
 
@@ -2502,7 +2530,10 @@ the attempt limit rejects the account and a further code or challenge returns
 `409 verification_attempts_exhausted`. Entering the matching code does not post
 the deposit itself: when the bank settles the batch instruction, Payments sends
 `verification_deposit_paid` so Accounting books one verification deposit
-journal.
+journal. A rejected or returned deposit closes its matching pending challenge
+and moves the verifying account to `rejected`. Start a new challenge without
+a code to obtain a fresh deposit. An outcome for an older challenge does
+not cancel a newer one.
 
 Only an answered check consumes an attempt. The reference pack allows three
 attempts per account. A further attempt after the
@@ -5008,6 +5039,8 @@ all amounts and ISO calendar dates for instalments.
 | `refund_agency_offset` | `refund_reference`, `agency_code`, `agency_claim_reference`, `amount` |
 | `refund_interest_due` | `refund_reference`, `days_of_delay` |
 | `payment_problem_reported` | `payment_reference`, `class`, `source_party`, and `statement_line_reference` on version 2 |
+| `tourist_refund_reversed` | `payment_reference`, `amount` |
+| `verification_deposit_reversed` | `payment_reference`, `amount` |
 | `tourist_refund_paid` | `claim_reference`, `amount`, `bank_account` |
 | `verification_deposit_paid` | `deposit_reference`, `amount`, `bank_account` |
 | `plan_activated` | `plan_reference`, `account_reference`, `covered_liabilities`, `instalments` |

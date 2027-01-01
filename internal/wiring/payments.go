@@ -138,6 +138,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 		accounting.RefundInterestHandler(),
 		accounting.ReallocationHandler(),
 	}
+	handlers = append(handlers, accounting.PayoutReversalHandlers(st, c, pack, publishRefusal, publishInstructionApplied)...)
 	handlers = append(handlers, accounting.PlanHandlers()...)
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)
 	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publishRefusal, publishInstructionApplied)...)
@@ -202,6 +203,12 @@ func (r paymentRoute) deliver(ctx context.Context, event delivery.Event, action 
 		return r.plans.Receive(ctx, r.service, event.ID, msg)
 	case *paymentcontract.PaymentProblemReported:
 		return r.problems.Receive(ctx, event.ID, msg)
+	case *paymentcontract.PayoutReversal:
+		kind := accounting.TouristReversalKind
+		if action == paymentcontract.DepositReversalAction {
+			kind = accounting.DepositReversalKind
+		}
+		return r.service.DispatchMovement(ctx, accounting.MovementInstruction{Source: event.Source, Kind: kind, EventID: event.ID, Payment: in})
 	case *paymentcontract.TouristRefundPaid:
 		return r.service.DispatchMovement(ctx, accounting.MovementInstruction{
 			Source: event.Source, Kind: accounting.TouristRefundKind, EventID: event.ID, Payment: in,

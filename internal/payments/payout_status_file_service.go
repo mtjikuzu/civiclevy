@@ -499,10 +499,7 @@ func (a *statusApplication) confirmTouristSettlement(ctx context.Context, instru
 	if err != nil {
 		return err
 	}
-	if err := appendTouristRefundPaid(ctx, tx, view, money.String(), payout.PayingAccount, at); err != nil {
-		return err
-	}
-	if err := appendTouristClaimPaidEvent(ctx, tx, view, money.String(), payout.PayingAccount, at); err != nil {
+	if err := appendTouristPayment(ctx, tx, view, paid.PayoutAttempt, money.String(), payout.PayingAccount, at); err != nil {
 		return err
 	}
 	record := audit.HistoryRecord{
