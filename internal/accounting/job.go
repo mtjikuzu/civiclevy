@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -175,6 +176,30 @@ func (w *JobWorker) process(ctx context.Context, lease *jobs.Lease, id int64, it
 }
 
 func (w *JobWorker) step(ctx context.Context, lease *jobs.Lease, run JobRun, item JobItem) (JobRun, error) {
+	// The final account scan uses repeatable read. A concurrent history
+	// append (e.g. period opening) can move the audit head before the
+	// deferred history trigger runs at commit. Replay the whole aborted
+	// transaction from the committed checkpoint under the same lease.
+	const maxFinishRetries = 4
+	for retry := 0; ; retry++ {
+		next, err := w.stepOnce(ctx, lease, run, item)
+		if err == nil || retry == maxFinishRetries || !snapshotFinishConflict(next, err) {
+			return next, err
+		}
+		select {
+		case <-ctx.Done():
+			return run, ctx.Err()
+		case <-time.After(5 * time.Millisecond << retry):
+		}
+	}
+}
+
+func snapshotFinishConflict(next JobRun, err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return next.Kind == accountSnapshotsKind && next.State == finished && ok && pgErr.Code == "40001"
+}
+
+func (w *JobWorker) stepOnce(ctx context.Context, lease *jobs.Lease, run JobRun, item JobItem) (JobRun, error) {
 	err := w.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		key, err := item(ctx, tx, run)
 		if err != nil {
