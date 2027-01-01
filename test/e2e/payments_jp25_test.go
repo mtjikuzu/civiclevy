@@ -252,13 +252,12 @@ func (j *jp25Journey) completePlan() {
 	j.requirePlan(jp25PlanDone, paymentsmodule.PlanStateCompleted)
 }
 
-func (j *jp25Journey) requirePlan(reference, state string) paymentsmodule.Plan {
+func (j *jp25Journey) requirePlan(reference, state string) {
 	j.t.Helper()
 	plan := journeyDecodeResponse[paymentsmodule.Plan](j.t, "read plan",
 		journeyCall(j.t, j.a, "read plan", http.MethodGet, "/api/v1/plans/"+reference,
 			cast.PaymentsOfficer.Token, ""), http.StatusOK)
 	requireJourneyEqual(j.t, "plan "+reference, plan.State, state)
-	return plan
 }
 
 func (j *jp25Journey) decideTermination(termination, token string) httpResult {
@@ -329,7 +328,7 @@ func (j *jp25Journey) orders(amounts ...string) []paymentsmodule.PaymentOrder {
 
 // transfers loads one bank statement that pays each order and lets the bank
 // line matching job clear the payments.
-func (j *jp25Journey) transfers(sequence int, opening string, orders []paymentsmodule.PaymentOrder) string {
+func (j *jp25Journey) transfers(sequence int, opening string, orders []paymentsmodule.PaymentOrder) {
 	j.t.Helper()
 	day := j.a.clock.Now().UTC().Format(time.DateOnly)
 	var body strings.Builder
@@ -352,7 +351,6 @@ func (j *jp25Journey) transfers(sequence int, opening string, orders []paymentsm
 		j.t.Fatalf("run statement matching: %v", err)
 	}
 	drainPaymentsDelivery(j.t, j.a)
-	return closing
 }
 
 func jp25Minor(t *testing.T, a *app, amount string) int64 {
