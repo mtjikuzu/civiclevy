@@ -3510,9 +3510,9 @@ paths:
         roles: [auditor, capture_officer, checker, commissioner, intake_officer, maker, service, supervisor]
         ownership: none
         office: staff_scope
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
-        description: A capture officer, intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+        description: A capture officer, intake officer or in-scope staff in the document's office and segment may read it. During blind capture the first officer cannot open the second pass. A caller without an allowed role receives 403 role_missing. An out-of-scope office or segment receives 403 office_scope.
       responses:
         '200':
           description: Paper document with its fact-of-filing receipt
@@ -6582,7 +6582,7 @@ paths:
         roles: [cashier]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
         description: A cashier records a counter payment at their open till session; a caller without the cashier role receives 403 role_missing, a supervisor cannot operate the session they supervised and receives 403 supervisor_is_cashier, and another cashier receives 403 role_missing.
       requestBody:
@@ -7507,12 +7507,12 @@ paths:
       parameters:
         - { name: taxpayer_reference, in: path, required: true, schema: { type: string }, example: TP-EXAMPLE }
       x-access-policy:
-        roles: []
+        roles: [applicant, payments_officer]
         ownership: owner_or_staff
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an agent with a current request_plan mandate for the taxpayer, or Payments staff may list a taxpayer's plans. Another applicant receives 404.
+        description: The taxpayer owner, an agent with a current request_plan mandate or an officer with manage_payments may list the taxpayer's plans. Unrelated callers receive 404.
       responses:
         '200':
           description: Plans with their schedule, settlement progress, next due day and accelerated amount
@@ -7628,7 +7628,7 @@ paths:
         roles: [refund_officer]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
         description: A refund officer proposes a lower risk lane for a verifying claim and a second refund officer agrees with a rationale.
       requestBody:
@@ -7778,9 +7778,9 @@ paths:
         roles: [treasury_officer]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
-        description: A treasury officer with release_payout records that funds are available for awaiting-funding claims and lists recorded fundings.
+        description: A treasury officer with release_payout can record funding only if they neither made nor approved any included claim.
       requestBody:
         required: true
         content:
@@ -8069,9 +8069,9 @@ paths:
         roles: [treasury_officer]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
-        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
+        description: A treasury officer with release_payout can sign only if another officer prepared the batch and the signer neither made nor approved any included claim.
       responses:
         '200':
           description: Payout batch released
@@ -9388,12 +9388,12 @@ paths:
       parameters:
         - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
       x-access-policy:
-        roles: []
+        roles: [applicant, payments_officer]
         ownership: owner_or_staff
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may simulate a plan. Another applicant receives 404.
+        description: The taxpayer owner, a currently mandated applicant or an officer with manage_payments may simulate a plan. Unrelated callers receive 404.
       requestBody:
         required: true
         content:
@@ -9542,12 +9542,12 @@ paths:
         - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: []
+        roles: [applicant, payments_officer]
         ownership: owner_or_staff
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+        description: The taxpayer owner, a currently mandated applicant or an officer with manage_payments may request, submit, read or withdraw a plan. Unrelated callers receive 404.
       requestBody:
         required: true
         content:
@@ -9610,16 +9610,16 @@ paths:
       operationId: get_api_v1_plans_plan
       tags: [Payments]
       summary: Read one plan
-      description: Returns one plan with its pinned covered liabilities, down payment shares, schedule, acceptance digest, acceptance evidence digest when an officer requested it, and state. A plan waiting for its down payment answers 409 down_payment_not_cleared. The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may read the plan; another applicant receives 404. The protected read is audited.
+      description: Returns one plan with its pinned covered liabilities, down payment shares, schedule, acceptance digest, acceptance evidence digest when an officer requested it, and state. A plan waiting for its down payment answers 409 down_payment_not_cleared. The taxpayer owner, an applicant with a current mandate for the taxpayer, or an officer with manage_payments may read the plan. Unrelated callers receive 404. The protected read is audited.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
-        roles: []
+        roles: [applicant, payments_officer]
         ownership: owner_or_staff
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+        description: The taxpayer owner, a currently mandated applicant or an officer with manage_payments may request, submit, read or withdraw a plan. Unrelated callers receive 404.
       responses:
         '200':
           description: Plan with its pinned cover and schedule
@@ -9671,12 +9671,12 @@ paths:
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
-        roles: []
+        roles: [applicant, payments_officer]
         ownership: owner_or_staff
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+        description: The taxpayer owner, a currently mandated applicant or an officer with manage_payments may request, submit, read or withdraw a plan. Unrelated callers receive 404.
       requestBody:
         required: true
         content:
@@ -9806,12 +9806,12 @@ paths:
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
-        roles: []
+        roles: [applicant, payments_officer]
         ownership: owner_or_staff
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+        description: The taxpayer owner, a currently mandated applicant or an officer with manage_payments may request, submit, read or withdraw a plan. Unrelated callers receive 404.
       requestBody:
         required: true
         content:
@@ -9873,12 +9873,12 @@ paths:
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
-        roles: []
+        roles: [payments_officer]
         ownership: none
         office: none
         separation_of_duties: true
         requires_principal: true
-        description: A Payments officer proposes terminating an active or in-grace plan. The plan must be active or in grace and a caller outside the Payments officer roles receives 403 role_missing; a plan in another state answers 409 plan_not_active.
+        description: An officer with manage_payments may propose termination. Other callers receive 403 role_missing. A plan outside active or in-grace status returns 409 plan_not_active.
       requestBody:
         required: true
         content:
@@ -10084,7 +10084,7 @@ paths:
         roles: [cashier]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
         description: The cashier opens and resumes their till session; a caller without the cashier role receives 403 role_missing and a supervisor cannot operate the session they supervised, receiving 403 supervisor_is_cashier.
       requestBody:
@@ -10178,7 +10178,7 @@ paths:
         roles: [cashier]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
         description: The cashier opens and resumes their till session; a caller without the cashier role receives 403 role_missing and a supervisor cannot operate the session they supervised, receiving 403 supervisor_is_cashier.
       requestBody:
@@ -10224,7 +10224,7 @@ paths:
         roles: [cashier]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
         description: The session's cashier enters the counted cash and cheques without seeing the expected amount; a caller without the cashier role receives 403 role_missing, a supervisor cannot operate the session they supervised and receives 403 supervisor_is_cashier, and a missing count answers 422 count_required at /counted_cash.
       requestBody:
@@ -10273,7 +10273,7 @@ paths:
         roles: [till_supervisor]
         ownership: none
         office: none
-        separation_of_duties: false
+        separation_of_duties: true
         requires_principal: true
         description: A till supervisor who is not the cashier reconciles a closed session; a caller without the till_supervisor role receives 403 role_missing and a supervisor who is the cashier receives 403 supervisor_is_cashier.
       requestBody:
@@ -12711,12 +12711,12 @@ paths:
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [checker, senior_approver]
+        roles: [checker, senior_approver, supervisor]
         ownership: checker_same_office_independent
         office: application_serving_office
         separation_of_duties: true
         requires_principal: true
-        description: Escalated applications require an independent senior approver in the serving office. Other applications require a checker.
+        description: An independent checker in the serving office may approve. An independent supervisor may also approve a compulsory application. Escalated applications require an independent senior approver.
       requestBody:
         required: true
         content:
@@ -16166,7 +16166,7 @@ paths:
         office: party_same_office
         separation_of_duties: true
         requires_principal: true
-        description: An independent reviewer in the serving office with the role required by the pinned tier.
+        description: An independent reviewer in the serving office must hold the current pinned role. A supervisor may also approve a compulsory request with a single checker tier.
       requestBody:
         required: false
         content:
@@ -16772,7 +16772,7 @@ paths:
         office: party_same_office
         separation_of_duties: true
         requires_principal: true
-        description: An independent reviewer in the serving office with the role required by the pinned tier.
+        description: An independent reviewer in the serving office must hold the current pinned role. A supervisor may also approve a compulsory request with a single checker tier.
       requestBody:
         required: false
         content:
@@ -18884,7 +18884,7 @@ paths:
         office: party_same_office
         separation_of_duties: false
         requires_principal: true
-        description: A supervisor in the destination office lists its acceptance queue or accepts a transferred case; a supervisor in the sending office or another office receives not found.
+        description: Only a supervisor may list incoming tasks for their active office. The list is empty when that office has no incoming tasks.
       responses:
         '200':
           description: Acceptance task queue
@@ -18952,7 +18952,7 @@ paths:
         office: party_same_office
         separation_of_duties: false
         requires_principal: true
-        description: A supervisor in the destination office lists its acceptance queue or accepts a transferred case; a supervisor in the sending office or another office receives not found.
+        description: Only a supervisor in the destination office may accept a transfer. A supervisor in another office receives 404.
       responses:
         '200':
           description: Accepted transfer case

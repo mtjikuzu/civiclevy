@@ -435,7 +435,9 @@ func TestPlanTerminationMakerCannotDecideAndInactivePlanRefused(t *testing.T) {
 	f := newPlanServiceFixture(t, "5000.00")
 	h := NewPlanHandler(f.svc)
 	active := activePlanThroughHTTP(t, f)
-	rec := planServiceHTTP(t, h, planSupervisor(), http.MethodPost,
+	proposer := planSupervisor()
+	proposer.Roles = append(proposer.Roles, RolePaymentsOfficer)
+	rec := planServiceHTTP(t, h, proposer, http.MethodPost,
 		"/api/v1/plans/"+active.Reference+"/terminations", `{}`)
 	term := decodeTerminationView(t, rec, http.StatusCreated)
 	path := strings.Replace(PlanTerminationDecisionPath, "{termination}", term.Reference, 1)
@@ -465,4 +467,19 @@ func TestPlanTerminationMakerCannotDecideAndInactivePlanRefused(t *testing.T) {
 		"/api/v1/plans/"+draft.Reference+"/terminations", `{}`)
 	assertPlanProblem(t, notActive, http.StatusConflict, planStatePointer,
 		string(domain.ReasonPlanNotActive))
+}
+
+func TestPlanTerminationRequiresManagePayments(t *testing.T) {
+	t.Parallel()
+	f := newPlanServiceFixture(t, "5000.00")
+	h := NewPlanHandler(f.svc)
+	active := activePlanThroughHTTP(t, f)
+	path := "/api/v1/plans/" + active.Reference + "/terminations"
+	for _, role := range []auth.Role{auth.RoleMaker, auth.RoleChecker, auth.RoleSupervisor, RoleRefundOfficer} {
+		actor := auth.Principal{ID: domain.PrincipalID(role), Roles: []auth.Role{role}}
+		rec := planServiceHTTP(t, h, actor, http.MethodPost, path, "{}")
+		assertOwnerPlanUnchanged(t, h, active)
+		assertPlanProblem(t, rec, http.StatusForbidden, planRolesPointer, string(domain.ReasonRoleMissing))
+	}
+	decodeTerminationView(t, planServiceHTTP(t, h, planOfficer(), http.MethodPost, path, "{}"), http.StatusCreated)
 }

@@ -312,14 +312,14 @@ func (e *SuspensionCheckStaleError) Is(target error) bool {
 // ErrSuspensionCheckStale is the sentinel form of SuspensionCheckStaleError.
 var ErrSuspensionCheckStale = &SuspensionCheckStaleError{}
 
-// SuspensionSameActorError reports a final approval attempted by the supervisor
+// SuspensionSameActorError reports an approval, extension or referral attempted by the supervisor
 // who opened the case.
 type SuspensionSameActorError struct {
 	Actor string
 }
 
 func (e *SuspensionSameActorError) Error() string {
-	return "final suspension approval requires a different actor than the supervisor"
+	return "suspension review requires a different actor than the supervisor"
 }
 
 func (e *SuspensionSameActorError) Unwrap() error { return domain.ErrForbidden }

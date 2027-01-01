@@ -69,11 +69,17 @@ func (s *PayoutAccountService) canManagePayments(actor auth.Principal) bool {
 	return hasManagePaymentsRole(actor, s.pack)
 }
 
+// Payout account staff access is broader than permission to manage payments.
 func (s *PayoutAccountService) isOfficer(actor auth.Principal) bool {
-	if s == nil {
-		return isPaymentsOfficer(actor, nil)
+	if actor.ID == "" {
+		return false
 	}
-	return isPaymentsOfficer(actor, s.pack)
+	for _, role := range actor.Roles {
+		if role != auth.RoleApplicant {
+			return true
+		}
+	}
+	return s.canManagePayments(actor)
 }
 
 // Create registers a payout account owned by the taxpayer. Only the taxpayer

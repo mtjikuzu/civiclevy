@@ -342,12 +342,12 @@ func (s *Service) authorizeTransferApprover(actor auth.Principal, c TransferCase
 }
 
 // ListTransferAcceptanceTasks returns the pending acceptance tasks for the
-// caller's active office. Only scoped staff in a valid pack office may read
+// caller's active office. Only supervisors in a valid pack office may read
 // their own receiving queue.
 func (s *Service) ListTransferAcceptanceTasks(ctx context.Context, actor auth.Principal,
 	requestID string) ([]TransferAcceptanceTask, error) {
 	if actor.ID == "" || !s.validStaffOffice(actor) ||
-		!actor.HasAnyRole(auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor) {
+		!actor.HasRole(auth.RoleSupervisor) {
 		return nil, domain.ErrForbidden
 	}
 	var out []TransferAcceptanceTask

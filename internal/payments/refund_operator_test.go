@@ -382,3 +382,43 @@ func refundOpRawHTTP(t *testing.T, h http.Handler, method, path, body string) *h
 	h.ServeHTTP(rec, req)
 	return rec
 }
+
+func TestRefundOperatorRoleAccess(t *testing.T) {
+	t.Parallel()
+	st, pack, c := refundOpIsolated(t)
+	svc := refundOpService(st, pack, c, nil)
+	h := NewRefundOperatorHandler(svc)
+	created := createRefundOp(t, svc, refundOpValidRequest())
+	for _, tc := range []struct {
+		role         auth.Role
+		create, read int
+	}{
+		{RolePaymentsOfficer, 201, 200},
+		{RoleRefundOfficer, 201, 200},
+		{RoleRefundApprover, 403, 200},
+		{RoleCashier, 403, 200},
+		{RoleTillSupervisor, 403, 200},
+		{RoleCustomsOfficer, 403, 200},
+		{RoleRefundOperator, 403, 200},
+		{auth.RoleMaker, 403, 403},
+		{auth.RoleApplicant, 403, 403},
+	} {
+		actor := auth.Principal{ID: domain.PrincipalID(tc.role), Roles: []auth.Role{tc.role}}
+		req := refundOpValidRequest()
+		req.Principal = "operator-" + string(tc.role)
+		req.LicenceNumber = "LIC-" + strings.ToUpper(string(tc.role))
+		body, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		post := payoutHTTP(t, h, actor, http.MethodPost, RefundOperatorsPath, string(body))
+		get := payoutHTTP(t, h, actor, http.MethodGet, RefundOperatorsPath+"/"+created.Reference, "")
+		if post.Code != tc.create || get.Code != tc.read {
+			t.Errorf("%s: create %d, read %d, want %d and %d", tc.role, post.Code, get.Code, tc.create, tc.read)
+		}
+	}
+	if got := planRowCount(t, st, "payments.refund_operator"); got != 3 {
+		t.Errorf("registered operators = %d, want 3", got)
+	}
+	assertRefundOpHistory(t, st, 3)
+}

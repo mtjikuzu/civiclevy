@@ -1602,3 +1602,48 @@ func assertGuideOperationsMatchSpec(t *testing.T, guide string, ops map[string]s
 		}
 	}
 }
+
+func TestPublishedReviewAndSeparationRules(t *testing.T) {
+	t.Parallel()
+	_, ops := validateDocument(t)
+	policy := func(operation string) map[string]any {
+		t.Helper()
+		return asMap(t, ops[normalizePath(operation)].Op["x-access-policy"])
+	}
+	for _, operation := range []string{
+		"GET /api/v1/paper-documents/{document}",
+		"POST /api/v1/refund-claims/{claim}/lane-override",
+		"POST /api/v1/refund-fundings",
+		"POST /api/v1/payout-batches/{batch}/signature",
+		"POST /api/v1/counter-payments",
+		"POST /api/v1/till-sessions/{session}/opening",
+		"POST /api/v1/till-sessions/{session}/resumption",
+		"POST /api/v1/till-sessions/{session}/close",
+		"POST /api/v1/till-sessions/{session}/reconciliation",
+	} {
+		if !asBool(t, policy(operation)["separation_of_duties"]) {
+			t.Errorf("%s must declare separation of duties", operation)
+		}
+	}
+	for _, operation := range []string{"GET /api/v1/refund-fundings", "GET /api/v1/payout-batches/{batch}"} {
+		if asBool(t, policy(operation)["separation_of_duties"]) {
+			t.Errorf("%s must remain readable by participants", operation)
+		}
+	}
+	for _, action := range []string{"approve", "return", "reject"} {
+		roles := stringList(t, policy("POST /api/v1/registrations/{id}/" + action)["roles"])
+		want := []string{"checker", "senior_approver"}
+		if action == "approve" {
+			want = append(want, "supervisor")
+		}
+		if !sameStrings(roles, want) {
+			t.Errorf("application %s roles = %v, want %v", action, roles, want)
+		}
+	}
+	for _, base := range []string{"/registrations/{id}", "/taxpayers/{tin}/tax-types/{reference}", "/type-registrations/{reference}"} {
+		description := asString(t, policy("POST /api/v1" + base + "/approve")["description"])
+		if !strings.Contains(description, "compulsory") || !strings.Contains(description, "supervisor") {
+			t.Errorf("%s approval omits the supervisory exception for compulsory requests", base)
+		}
+	}
+}

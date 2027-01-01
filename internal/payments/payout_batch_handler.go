@@ -33,8 +33,11 @@ func NewPayoutBatchHandler(svc *PayoutBatchService) http.Handler {
 	mux.Handle(PayoutBatchWithdrawalPath, h.guard(http.MethodPost, h.withdraw),
 		httproute.POST(access))
 	mux.Handle(PayoutBatchFilePath, h.guard(http.MethodGet, h.file), httproute.GET(access))
+	signature := access
+	signature.SeparationOfDuty = true
+	signature.Description = "A treasury officer with release_payout can sign only if another officer prepared the batch and the signer neither made nor approved any included claim."
 	mux.Handle(PayoutBatchSignaturePath, h.guard(http.MethodPost, h.release),
-		httproute.POST(access))
+		httproute.POST(signature))
 	mux.Handle(PayoutBatchCancellationPath, h.guard(http.MethodPost, h.cancel),
 		httproute.POST(access))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {

@@ -331,7 +331,7 @@ func TestE3hOfficerHTTPRoutes(t *testing.T) {
 		"revision": c.Revision, "end_date": e3cDay(25), "reason": "http extension",
 		"evidence_references": []string{"EVIDENCE-E3H-HTTP"},
 	})
-	extRec := fx.s.request(t, tokenCheckerA, http.MethodPost,
+	extRec := fx.s.request(t, tokenCheckerA2, http.MethodPost,
 		"/api/v1/suspension-cases/"+c.Reference+"/extensions", extensionBody, "")
 	assertStatus(t, extRec, http.StatusOK)
 	ext := decodeSuspensionCaseForTest(t, extRec)
@@ -342,7 +342,7 @@ func TestE3hOfficerHTTPRoutes(t *testing.T) {
 	referralBody := mustJSON(t, map[string]any{
 		"revision": ext.Revision, "referral": SuspensionReferralClosure, "reason": "http closure",
 	})
-	refRec := fx.s.request(t, tokenCheckerA, http.MethodPost,
+	refRec := fx.s.request(t, tokenCheckerA2, http.MethodPost,
 		"/api/v1/suspension-cases/"+c.Reference+"/referrals", referralBody, "")
 	assertStatus(t, refRec, http.StatusOK)
 	referred := decodeSuspensionCaseForTest(t, refRec)
@@ -350,7 +350,7 @@ func TestE3hOfficerHTTPRoutes(t *testing.T) {
 		t.Fatalf("HTTP referral = %+v", referred)
 	}
 
-	badExt := fx.s.request(t, tokenCheckerA, http.MethodPost,
+	badExt := fx.s.request(t, tokenCheckerA2, http.MethodPost,
 		"/api/v1/suspension-cases/"+c.Reference+"/extensions",
 		mustJSON(t, map[string]any{"revision": referred.Revision, "end_date": e3cDay(28)}), "")
 	assertStatus(t, badExt, http.StatusUnprocessableEntity)
@@ -359,4 +359,28 @@ func TestE3hOfficerHTTPRoutes(t *testing.T) {
 	}
 	unauthorised := fx.s.request(t, tokenOwner, http.MethodGet, "/api/v1/suspension-cases/review-queue", "", "")
 	assertStatus(t, unauthorised, http.StatusForbidden)
+}
+
+func TestSuspensionExpiryRequiresIndependentChecker(t *testing.T) {
+	t.Parallel()
+	for action, fields := range map[string]map[string]any{
+		"extensions": {"end_date": e3cDay(25), "evidence_references": []string{"EVIDENCE-E3H-HTTP"}},
+		"referrals":  {"referral": SuspensionReferralClosure},
+	} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			fx := newE3bFixture(t, "000001009", "Tara", "Tide")
+			c := e3cApprovedLeave(t, fx, SuspensionReasonStudyLeave, e3cDay(20))
+			fields["revision"] = c.Revision
+			fields["reason"] = "New evidence received"
+			rec := e3bDecide(t, fx, tokenCheckerA, c.Reference, action, mustJSON(t, fields))
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("initiator %s = %d, want 403", action, rec.Code)
+			}
+			stored := e3bStoredCase(t, fx, c.Reference)
+			requireEqual(t, "revision", stored.Revision, c.Revision)
+			requireEqual(t, "end date", stored.EndDate, c.EndDate)
+			requireEqual(t, "referral", stored.Referral, "")
+		})
+	}
 }

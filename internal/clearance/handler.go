@@ -6,6 +6,8 @@ import (
 	"strconv"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
@@ -34,7 +36,23 @@ func NewHandler(svc *Service) http.Handler {
 	if svc != nil && svc.store != nil {
 		wrapped = idempotency.New(svc.store).Handler(mux)
 	}
-	return httproute.Wrap(wrapped, mux.Routes())
+	return httproute.Wrap(requireNoticeAccess(wrapped), mux.Routes())
+}
+
+// Check the current role before a stored acknowledgement can be replayed.
+func requireNoticeAccess(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := auth.PrincipalFrom(r.Context())
+		if !ok || actor.ID == "" {
+			writeClearanceError(w, r, domain.ErrUnauthorized)
+			return
+		}
+		if !actor.HasAnyRole(auth.RoleService, auth.RoleMaker, auth.RoleChecker) || !actor.OfficeAssigned() {
+			writeClearanceError(w, r, domain.ErrForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h handler) handleGet(w http.ResponseWriter, r *http.Request) {

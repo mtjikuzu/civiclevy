@@ -19,7 +19,10 @@ func NewRefundFundingHandler(svc *RefundFundingService) http.Handler {
 	access := refundFundingAccess(svc)
 	h := refundFundingHandler{svc: svc, access: access}
 	mux := httproute.NewMux()
-	mux.Handle(RefundFundingsPath, h.serve, httproute.POST(access), httproute.GET(access))
+	record := access
+	record.SeparationOfDuty = true
+	record.Description = "A treasury officer with release_payout can record funding only if they neither made nor approved any included claim."
+	mux.Handle(RefundFundingsPath, h.serve, httproute.POST(record), httproute.GET(access))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 	})

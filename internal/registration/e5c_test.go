@@ -314,3 +314,20 @@ func TestE5cTransferAcceptanceHandlerBranches(t *testing.T) {
 	fh.handleTransferAcceptanceTasks(rec, request)
 	assertStatus(t, rec, http.StatusInternalServerError)
 }
+
+func TestTransferAcceptanceQueueRequiresSupervisor(t *testing.T) {
+	t.Parallel()
+	fx, handed := e5cFixture(t)
+	for _, token := range []string{tokenMakerB, tokenCheckerB, tokenMakerA, tokenCheckerA, tokenAuditorA, tokenOwner} {
+		rec := fx.s.request(t, token, http.MethodGet, "/api/v1/transfers/acceptance-tasks", "", "")
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s queue status = %d, want 403", token, rec.Code)
+		}
+	}
+	requireEqual(t, "sending queue size", len(e5AcceptanceTasks(t, fx.s, tokenSupervisor)), 0)
+	tasks := e5AcceptanceTasks(t, fx.s, tokenSupervisorB)
+	requireEqual(t, "destination queue size", len(tasks), 1)
+	requireEqual(t, "incoming transfer", tasks[0].Transfer, handed.Reference)
+	requireEqual(t, "destination maker dossier", fx.dossierStatus(t, tokenMakerB), http.StatusOK)
+	requireEqual(t, "destination checker dossier", fx.dossierStatus(t, tokenCheckerB), http.StatusOK)
+}

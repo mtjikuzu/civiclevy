@@ -465,11 +465,12 @@ func (j *jp21Journey) stepReviewedPlanActivates() string {
 
 func (j *jp21Journey) stepHardshipAndRefusals() {
 	t := j.t
+	requester := cast.PaymentsOfficer2.Token
 	officerRequest := paymentsmodule.PlanRequest{
 		Track: jp21Hardship, Instalments: 30, Method: jp21EqualPrin, DownPayment: jp21Zero,
 	}
 	jp21AssertProblem(t, "officer request without evidence",
-		j.requestPlan("officer request without evidence", cast.RefundOfficer.Token, j.t3Account, officerRequest),
+		j.requestPlan("officer request without evidence", requester, j.t3Account, officerRequest),
 		http.StatusUnprocessableEntity, "/acceptance_evidence_sha256", "evidence_required")
 	jp21AssertProblem(t, "thirty instalments on the standard track",
 		j.requestPlan("long standard plan", cast.Representative.Token, j.t3Account, paymentsmodule.PlanRequest{
@@ -477,15 +478,17 @@ func (j *jp21Journey) stepHardshipAndRefusals() {
 		}), http.StatusUnprocessableEntity, "/instalments", "term_too_long")
 
 	officerRequest.AcceptanceEvidenceSHA256 = jp21EvidenceHash
+	journeyStatus(t, "refund officer requests hardship plan",
+		j.requestPlan("refund officer request", cast.RefundOfficer.Token, j.t3Account, officerRequest), http.StatusNotFound)
 	draft := journeyDecodeResponse[paymentsmodule.Plan](t, "hardship request",
-		j.requestPlan("hardship request", cast.RefundOfficer.Token, j.t3Account, officerRequest), http.StatusCreated)
-	pending := j.submitPlan("hardship submission", cast.RefundOfficer.Token, draft.Reference)
+		j.requestPlan("hardship request", requester, j.t3Account, officerRequest), http.StatusCreated)
+	pending := j.submitPlan("hardship submission", requester, draft.Reference)
 	if pending.State != paymentsmodule.PlanStatePendingApproval || pending.Track != jp21Hardship ||
 		pending.Arrears != jp21T3Amount || pending.Instalments != 30 {
 		t.Fatalf("hardship plan = %+v, want %s of arrears pending approval", pending, jp21T3Amount)
 	}
 	jp21AssertProblem(t, "requester approves hardship plan",
-		j.decidePlan("requester approves", cast.RefundOfficer.Token, draft.Reference),
+		j.decidePlan("requester approves", requester, draft.Reference),
 		http.StatusForbidden, jp21MakerPointer, jp21MakerReason)
 
 	completed := j.completeStandardPlan()

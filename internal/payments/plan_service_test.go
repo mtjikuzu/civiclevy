@@ -744,3 +744,66 @@ func TestPlanServiceUnavailable(t *testing.T) {
 		t.Fatalf("empty withdraw = %v", err)
 	}
 }
+
+func TestPlanRegistryRolesCannotManageOtherTaxpayersPlans(t *testing.T) {
+	t.Parallel()
+	for _, role := range []auth.Role{auth.RoleMaker, auth.RoleChecker} {
+		t.Run(string(role), func(t *testing.T) {
+			t.Parallel()
+			actor := auth.Principal{ID: domain.PrincipalID(role), Roles: []auth.Role{role}, Office: "A", Offices: []auth.Office{"A"}}
+			f := newPlanServiceFixture(t, "5000.00")
+			h := NewPlanHandler(f.svc)
+			assertRegistryPlanCreationDenied(t, f, h, actor)
+			assertRegistryPlanAccessDenied(t, h, actor)
+		})
+	}
+}
+
+func assertRegistryPlanCreationDenied(t *testing.T, f *planServiceFixture, h http.Handler, actor auth.Principal) {
+	t.Helper()
+	sim := planSimHTTP(t, f.svc.sim, &actor, http.MethodPost, planSimTestPath, planSimTestValidBody)
+	if sim.Code != http.StatusNotFound {
+		t.Errorf("simulation = %d, want 404", sim.Code)
+	}
+	for _, body := range []string{planStaffRequestBody(), planCreateBody(10, true)} {
+		if rec := planServiceHTTP(t, h, actor, http.MethodPost, PlansPath, body); rec.Code != http.StatusNotFound {
+			t.Errorf("create = %d, want 404", rec.Code)
+		}
+	}
+	if n := planRowCount(t, f.st, "payments.plan"); n != 0 {
+		t.Errorf("refused requests created %d plans", n)
+	}
+}
+
+func assertRegistryPlanAccessDenied(t *testing.T, h http.Handler, actor auth.Principal) {
+	t.Helper()
+	draft := createPlanThroughHTTP(t, h, planOwner(), planCreateBody(10, true))
+	path := "/api/v1/plans/" + draft.Reference
+	for _, target := range []string{path, planListPath("TP-1")} {
+		if rec := planServiceHTTP(t, h, actor, http.MethodGet, target, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("read %s = %d, want 404", target, rec.Code)
+		}
+	}
+	for _, action := range []string{"submission", "withdrawal"} {
+		draft := createPlanThroughHTTP(t, h, planOwner(), planCreateBody(10, true))
+		path := "/api/v1/plans/" + draft.Reference
+		rec := planServiceHTTP(t, h, actor, http.MethodPost, path+"/"+action, "{}")
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", action, rec.Code)
+		}
+		assertOwnerPlanUnchanged(t, h, draft)
+	}
+	allowed := planServiceHTTP(t, h, planOfficer(), http.MethodPost, path+"/withdrawal", "{}")
+	if decodePlanResponse(t, allowed, http.StatusOK).State != PlanStateWithdrawn {
+		t.Fatal("officer did not withdraw the draft")
+	}
+}
+
+func assertOwnerPlanUnchanged(t *testing.T, h http.Handler, before Plan) {
+	t.Helper()
+	read := planServiceHTTP(t, h, planOwner(), http.MethodGet, "/api/v1/plans/"+before.Reference, "")
+	got := decodePlanResponse(t, read, http.StatusOK)
+	if got.State != before.State || got.Revision != before.Revision {
+		t.Errorf("owner sees %s revision %d, want %s revision %d", got.State, got.Revision, before.State, before.Revision)
+	}
+}

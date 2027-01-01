@@ -11,19 +11,16 @@ import (
 )
 
 const (
-	planOwnerAccessDescription = "The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404."
+	planOwnerAccessDescription = "The taxpayer owner, a currently mandated applicant or an officer with manage_payments may request, submit, read or withdraw a plan. Unrelated callers receive 404."
+	planListAccessDescription  = "The taxpayer owner, an agent with a current request_plan mandate or an officer with manage_payments may list the taxpayer's plans. Unrelated callers receive 404."
 )
 
-var planOwnerAccess = httproute.Access{
-	Roles: []string{}, Ownership: accessOwnerOrStaff, Office: accessNone,
-	RequiresPrincipal: true, Description: planOwnerAccessDescription,
-}
-
-var planListAccess = httproute.Access{
-	Roles: []string{}, Ownership: accessOwnerOrStaff, Office: accessNone,
-	RequiresPrincipal: true,
-	Description: "The taxpayer owner, an agent with a current request_plan mandate for the taxpayer, " +
-		"or Payments staff may list a taxpayer's plans. Another applicant receives 404.",
+func planApplicantAccess(roles []string, description string) httproute.Access {
+	return httproute.Access{
+		Roles:     append([]string{string(auth.RoleApplicant)}, roles...),
+		Ownership: accessOwnerOrStaff, Office: accessNone,
+		RequiresPrincipal: true, Description: description,
+	}
 }
 
 const planDecisionAccessDescription = "An officer holding the next banded-review role decides a plan awaiting approval. The requester, including the officer who requested the plan, receives 403 maker_is_approver and a caller outside the review role receives 403 role_not_in_band."
@@ -42,21 +39,29 @@ type planHandler struct {
 func NewPlanHandler(svc *PlanService) http.Handler {
 	h := planHandler{svc: svc}
 	var db *Store
+	var roles []string
 	if svc != nil {
 		db = svc.store
+		if svc.pack != nil {
+			roles = svc.pack.Permissions[PermissionManagePayments]
+		}
 	}
+	owner := planApplicantAccess(roles, planOwnerAccessDescription)
+	list := planApplicantAccess(roles, planListAccessDescription)
+	propose := planTerminationProposeAccess
+	propose.Roles = roles
 	// A plan request repeated with the same idempotency key replays the stored
 	// answer and leaves exactly one plan.
 	create := idempotency.New(db).Handler(http.HandlerFunc(h.handleCreate))
 	mux := httproute.NewMux()
-	mux.Handle(PlansPath, create.ServeHTTP, httproute.POST(planOwnerAccess))
-	mux.Handle(TaxpayerPlansPath, h.handleList, httproute.GET(planListAccess))
-	mux.Handle(PlanPath, h.handleGet, httproute.GET(planOwnerAccess))
-	mux.Handle(PlanSubmissionPath, h.handleSubmit, httproute.POST(planOwnerAccess))
+	mux.Handle(PlansPath, h.guardCreate(create), httproute.POST(owner))
+	mux.Handle(TaxpayerPlansPath, h.handleList, httproute.GET(list))
+	mux.Handle(PlanPath, h.handleGet, httproute.GET(owner))
+	mux.Handle(PlanSubmissionPath, h.handleSubmit, httproute.POST(owner))
 	mux.Handle(PlanDecisionPath, h.handleDecision, httproute.POST(planDecisionAccess))
-	mux.Handle(PlanWithdrawalPath, h.handleWithdraw, httproute.POST(planOwnerAccess))
+	mux.Handle(PlanWithdrawalPath, h.handleWithdraw, httproute.POST(owner))
 	mux.Handle(PlanTerminationsPath, h.handleProposeTermination,
-		httproute.POST(planTerminationProposeAccess))
+		httproute.POST(propose))
 	mux.Handle(PlanTerminationDecisionPath, h.handleTerminationDecision,
 		httproute.POST(planTerminationDecisionAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
@@ -85,11 +90,23 @@ func (h planHandler) prepare(w http.ResponseWriter, r *http.Request,
 	return actor, true
 }
 
-func (h planHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
-	actor, ok := h.prepare(w, r, http.MethodPost)
-	if !ok {
-		return
+// Check current authority before idempotency can return a stored draft.
+func (h planHandler) guardCreate(next http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := h.prepare(w, r, http.MethodPost)
+		if !ok {
+			return
+		}
+		if h.svc != nil && !actor.HasRole(auth.RoleApplicant) && !hasManagePaymentsRole(actor, h.svc.pack) {
+			api.WriteErrorProblem(w, r, domain.ErrNotFound)
+			return
+		}
+		next.ServeHTTP(w, r)
 	}
+}
+
+func (h planHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.PrincipalFrom(r.Context())
 	var req PlanRequest
 	if err := api.DecodeJSON(r, &req); err != nil {
 		api.WriteErrorProblem(w, r, err)

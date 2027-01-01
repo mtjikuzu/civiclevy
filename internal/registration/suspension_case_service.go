@@ -484,14 +484,11 @@ func (s *Service) lockSuspensionApproval(ctx context.Context, tx pgx.Tx, actor a
 	if IsTerminalSuspensionCaseState(c.State) {
 		return SuspensionCase{}, nil, typeActionContext{}, &SuspensionCaseClosedError{Reference: c.Reference, State: c.State}
 	}
-	if string(actor.ID) == c.Supervisor {
-		return SuspensionCase{}, nil, typeActionContext{}, &SuspensionSameActorError{Actor: string(actor.ID)}
-	}
 	data, err := loadSuspensionContext(ctx, tx, c, true)
 	if err != nil {
 		return SuspensionCase{}, nil, typeActionContext{}, err
 	}
-	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
+	if err := s.authorizeSuspensionReview(ctx, tx, actor, data, c); err != nil {
 		return SuspensionCase{}, nil, typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	checks, err := loadSuspensionChecks(ctx, tx, c.Reference)
@@ -787,6 +784,14 @@ func (s *Service) authorizeSuspensionEvaluator(actor auth.Principal, partyInfo p
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+func (s *Service) authorizeSuspensionReview(ctx context.Context, db store.DBTX, actor auth.Principal,
+	data typeActionContext, c SuspensionCase) error {
+	if string(actor.ID) == c.Supervisor {
+		return &SuspensionSameActorError{Actor: string(actor.ID)}
+	}
+	return s.authorizeSuspensionChecker(ctx, db, actor, data)
 }
 
 func (s *Service) authorizeSuspensionChecker(ctx context.Context, db store.DBTX, actor auth.Principal,

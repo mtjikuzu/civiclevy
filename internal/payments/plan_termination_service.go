@@ -61,7 +61,7 @@ func (s *PlanService) ProposeTermination(ctx context.Context, actor auth.Princip
 	if err := s.available(); err != nil {
 		return PlanTermination{}, err
 	}
-	if !isPaymentsOfficer(actor, s.pack) {
+	if !hasManagePaymentsRole(actor, s.pack) {
 		return PlanTermination{}, domain.NewForbidden(domain.ReasonRoleMissing,
 			planRolesPointer, planTerminationRoleDetail)
 	}

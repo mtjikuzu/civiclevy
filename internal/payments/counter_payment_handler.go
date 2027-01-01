@@ -17,6 +17,7 @@ var counterPaymentAccess = httproute.Access{
 	Roles:             []string{RoleCashier},
 	Ownership:         accessNone,
 	Office:            accessNone,
+	SeparationOfDuty:  true,
 	RequiresPrincipal: true,
 	Description:       counterPaymentAccessDescription,
 }

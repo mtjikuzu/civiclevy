@@ -192,7 +192,7 @@ var (
 		Ownership:         accessOwnershipStaffScoped,
 		Office:            accessOfficeParty,
 		RequiresPrincipal: true,
-		Description:       "A supervisor in the destination office lists its acceptance queue or accepts a transferred case; a supervisor in the sending office or another office receives not found.",
+		Description:       "Only a supervisor in the destination office may accept a transfer. A supervisor in another office receives 404.",
 	}
 	legalWithdrawalAccess = httproute.Access{
 		Roles:             []string{accessRoleSupervisor},
@@ -428,7 +428,10 @@ func NewHandler(svc *Service) http.Handler {
 		RequiresPrincipal: true,
 		Description:       "A maker or checker assigned to the application office and segment, including contributors.",
 	}))
-	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(decisionAccess))
+	approvalAccess := decisionAccess
+	approvalAccess.Roles = []string{accessRoleChecker, string(auth.RoleSeniorApprover), accessRoleSupervisor}
+	approvalAccess.Description = "An independent checker in the serving office may approve. An independent supervisor may also approve a compulsory application. Escalated applications require an independent senior approver."
+	mux.Handle("/api/v1/registrations/{id}/approve", h.handleApprove, httproute.POST(approvalAccess))
 	mux.Handle("/api/v1/registrations/{id}/candidates/{candidate}/resolve", h.handleResolve, httproute.POST(applicationCheckerAccess))
 	mux.Handle("/api/v1/registrations/{id}/legal-referrals", h.handleLegalReferral, httproute.POST(applicationSupervisorAccess))
 	mux.Handle("/api/v1/legal-referrals/review-queue", h.handleLegalQueue, httproute.GET(legalQueueAccess))
@@ -532,6 +535,8 @@ func NewHandler(svc *Service) http.Handler {
 	reviewAccess := partyCheckerAccess
 	reviewAccess.Roles = []string{accessRoleChecker, accessRoleSupervisor}
 	reviewAccess.Description = "An independent reviewer in the serving office with the role required by the pinned tier."
+	typeApprovalAccess := reviewAccess
+	typeApprovalAccess.Description = "An independent reviewer in the serving office must hold the current pinned role. A supervisor may also approve a compulsory request with a single checker tier."
 	holdAccess := applicationSupervisorAccess
 	holdAccess.Office = accessOfficeParty
 	holdAccess.Description = "A supervisor in the serving office routes a pending type request to the legal queue."
@@ -540,7 +545,7 @@ func NewHandler(svc *Service) http.Handler {
 		"/api/v1/taxpayers/{tin}/tax-types/{reference}",
 		"/api/v1/type-registrations/{reference}",
 	} {
-		mux.Handle(path+"/approve", h.handleTypeApprove, httproute.POST(reviewAccess))
+		mux.Handle(path+"/approve", h.handleTypeApprove, httproute.POST(typeApprovalAccess))
 		mux.Handle(path+"/reject", h.handleTypeReject, httproute.POST(reviewAccess))
 		mux.Handle(path+"/withdraw", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
 		mux.Handle(path+"/cancel", h.handleTypeWithdraw, httproute.POST(partyOwnerOrMakerAccess))
@@ -602,7 +607,9 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/taxpayers/{tin}/transfers/authority", h.handleAuthorityTransfer, httproute.POST(transferOfficerAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/transfers/segment-change", h.handleSegmentChange, httproute.POST(transferOfficerAccess))
 	mux.Handle("/api/v1/transfers/supervisor-queue", h.handleSupervisorTransferQueue, httproute.GET(transferSupervisorQueueAccess))
-	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(transferAcceptanceAccess))
+	queue := transferAcceptanceAccess
+	queue.Description = "Only a supervisor may list incoming tasks for their active office. The list is empty when that office has no incoming tasks."
+	mux.Handle("/api/v1/transfers/acceptance-tasks", h.handleTransferAcceptanceTasks, httproute.GET(queue))
 	mux.Handle("/api/v1/transfers/{reference}/approve", h.handleApproveTransfer, httproute.POST(transferApproveAccess))
 	mux.Handle("/api/v1/transfers/{reference}/accept", h.handleAcceptTransfer, httproute.POST(transferAcceptanceAccess))
 	mux.Handle("/api/v1/transfers/{reference}/withdraw", h.handleTransferClosure(ActionTransferWithdrawn), httproute.POST(transferWithdrawAccess))

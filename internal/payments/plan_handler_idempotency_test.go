@@ -48,3 +48,23 @@ func TestPlanRequestRepeatedWithOneIdempotencyKeyLeavesOnePlan(t *testing.T) {
 		t.Fatalf("a new key = %d %s, want a second plan", fresh.Code, fresh.Body)
 	}
 }
+
+func TestPlanRequestRechecksStaffRoleOnReplay(t *testing.T) {
+	t.Parallel()
+	f := newPlanServiceFixture(t, "5000.00")
+	h := NewPlanHandler(f.svc)
+	actor := planOfficer()
+	body := planStaffRequestBody()
+	first := planKeyedRequest(t, h, actor, "officer-plan", body)
+	decodePlanResponse(t, first, http.StatusCreated)
+	actor.Roles = []auth.Role{auth.RoleMaker}
+	replay := planKeyedRequest(t, h, actor, "officer-plan", body)
+	if replay.Code != http.StatusNotFound {
+		t.Errorf("plan replay after losing Payments authority = %d, want 404", replay.Code)
+	}
+}
+
+func planStaffRequestBody() string {
+	return strings.TrimSuffix(planCreateBody(10, false), "}") +
+		`,"acceptance_evidence_sha256":"` + strings.Repeat("a", 64) + `"}`
+}

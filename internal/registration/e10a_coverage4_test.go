@@ -1,10 +1,10 @@
 package registration
 
 import (
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
@@ -75,11 +75,9 @@ func TestE10aCoveragePureValidationBranches(t *testing.T) {
 		t.Fatal("validateSubmitRequest bad selection = nil")
 	}
 
-	// authorizeCompulsoryTypeChecker load error.
-	if err := s.svc.authorizeCompulsoryTypeChecker(t.Context(), &e10aTx{},
-		auth.Principal{ID: "other"}, partyRecord{Office: "A"},
-		TypeRegistration{Reference: "typereg-1", Requester: "principal-maker"}); err == nil {
-		t.Fatal("authorizeCompulsoryTypeChecker load error = nil")
+	if err := s.svc.typeCheckerError(t.Context(), &e10aTx{}, checkerAPrincipal, partyRecord{Office: "A"},
+		"typereg-1"); err == nil || !strings.Contains(err.Error(), "boom query") {
+		t.Fatalf("type checker contributor lookup error = %v", err)
 	}
 }
 

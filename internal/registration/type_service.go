@@ -189,11 +189,8 @@ func (s *Service) authorizedTypeCheckerAction(ctx context.Context, tx pgx.Tx, ac
 	if err != nil {
 		return typeActionContext{}, err
 	}
-	if data.reg.Compulsory != nil {
-		if err := s.authorizeCompulsoryTypeChecker(ctx, tx, actor, data.partyInfo, data.reg); err != nil {
-			return typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
-		}
-		return data, nil
+	if string(actor.ID) == data.reg.Requester {
+		return typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.ErrForbidden)
 	}
 	if err := s.typeCheckerError(ctx, tx, actor, data.partyInfo, data.reg.Reference); err != nil {
 		return typeActionContext{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
@@ -335,7 +332,7 @@ type typeApprovalInput struct {
 func (s *Service) approveTypeRegistrationCore(ctx context.Context, tx pgx.Tx, in typeApprovalInput) (TypeRegistration, error) {
 	actor, requestID, tin, reference, req, now, today :=
 		in.actor, in.requestID, in.tin, in.reference, in.req, in.now, in.today
-	data, err := s.authorizedTypeReviewer(ctx, tx, actor, tin, reference)
+	data, err := s.authorizedTypeReviewer(ctx, tx, actor, tin, reference, DecisionApproved)
 	if err != nil {
 		return TypeRegistration{}, err
 	}
@@ -397,7 +394,7 @@ func (s *Service) validateTypeApproval(ctx context.Context, tx pgx.Tx,
 	return reason, nil
 }
 
-func (s *Service) authorizedTypeReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal, tin, reference string) (typeActionContext, error) {
+func (s *Service) authorizedTypeReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal, tin, reference, decision string) (typeActionContext, error) {
 	if actor.ID == "" || !actor.HasAnyRole(auth.RoleChecker, auth.RoleSupervisor) {
 		return typeActionContext{}, refuse(refusalTargetTypeRegistration, "", domain.ErrForbidden)
 	}
@@ -422,9 +419,9 @@ func (s *Service) authorizedTypeReviewer(ctx context.Context, tx pgx.Tx, actor a
 	if err != nil {
 		return typeActionContext{}, refuse(info.Reference, info.Office, err)
 	}
-	// Existing single-checker compulsory requests also allow a supervisor.
-	compulsory := data.reg.Compulsory != nil && data.reg.singleChecker()
-	if !compulsory && !actor.HasRole(auth.Role(data.tier.role)) {
+	// Only approval of a single-checker compulsory request has a supervisor exception.
+	supervisorApproval := decision == DecisionApproved && data.reg.Compulsory != nil && data.reg.singleChecker()
+	if !supervisorApproval && !actor.HasRole(auth.Role(data.tier.role)) {
 		return typeActionContext{}, refuse(info.Reference, info.Office, domain.ErrForbidden)
 	}
 	return data, nil
@@ -530,7 +527,7 @@ func (s *Service) RejectTypeRegistration(ctx context.Context, actor auth.Princip
 func (s *Service) validateRejectTypeRegistrationTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	tin, reference string, req ReasonRequest,
 ) (typeActionContext, string, error) {
-	data, err := s.authorizedTypeReviewer(ctx, tx, actor, tin, reference)
+	data, err := s.authorizedTypeReviewer(ctx, tx, actor, tin, reference, DecisionRejected)
 	if err != nil {
 		return typeActionContext{}, "", err
 	}
