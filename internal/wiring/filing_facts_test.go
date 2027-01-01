@@ -181,3 +181,39 @@ func TestAddReturnMinorKeepsMissingDistinctFromZero(t *testing.T) {
 		t.Fatalf("summed return metric = %d present=%t", total, present)
 	}
 }
+
+func TestWithFilingFactsForTestAppliesOption(t *testing.T) {
+	t.Parallel()
+	facts := &FilingFacts{}
+	config := applyBuildOptions([]BuildOption{WithFilingFactsForTest(facts)})
+	if config.filingFacts != facts {
+		t.Fatalf("filing facts option = %#v, want the supplied port", config.filingFacts)
+	}
+}
+
+func TestPaymentsFilingFactsDefaultsToTheRealAdapter(t *testing.T) {
+	t.Parallel()
+	facts := buildOptions{filingStore: &store.Store{}}.paymentsFilingFacts()
+	if _, ok := facts.(*FilingFacts); !ok {
+		t.Fatalf("default Payments filing facts = %T, want *FilingFacts", facts)
+	}
+}
+
+func TestPaymentsFilingFactsUsesTheSuppliedPort(t *testing.T) {
+	t.Parallel()
+	supplied := &FilingFacts{}
+	if got := (buildOptions{filingFacts: supplied}).paymentsFilingFacts(); got != payments.FilingFacts(supplied) {
+		t.Fatalf("Payments filing facts = %#v, want the supplied port", got)
+	}
+}
+
+func TestRequireTestBinaryPanicsOutsideTests(t *testing.T) {
+	t.Parallel()
+	requireTestBinary(true, "doubles")
+	defer func() {
+		if recover() == nil {
+			t.Fatal("requireTestBinary(false) did not panic")
+		}
+	}()
+	requireTestBinary(false, "doubles")
+}

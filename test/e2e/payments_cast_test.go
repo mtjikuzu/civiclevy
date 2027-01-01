@@ -20,6 +20,7 @@ const (
 	castPaymentsOfficerToken        = "payments-officer-a"
 	castPaymentsOfficer2Token       = "payments-officer-b"
 	castRefundOfficerToken          = "refund-officer-a"
+	castRefundOfficer2Token         = "refund-officer-b"
 	castRefundApproverToken         = "refund-approver-a"
 	castRefundApprover2Token        = "refund-approver-b"
 	castCommissionerToken           = "commissioner-a"
@@ -55,6 +56,7 @@ type paymentsCast struct {
 	PaymentsOfficer    castMember
 	PaymentsOfficer2   castMember
 	RefundOfficer      castMember
+	RefundOfficer2     castMember
 	RefundApprover     castMember
 	RefundApprover2    castMember
 	Commissioner       castMember
@@ -93,6 +95,11 @@ var cast = paymentsCast{
 	},
 	RefundOfficer: castMember{
 		Token:    castRefundOfficerToken,
+		Role:     paymentsmodule.RoleRefundOfficer,
+		Mandates: []string{paymentsmodule.PermissionMakeRefundDecision},
+	},
+	RefundOfficer2: castMember{
+		Token:    castRefundOfficer2Token,
 		Role:     paymentsmodule.RoleRefundOfficer,
 		Mandates: []string{paymentsmodule.PermissionMakeRefundDecision},
 	},
@@ -170,7 +177,7 @@ var cast = paymentsCast{
 func paymentsCastMembers() []castMember {
 	return []castMember{
 		cast.Taxpayer, cast.Representative, cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer,
-		cast.RefundApprover, cast.RefundApprover2, cast.Commissioner,
+		cast.RefundOfficer2, cast.RefundApprover, cast.RefundApprover2, cast.Commissioner,
 		cast.TreasuryOfficer, cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor,
 		cast.CustomsOfficer, cast.RefundOperator, cast.LedgerMaker, cast.LedgerApprover,
 		cast.ChiefAccountant, cast.AccountingOfficerB, cast.Service,
@@ -180,7 +187,7 @@ func paymentsCastMembers() []castMember {
 func paymentsCastPrincipals() map[string]auth.Principal {
 	office := auth.Office("A")
 	members := []castMember{
-		cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer, cast.RefundApprover,
+		cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer, cast.RefundOfficer2, cast.RefundApprover,
 		cast.RefundApprover2, cast.Commissioner, cast.TreasuryOfficer,
 		cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor, cast.CustomsOfficer, cast.RefundOperator,
 		cast.AccountingOfficerB,
