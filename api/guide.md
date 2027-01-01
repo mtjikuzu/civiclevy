@@ -2327,6 +2327,8 @@ identifier must match the pack's `payments.payoutAccounts.format`; otherwise
 the answer is `422` with `account_identifier_invalid` at
 `/account_identifier`. A missing holder name answers `422` with
 `holder_name_required` at `/holder_name`. A new account starts `unverified`.
+Repeating the request with the same `Idempotency-Key` and body replays the
+stored answer and registers no second account.
 
 ### Third-party accounts
 
@@ -2482,9 +2484,11 @@ During `cooling_off`, the previous account stays verified. Payments sends a
 `payout_account_changed` event so the registry can alert the email address
 and phone number on file when the replacement was registered. A cooling
 account is ineligible for claims and payout batches. The reason
-`payout_account_cooling_off` also pauses open refund clocks. On or after
-`cooling_until`, the daily `payout_account_cooling` job activates an
-undisputed replacement and marks the previous account `superseded`.
+`payout_account_cooling_off` also pauses open refund clocks: a batch refused
+for a queued claim whose account is cooling records a pause with that reason on
+the claim, once. On or after `cooling_until`, the daily
+`payout_account_cooling` job activates an undisputed replacement, marks the
+previous account `superseded` and closes those pauses.
 
 The owner can call `POST /api/v1/payout-accounts/{account}/dispute` while the
 replacement cools. The replacement becomes `suspended` and further disputes

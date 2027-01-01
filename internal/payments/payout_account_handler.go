@@ -7,6 +7,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 const (
@@ -60,7 +61,11 @@ type payoutAccountHandler struct {
 func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 	h := payoutAccountHandler{svc: svc}
 	mux := httproute.NewMux()
-	mux.Handle(PayoutAccountsPath, h.handleCreate, httproute.POST(payoutAccountCreateAccess))
+	var create http.Handler = http.HandlerFunc(h.handleCreate)
+	if svc != nil && svc.store != nil {
+		create = idempotency.New(svc.store).Handler(create)
+	}
+	mux.Handle(PayoutAccountsPath, create.ServeHTTP, httproute.POST(payoutAccountCreateAccess))
 	mux.Handle(PayoutAccountPath, h.handleGet, httproute.GET(payoutAccountReadAccess))
 	verifyAccess := payoutAccountVerifyAccess
 	if svc != nil && svc.pack != nil {

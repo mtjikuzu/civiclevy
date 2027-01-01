@@ -57,7 +57,9 @@ func (s *PayoutAccountService) activateReplacement(ctx context.Context, tx pgx.T
 		"payout_account_superseded", []string{payoutAccountStateField}); err != nil {
 		return "", err
 	}
-	_, err = s.changePayoutState(ctx, tx, next, cmd, payoutTransition{state: PayoutAccountStateVerified},
-		"payout_account_activated", []string{payoutAccountStateField, coolingField, "replaces"})
-	return next.Reference, err
+	if _, err = s.changePayoutState(ctx, tx, next, cmd, payoutTransition{state: PayoutAccountStateVerified},
+		"payout_account_activated", []string{payoutAccountStateField, coolingField, "replaces"}); err != nil {
+		return "", err
+	}
+	return next.Reference, s.closeCoolingPauses(ctx, tx, next.Reference, run, cmd.at)
 }

@@ -313,8 +313,8 @@ func TestPayoutBatchFileGuardRefusesDirectUpdate(t *testing.T) {
 	}
 }
 
-func TestPayoutBatchRefusesCoolingOffAccountWithoutCreatingBatch(t *testing.T) {
-	t.Parallel()
+func coolingBatchEnv(t *testing.T) (*PayoutAccountService, PayoutAccount, payoutBatchTestEnv) {
+	t.Helper()
 	svc, _, next := replacementAccounts(t)
 	env := payoutBatchTestEnv{
 		store: svc.store, pack: svc.pack, clock: svc.clock,
@@ -326,12 +326,96 @@ func TestPayoutBatchRefusesCoolingOffAccountWithoutCreatingBatch(t *testing.T) {
 		Reference: payoutBatchTestClaimOne, Taxpayer: next.TaxpayerReference,
 		Payout: next.Reference, AmountMinor: 2000000, ResidualMinor: 1250000,
 	})
-	_, err := env.svc.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), "req-cooling",
+	return svc, next, env
+}
+
+func refuseCoolingBatch(t *testing.T, env payoutBatchTestEnv, key string) {
+	t.Helper()
+	_, err := env.svc.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), key,
 		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
 	if conflictReason(err) != domain.ReasonPayoutAccountCoolingOff {
 		t.Fatalf("cooling conflict = %v", err)
 	}
 	assertPayoutBatchRows(t, env.store, 0, 0)
+}
+
+func TestPayoutBatchRefusesCoolingOffAccountWithoutCreatingBatch(t *testing.T) {
+	t.Parallel()
+	_, _, env := coolingBatchEnv(t)
+	refuseCoolingBatch(t, env, "req-cooling")
+	refuseCoolingBatch(t, env, "req-cooling-again")
+	pauses, err := loadRefundClockPauses(t.Context(), env.store, payoutBatchTestClaimOne)
+	if err != nil || len(pauses) != 1 || pauses[0].Reason != payoutCoolingPauseReason ||
+		pauses[0].ClosedAt != nil {
+		t.Fatalf("cooling pauses = %+v, %v; want one open %s pause", pauses, err, payoutCoolingPauseReason)
+	}
+}
+
+func TestCoolingActivationClosesClaimPauseAndBatchIsAccepted(t *testing.T) {
+	t.Parallel()
+	svc, next, env := coolingBatchEnv(t)
+	refuseCoolingBatch(t, env, "req-cooling")
+	runCoolingJob(t, svc, 12)
+	pauses, err := loadRefundClockPauses(t.Context(), env.store, payoutBatchTestClaimOne)
+	if err != nil || len(pauses) != 1 || pauses[0].ClosedAt == nil ||
+		pauses[0].ClosedAt.Before(pauses[0].OpenedAt) {
+		t.Fatalf("pauses after activation = %+v, %v; want one closed pause", pauses, err)
+	}
+	var closed int
+	if err := env.store.QueryRow(t.Context(), `SELECT count(*) FROM core.history_record
+		WHERE target=$1 AND action=$2`, payoutBatchTestClaimOne,
+		refundClockPauseClosedAction).Scan(&closed); err != nil || closed != 1 {
+		t.Fatalf("closed pause history rows = %d, %v; want 1", closed, err)
+	}
+	runCoolingJob(t, svc, 12)
+	batch, err := env.svc.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), "req-active",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if err != nil {
+		t.Fatalf("prepare after activation: %v", err)
+	}
+	assertPreparedPayoutBatch(t, env, batch, payoutBatchTestClaimOne, next.Reference)
+}
+
+func TestCoolingRefusalReportsLookupFailure(t *testing.T) {
+	t.Parallel()
+	_, _, env := coolingBatchEnv(t)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	cause := domain.NewConflict(domain.ReasonPayoutAccountCoolingOff, "/claims", "cooling")
+	err := env.svc.pauseOnCoolingRefusal(cancelled, []string{payoutBatchTestClaimOne}, cause)
+	if err == nil || conflictReason(err) == domain.ReasonPayoutAccountCoolingOff {
+		t.Fatalf("lookup with a cancelled context = %v, want the lookup failure", err)
+	}
+	other := domain.NewConflict(domain.ReasonPayoutAccountUnverified, "/claims", "unverified")
+	if got := env.svc.pauseOnCoolingRefusal(cancelled, []string{payoutBatchTestClaimOne}, other); !errors.Is(got, other) {
+		t.Fatalf("other refusal = %v, want it returned unchanged", got)
+	}
+}
+
+func TestCoolingPauseCloseReportsFailure(t *testing.T) {
+	t.Parallel()
+	svc, next, _ := coolingBatchEnv(t)
+	err := svc.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		return svc.closeCoolingPauses(cancelled, tx, next.Reference, JobRun{ID: 1}, svc.clock.Now())
+	})
+	if err == nil {
+		t.Fatal("closing cooling pauses with a cancelled context returned nil")
+	}
+}
+
+func TestCoolingRefusalReportsPauseFailure(t *testing.T) {
+	t.Parallel()
+	_, _, env := coolingBatchEnv(t)
+	pack := *env.pack
+	pack.Payments.Refunds.PauseReasons = []string{"information_request"}
+	env.svc.pack = &pack
+	_, err := env.svc.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), "req-no-reason",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if err == nil || conflictReason(err) == domain.ReasonPayoutAccountCoolingOff {
+		t.Fatalf("prepare without a configured pause reason = %v, want the pause failure", err)
+	}
 }
 
 func TestPayoutBatchRefusesUnverifiedAccountWithoutCreatingBatch(t *testing.T) {
