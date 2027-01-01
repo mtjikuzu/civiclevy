@@ -1,13 +1,8 @@
 package e2e
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -188,29 +183,7 @@ func (j *jp23Journey) signed(body map[string]any) jp23Callback {
 
 func (j *jp23Journey) post(cb jp23Callback) httpResult {
 	j.t.Helper()
-	raw := journeyBody(j.t, jp23StepCallback, cb.Body)
-	timestamp := strconv.FormatInt(cb.SignedAt.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(cb.Secret))
-	mac.Write([]byte(timestamp + "." + raw))
-	path := strings.Replace(paymentsmodule.ProviderCallbacksPath, "{provider}", cb.Provider, 1)
-	req, err := http.NewRequestWithContext(j.t.Context(), http.MethodPost, j.a.baseURL+path,
-		strings.NewReader(raw))
-	if err != nil {
-		j.t.Fatalf("build mobile money callback: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(paymentsmodule.CallbackTimestampHeader, timestamp)
-	req.Header.Set(paymentsmodule.CallbackSignatureHeader, hex.EncodeToString(mac.Sum(nil)))
-	resp, err := j.a.client.Do(req)
-	if err != nil {
-		j.t.Fatalf("post mobile money callback: %v", err)
-	}
-	data, readErr := io.ReadAll(resp.Body)
-	closeErr := resp.Body.Close()
-	if readErr != nil || closeErr != nil {
-		j.t.Fatalf("read mobile money callback answer: %v / %v", readErr, closeErr)
-	}
-	return httpResult{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: data}
+	return postProviderCallback(j.t, j.a, providerCallback(cb))
 }
 
 // accept sends a callback and requires the provider's receipt for it.
