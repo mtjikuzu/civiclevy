@@ -3,11 +3,15 @@
 build:
 	go build -o civiclevy ./cmd/civiclevy
 
+# A test may open several module, worker and reporting pools. Bound both
+# layers of Go concurrency on a stock 100-connection PostgreSQL server.
+TEST_PARALLELISM = -p 1 -parallel 2
+
 test:
-	go test ./...
+	go test $(TEST_PARALLELISM) ./...
 
 cover:
-	go test -coverprofile=coverage.out ./...
+	go test $(TEST_PARALLELISM) -coverprofile=coverage.out ./...
 
 lint:
 	golangci-lint run

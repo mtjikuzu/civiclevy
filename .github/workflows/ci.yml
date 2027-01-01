@@ -208,7 +208,8 @@ jobs:
       - name: go test
         shell: bash # pipefail keeps a failing test run red through tee
         run: |
-          go test -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic ./... |
+          # Bound package fan-out as well as tests per package on the 500-connection server.
+          go test -vet=off -p=4 -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic ./... |
             tee "$RUNNER_TEMP/go-test.log"
 
       - name: Verify coverage

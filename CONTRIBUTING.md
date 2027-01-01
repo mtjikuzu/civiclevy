@@ -19,11 +19,11 @@ You need:
 - For the registration browser journeys, install Chrome and `chrome-devtools-axi@0.1.39` on PATH. CI installs the driver and pins its Chrome DevTools MCP companion. Run `go test -count=1 ./test/e2e -run TestRegistrationKeyboard` with the test database configured.
 - [golangci-lint](https://golangci-lint.run/) v2
 
-A disposable database with Docker. The raised connection limit matters because Go runs test packages in parallel and each opens its own connections:
+Start a disposable database with Docker. The local test targets use the default 100 connections.
 
 ```sh
 docker run -d --rm --name civiclevy-pg -e POSTGRES_HOST_AUTH_METHOD=trust \
-  -p 5432:5432 postgres:18 -c max_connections=500
+  -p 5432:5432 postgres:18
 ```
 
 Build and run the service (see the [README](README.md#quick-start) for the full quick start):
@@ -34,14 +34,14 @@ make build
 
 ## Running the tests
 
-Both `make test` and `go test ./...` run the full suite. Set `CIVICLEVY_TEST_DATABASE_URL` to a PostgreSQL server where tests may create and drop disposable databases named `civiclevy_test_*`.
+Use `make test` for the full suite. Both test targets limit Go to one package at a time with two parallel tests. Each test can run several module and worker pools, and packages retain reset connections between tests. Unbounded `go test ./...` scales both levels with CPU count and can exhaust PostgreSQL on larger machines. CI uses four packages and eight parallel tests on its dedicated 500-connection server. Set `CIVICLEVY_TEST_DATABASE_URL` to a PostgreSQL server where tests may create and drop disposable databases named `civiclevy_test_*`.
 
 Without that URL, store-level database tests skip by default. CI sets `CIVICLEVY_REQUIRE_DB=1` to make them fail instead. The `test/e2e` journeys deliberately fail without the URL regardless of that setting.
 
 ```sh
 export CIVICLEVY_TEST_DATABASE_URL="postgres://postgres@localhost:5432/postgres?sslmode=disable"
 export CIVICLEVY_REQUIRE_DB=1
-go test -count=1 ./...
+go test -p 1 -parallel 2 -count=1 ./...
 ```
 
 For a local server reached over a Unix socket, use a URL such as `postgres:///postgres?host=/var/run/postgresql`.
@@ -78,7 +78,7 @@ gofmt -l .          # must print nothing
 go vet ./...
 golangci-lint run   # also enforces package boundaries (depguard)
 go build ./...
-go test -count=1 ./...
+go test -p 1 -parallel 2 -count=1 ./...
 ```
 
 Write the failing test first, then the code. Migrations in `internal/store/migrations` are append-only: never edit one after it has merged. Do not hand-edit generated files or `go.sum`.

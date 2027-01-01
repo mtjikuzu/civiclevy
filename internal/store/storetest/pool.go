@@ -248,13 +248,14 @@ func acquireSlotRecord(t *testing.T, scope templateScope, variant string, opts [
 	if err != nil {
 		return nil, err
 	}
+	t.Cleanup(func() {
+		if err := pool.release(s); err != nil {
+			t.Errorf("release pooled test database: %v", err)
+		}
+	})
 	if err := reuseSlot(ctx, pool, s, opts); err != nil {
-		pool.release(s)
 		return nil, err
 	}
-	t.Cleanup(func() {
-		pool.release(s)
-	})
 	return s, nil
 }
 
@@ -333,10 +334,20 @@ func (p *slotPool) get(ctx context.Context) (*slot, error) {
 	return p.create(ctx, id)
 }
 
-func (p *slotPool) release(s *slot) {
+// Nested subtests and tests with multiple fixtures can lease many more
+// databases than -parallel. Each idle slot retains a reset session and
+// possibly an entire service pool. Do not retain the peak until process exit.
+const maxIdleSlots = 4
+
+func (p *slotPool) release(s *slot) error {
 	p.mu.Lock()
-	p.free = append(p.free, s)
+	if len(p.free) < maxIdleSlots {
+		p.free = append(p.free, s)
+		p.mu.Unlock()
+		return nil
+	}
 	p.mu.Unlock()
+	return p.destroySlot(context.Background(), s)
 }
 
 func (p *slotPool) create(ctx context.Context, id int) (*slot, error) {
