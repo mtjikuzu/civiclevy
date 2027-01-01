@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -59,6 +61,21 @@ func lockSenderFamily(ctx context.Context, tx pgx.Tx, family string,
 		return senderFamilyRecord{}, false, err
 	}
 	return record, true, nil
+}
+
+// Start from the outbox because the dispatcher creates delivery rows lazily.
+func unacknowledgedProblemReport(ctx context.Context, tx pgx.Tx) (string, error) {
+	var subject string
+	err := tx.QueryRow(ctx, `SELECT o.subject FROM payments.outbox o
+		WHERE o.source = $1 AND starts_with(o.event_id, $2) AND o.event_type = $3
+		  AND NOT EXISTS (SELECT FROM payments.event_delivery d
+		    WHERE d.event_id = o.event_id AND d.destination = 'accounting' AND d.state = $4)
+		ORDER BY o.id LIMIT 1`, Source, paymentcontract.SimulatedSenderPrefix+"-",
+		paymentcontract.TypePrefix+paymentcontract.ActionPaymentProblemReported, delivery.StateAcknowledged).Scan(&subject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return subject, err
 }
 
 func updateSenderFamily(ctx context.Context, tx pgx.Tx, record senderFamilyRecord) error {

@@ -15,6 +15,7 @@ type accountReader struct {
 	pack   *countrypack.Pack
 	clock  clock.Clock
 	lookup ScopeLookup
+	office OfficeLookup
 }
 
 type accountSummary struct {
@@ -123,7 +124,7 @@ func (s accountReader) scope(ctx context.Context, tx pgx.Tx, r AccountRead, offi
 		}
 		return r.checkScope(false, s.pack, s.clock), nil
 	}
-	denied, err := r.checkOffice(ctx, tx)
+	denied, err := r.checkOffice(ctx, tx, s.office)
 	if err != nil || denied != nil {
 		return denied, err
 	}

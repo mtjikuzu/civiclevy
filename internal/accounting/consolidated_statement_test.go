@@ -73,7 +73,7 @@ func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
 	t.Parallel()
 	f, second := consolidatedStatementFixture(t)
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice)
 	base := "?from=2026-01-01&to=2026-12-31"
 	recorded := "&recorded_before=2026-06-30T00:00:00Z"
 	assertConsolidatedFull(t, h, actor, f, second, base, recorded)
@@ -209,7 +209,7 @@ func TestConsolidatedStatementScopeAuditAndClosingFacts(t *testing.T) {
 	}
 
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice)
 	query := "?from=2026-01-01&to=2026-12-31"
 	var got ConsolidatedStatement
 	getLedgerResource(t, h, actor, consolidatedURL+query, http.StatusOK, &got)
@@ -228,10 +228,10 @@ func TestConsolidatedStatementScopeAuditAndClosingFacts(t *testing.T) {
 	getLedgerResource(t, h, auth.Principal{ID: "maker", Roles: []auth.Role{auth.RoleMaker}},
 		consolidatedURL+query, http.StatusForbidden, nil)
 	getLedgerResource(t, h, actor, "/api/v1/taxpayers/unknown/account-statement"+query, http.StatusNotFound, nil)
-	getLedgerResource(t, NewAccountHandler(nil, f.pack, f.clock, nil), actor, consolidatedURL+query, http.StatusServiceUnavailable, nil)
-	getLedgerResource(t, NewAccountHandler(f.store, f.pack, f.clock, nil), actor, consolidatedURL+query, http.StatusServiceUnavailable, nil)
+	getLedgerResource(t, NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice), actor, consolidatedURL+query, http.StatusServiceUnavailable, nil)
+	getLedgerResource(t, NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice), actor, consolidatedURL+query, http.StatusServiceUnavailable, nil)
 	rec := httptest.NewRecorder()
-	NewAccountHandler(nil, f.pack, f.clock, nil).ServeHTTP(rec,
+	NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice).ServeHTTP(rec,
 		httptest.NewRequestWithContext(ctx, http.MethodPost, consolidatedURL+query, nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
 		t.Fatalf("consolidated POST = %d", rec.Code)

@@ -76,7 +76,7 @@ func (s ledgerReader) journal(ctx context.Context, tx pgx.Tx, r ledgerRequest) (
 	// successful account read, including a nil assessment with no lines.
 	for _, a := range accounts {
 		a.Actor = r.actor
-		denied, err := a.checkOffice(ctx, tx)
+		denied, err := a.checkOffice(ctx, tx, s.office)
 		if err != nil {
 			return j, err
 		}

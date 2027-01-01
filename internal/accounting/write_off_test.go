@@ -65,7 +65,7 @@ func writeOffOwner() auth.Principal {
 
 func writeOffStatements(t *testing.T, p postingFixture) (ConsolidatedBalance, AccountStatement, ConsolidatedStatement) {
 	t.Helper()
-	h := NewAccountHandler(p.store, p.pack, p.clock, statementLookup())
+	h := NewAccountHandler(p.store, p.pack, p.clock, statementLookup(), projectedOffice)
 	owner := writeOffOwner()
 	var balance ConsolidatedBalance
 	getLedgerResource(t, h, owner, balanceURL, http.StatusOK, &balance)

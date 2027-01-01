@@ -254,7 +254,7 @@ func TestJournalLockShownOnAccountReadAndConsolidatedBalance(t *testing.T) {
 	lookup := func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
 		return accountOwner, nil, nil
 	}
-	handler := NewAccountHandler(f.store, f.pack, f.clock, lookup)
+	handler := NewAccountHandler(f.store, f.pack, f.clock, lookup, projectedOffice)
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	var balance ConsolidatedBalance
 	getLedgerResource(t, handler, actor, balanceURL, http.StatusOK, &balance)

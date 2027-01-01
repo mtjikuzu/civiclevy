@@ -172,7 +172,7 @@ func TestLiabilityReadShowsComponentsMatchingLines(t *testing.T) {
 	f := newLiabilityReadFixture(t)
 	f.bill(t)
 	f.showOffice(t)
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	detailPath := liabilityURL + "LIAB-42"
 	var detail liabilityDetail
 	getLedgerResource(t, h, accountOfficer(), detailPath, http.StatusOK, &detail)
@@ -257,7 +257,7 @@ func TestLiabilityReadShowsDisputeHold(t *testing.T) {
 		stopsInterest: true, stopsPenalty: true, stopsCollection: false,
 		from: "2026-01-10T00:00:00Z", to: &liftedEnd, state: "lifted",
 	})
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	detailPath := liabilityURL + "LIAB-42"
 	var detail liabilityDetail
 	getLedgerResource(t, h, accountOfficer(), detailPath, http.StatusOK, &detail)
@@ -391,7 +391,7 @@ func TestLiabilityReadScopeAndAudit(t *testing.T) {
 	lookup := func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
 		return accountOwner, []AccountMandate{mandate}, scopeErr
 	}
-	h := NewAccountHandler(f.store, f.pack, f.clock, lookup)
+	h := NewAccountHandler(f.store, f.pack, f.clock, lookup, projectedOffice)
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	expectLiabilityReads(t, h, owner, paths, http.StatusOK)
 	other := owner
@@ -411,11 +411,11 @@ func TestLiabilityReadScopeAndAudit(t *testing.T) {
 	getLedgerResource(t, h, owner, accountURL+"unknown"+accountLiabilities, http.StatusNotFound, nil)
 	getLedgerResource(t, h, owner, liabilityURL+"LIAB-999", http.StatusNotFound, nil)
 	expectMethodNotAllowedReads(t, h, paths)
-	h = NewAccountHandler(nil, f.pack, f.clock, nil)
+	h = NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice)
 	expectLiabilityReads(t, h, owner, paths, http.StatusServiceUnavailable)
-	h = NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h = NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	expectLiabilityReads(t, h, owner, paths, http.StatusServiceUnavailable)
-	h = NewAccountHandler(f.store, f.pack, f.clock, lookup)
+	h = NewAccountHandler(f.store, f.pack, f.clock, lookup, projectedOffice)
 	f.pack.FractionalDigits = -1
 	expectLiabilityReads(t, h, officer, paths, http.StatusInternalServerError)
 	f.pack.FractionalDigits = 2

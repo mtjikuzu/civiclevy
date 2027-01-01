@@ -20,9 +20,31 @@ type statementResponse struct {
 	}
 }
 
+// The historical statement fixtures below use fixed account identities.
+// Officer access also needs the taxpayer's current Registry assignment.
+func seedStatementTaxpayer(t *testing.T, a *app) {
+	t.Helper()
+	if _, err := a.store.Exec(t.Context(), `WITH application AS (
+		INSERT INTO party_application (reference, kind, purpose, state, owner, source, maker, office,
+			pack_version, revision, created_at, updated_at, lineage)
+		VALUES ('app-statement','individual','full','draft','owner','self_service','owner','A',
+			'EXAMPLE-1',1,$1,$1,'app-statement') RETURNING reference
+	), registered AS (
+		INSERT INTO party (reference, application, kind, owner, office, pack_version, revision,
+			display_name, created_at, updated_at)
+		SELECT 'party-statement',reference,'individual','owner','A','EXAMPLE-1',1,'Statement Owner',$1,$1
+		FROM application RETURNING reference
+	)
+	INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
+	SELECT 'tp-1',reference,'000000991','2026-01-01','active',$1 FROM registered`, testInstant); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestJL23InterimStatementAsOf(t *testing.T) {
 	t.Parallel()
 	a := startApp(t, newTestDatabase(t, "jl23").url)
+	seedStatementTaxpayer(t, a)
 	if _, err := a.accountingStore.Exec(t.Context(),
 		`INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1);
 		 INSERT INTO accounting_period(period,fiscal_year) VALUES ('2026-06',2026)`); err != nil {
@@ -108,6 +130,7 @@ func TestJL44ConsolidatedStatement(t *testing.T) {
 
 func seedConsolidatedStatement(t *testing.T, a *app) (string, string) {
 	t.Helper()
+	seedStatementTaxpayer(t, a)
 	ctx := t.Context()
 	if _, err := a.accountingStore.Exec(ctx,
 		`INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1),

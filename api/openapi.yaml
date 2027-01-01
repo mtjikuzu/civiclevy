@@ -5041,7 +5041,7 @@ paths:
       operationId: get_api_v1_taxpayers_taxpayer_reference_account_balance
       tags: [Accounting]
       summary: Read a taxpayer's consolidated journal balance
-      description: Returns all accounts at one inclusive recording cutoff and its statutory day. Positive balances are debits. journal_lock_held shows whether the taxpayer holds an open journal lock and journal_lock_request names that open request. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
+      description: Returns all accounts at one inclusive recording cutoff and its statutory day. Officer access follows the current Registry office immediately upon transfer acceptance. Positive balances are debits. journal_lock_held shows whether the taxpayer holds an open journal lock and journal_lock_request names that open request. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
       x-access-policy:
         roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: owner_or_staff_scoped
@@ -5094,7 +5094,7 @@ paths:
       operationId: get_api_v1_refundable_balances
       tags: [Accounting]
       summary: Search accounts by refundable net credit
-      description: Returns every account of each taxpayer in the officer's assigned office whose refundable net credit (CE-05) is at least the minimum. Every account of a taxpayer must belong to that office. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
+      description: Returns every account of each taxpayer in the officer's assigned office whose refundable net credit (CE-05) is at least the minimum. Every account must match that office in both the local projection and Registry. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
       x-access-policy:
         roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: none
@@ -11251,7 +11251,7 @@ paths:
       operationId: post_api_v1_payment_sender_families_family_takeover
       tags: [Payments]
       summary: Switch a sender family to real
-      description: Switches a simulated family to real while the ledger holds no work in flight for that family. Open ledger work answers 409 work_in_flight listing the references, an unbackfilled clearing family answers 409 backfill_incomplete, and an already real family answers 409 family_already_real. Active plan markers do not refuse the plan family and open refund work does not refuse the refund family; adoption carries each reference into Payments.
+      description: Switches a simulated family to real. Clearing takeover returns 409 work_in_flight for simulated problem reports awaiting Accounting acknowledgement or open payment problems. An unbackfilled clearing family returns 409 backfill_incomplete and an already real family returns 409 family_already_real. Active plans and open refunds can be adopted after takeover.
       parameters:
         - { name: family, in: path, required: true, schema: { type: string, enum: [clearing, refund, plan, tourist_refund] }, example: refund }
         - $ref: '#/components/parameters/IdempotencyKey'

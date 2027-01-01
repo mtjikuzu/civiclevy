@@ -48,7 +48,7 @@ func TestAccountReadScope(t *testing.T) {
 	check := func(id string, want error, reason domain.Code) {
 		t.Helper()
 		read.RequestID = id
-		err := read.Authorize(ctx, st, p, c)
+		err := read.Authorize(ctx, st, p, c, projectedOffice)
 		if !errors.Is(err, want) {
 			t.Fatalf("%s: got %v, want %v", id, err, want)
 		}
@@ -98,7 +98,7 @@ func TestAccountReadScope(t *testing.T) {
 	check("officer", nil, "")
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := read.Authorize(cancelled, st, p, c); !errors.Is(err, context.Canceled) {
+	if err := read.Authorize(cancelled, st, p, c, projectedOffice); !errors.Is(err, context.Canceled) {
 		t.Fatalf("officer read without a committed audit = %v, want cancellation", err)
 	}
 	delete(p.Permissions, readAccount)
@@ -112,7 +112,7 @@ func checkMissingOffice(t *testing.T, read AccountRead, st *Store, p *countrypac
 	read.RequestID = "unknown"
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
-	api.WriteErrorProblem(rec, req, read.Authorize(ctx, st, p, c))
+	api.WriteErrorProblem(rec, req, read.Authorize(ctx, st, p, c, projectedOffice))
 	var body api.Problem
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusForbidden ||
 		len(body.Errors) != 1 || body.Errors[0].Reason != "office_scope_unknown" {

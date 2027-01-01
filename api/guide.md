@@ -1473,8 +1473,10 @@ reads the taxpayer's accounts from the journal. Omit `recorded_at` for the
 current instant. Each account uses the same inclusive recording cutoff and
 its pack-local effective day. Access is checked today for every account.
 The owner, an agent with a covering `read_account` mandate or an officer
-with permission in the relevant office can read the total. Officer reads
-are audited.
+with permission in the relevant office can read the total. Accounting checks
+the current Registry office even for a historical balance. Once the receiving
+office accepts a transfer, it can read the balance immediately and the former
+office loses access. Officer reads and refusals are audited.
 
 The signed `balance` is debits less credits. An unassigned credit can reduce
 that balance to zero while `collectable_arrears` still includes an unpaid
@@ -1496,7 +1498,8 @@ non-negative decimal at the pack scale; a missing, malformed, negative or
 over-scale value returns 422 with `range_invalid` at `/minimum`. Each returned
 account belongs to a taxpayer whose refundable net credit is at least the
 minimum, and every account of that taxpayer must belong to the officer's
-assigned office.
+assigned office. Search results must match both the projected and current
+Registry office, so a transferred taxpayer can be absent until delivery.
 
 An empty account returns zero at revision 0. An unfinished import or queued
 recalculation returns 503 with `balance_incomplete`. Unreadable evidence
@@ -3116,9 +3119,12 @@ the family row while it appends a message. A message of a `real` family
 answers `403` with `family_switched` and nothing is appended.
 
 `POST /api/v1/payment-sender-families/{family}/takeover` switches a family
-from `simulated` to `real`. It answers `409` with `work_in_flight` and lists
-the ledger references when Accounting still holds open work for that family,
-and `409` with `family_already_real` when the family is already real. Taking
+from `simulated` to `real`. Clearing takeover answers `409` with `work_in_flight`
+if Accounting has yet to acknowledge a simulated payment problem report,
+including a queued report or a pending retry. After acknowledgement, open
+payment problems still block clearing takeover with `work_in_flight` and
+the ledger references.
+An already real family returns `409` with `family_already_real`. Taking
 over the `clearing` family also requires one finished `liability_backfill` run;
 until then it answers `409` with `backfill_incomplete`. Active plan markers do
 not refuse the `plan` family, and open refund work does not refuse the `refund`

@@ -328,8 +328,10 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		regOpts...)
 	requests.SetExtensionAuthority(regSvc)
 	regHandler := registration.NewHandler(regSvc)
-	accounts := accounting.NewAccountHandler(config.accountingStore, pack, c, AccountScope(regSvc.AccountScopeForService))
-	statementIssues := accounting.NewStatementIssueHandler(config.accountingStore, pack, c, AccountScope(regSvc.AccountScopeForService), signer)
+	accountScope := AccountScope(regSvc.AccountScopeForService)
+	accountOffice := AccountOffice(regSvc, logger)
+	accounts := accounting.NewAccountHandler(config.accountingStore, pack, c, accountScope, accountOffice)
+	statementIssues := accounting.NewStatementIssueHandler(config.accountingStore, pack, c, accountScope, accountOffice, signer)
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	taskSvc := BuildClearance(st, pack, c, logger)
 	opts = append(opts,

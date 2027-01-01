@@ -137,7 +137,7 @@ func (s accountReader) authorize(ctx context.Context, tx pgx.Tx, r AccountRead, 
 			return denied, nil
 		}
 		if officer {
-			if denied, err := r.checkOffice(ctx, tx); denied != nil || err != nil {
+			if denied, err := r.checkOffice(ctx, tx, s.office); denied != nil || err != nil {
 				return denied, err
 			}
 		}

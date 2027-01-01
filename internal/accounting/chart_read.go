@@ -72,6 +72,7 @@ func chartTree(accounts []ledgerAccount, code string) (*chartNode, error) {
 }
 
 type ledgerReader struct {
+	office OfficeLookup
 	kind   string
 	store  *Store
 	pack   *countrypack.Pack

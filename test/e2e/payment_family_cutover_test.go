@@ -319,22 +319,75 @@ func paymentFamilyCloseProblem(t *testing.T, a *app, reference string) {
 	journeyStatus(t, "close problem payment", resp, http.StatusOK)
 }
 
-func TestPaymentFamilyTakeoverWithPriorLiabilityAndOpenProblem(t *testing.T) {
-	t.Parallel()
-	a := startPaymentsApp(t, "paymentfamilytakeover", nil)
-	party := a1sRegisterIndividual(t, a)
-	paymentFamilyDrain(t, a)
-	paymentFamilyPostAssessment(t, a, party, "vat_family_takeover", "1120.00")
+func paymentFamilyProblemPayment(t *testing.T, a *app, party *a1sParty) {
+	t.Helper()
 	sendPaymentsMessage(t, a, "family-problem-payment", paymentMessage(paymentFamilyPaymentAction, map[string]any{
 		"payment_reference": "PF-PROB-PAY", "amount": "120.00", "currency": a.pack.Currency,
 		"value_date": paymentFamilyValueDay(a), "channel": "bank_transfer",
 		"bank_account": paymentFamilyCollections, "payer_text": "Problem payer",
 		"target": map[string]any{"registration_reference": party.vat.reference, "tax_type": a1sVAT},
 	}))
-	paymentFamilyDrain(t, a)
-	sendPaymentsMessage(t, a, "family-open-problem", paymentMessage(paymentFamilyProblemReport, map[string]any{
+}
+
+func paymentFamilyReport() map[string]any {
+	return paymentMessage(paymentFamilyProblemReport, map[string]any{
 		"payment_reference": "PF-PROB-PAY", "class": "unclaimed", "source_party": "authority",
-	}))
+	})
+}
+
+func TestPaymentFamilyProblemDeliveryBeforeTakeover(t *testing.T) {
+	t.Parallel()
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
+			t.Parallel()
+			a := startPaymentsApp(t, "paymentfamilydelivery", nil)
+			party := a1sRegisterIndividual(t, a)
+			paymentFamilyDrain(t, a)
+			paymentFamilyPostAssessment(t, a, party, "vat_family_takeover", "1120.00")
+			paymentFamilyBackfill(t, a)
+			if !retry {
+				paymentFamilyProblemPayment(t, a, party)
+			}
+			paymentFamilyDrain(t, a)
+			sendPaymentsMessage(t, a, "queued-report", paymentFamilyReport())
+			var deadline time.Time
+			if retry {
+				// Evidence reached Accounting ahead of the payment it identifies.
+				_, deadline = a.expectAccountingFailure(t, a.runDispatchPass(t), domain.ErrNotFound)
+				paymentFamilyProblemPayment(t, a, party)
+				paymentFamilyDrain(t, a)
+			}
+			paymentFamilyAssertConflict(t, a, paymentFamilyWorkInFlight, "PF-PROB-PAY")
+			if retry {
+				a.clock.Set(deadline)
+			}
+			paymentFamilyDrain(t, a)
+			problem := paymentFamilyOpenProblem(t, a)
+			paymentFamilyAssertConflict(t, a, paymentFamilyWorkInFlight, problem)
+			paymentFamilyCloseProblem(t, a, problem)
+			paymentFamilyDrain(t, a)
+			paymentFamilyTakeover(t, a)
+
+			body := journeyBody(t, "late report", paymentFamilyReport())
+			resp := journeyCall(t, a, "late report", http.MethodPost,
+				"/api/v1/simulated-payments/messages", testTokenService, body)
+			p := journeyProblemResponse(t, "late report", resp, http.StatusForbidden)
+			if len(p.Errors) != 1 || p.Errors[0].Reason != paymentFamilySwitched {
+				t.Fatalf("late report = %+v", p.Errors)
+			}
+		})
+	}
+}
+
+func TestPaymentFamilyTakeoverWithPriorLiabilityAndOpenProblem(t *testing.T) {
+	t.Parallel()
+	a := startPaymentsApp(t, "paymentfamilytakeover", nil)
+	party := a1sRegisterIndividual(t, a)
+	paymentFamilyDrain(t, a)
+	paymentFamilyPostAssessment(t, a, party, "vat_family_takeover", "1120.00")
+	paymentFamilyProblemPayment(t, a, party)
+	paymentFamilyDrain(t, a)
+	sendPaymentsMessage(t, a, "family-open-problem", paymentFamilyReport())
 	paymentFamilyDrain(t, a)
 	problemRef := paymentFamilyOpenProblem(t, a)
 	paymentFamilyAssertConflict(t, a, paymentFamilyWorkInFlight, problemRef)

@@ -119,7 +119,7 @@ func TestProjectionReconciliationRecordsAlteredLiabilityAndMarksBalanceIncomplet
 	if _, err := f.store.Exec(ctx, `INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1)`); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	handler := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	var problem struct {
 		Errors []struct {
 			Reason string `json:"reason"`
