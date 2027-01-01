@@ -19,7 +19,7 @@ var agencyClaimCreateAccess = httproute.Access{
 var agencyClaimReadAccess = httproute.Access{
 	Roles:     []string{RolePaymentsOfficer, RoleRefundOfficer, RoleRefundApprover},
 	Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
-	Description: "Payments officers read one agency claim. Other authenticated callers receive 403 role_missing.",
+	Description: "Payments officers, refund officers and refund approvers read one agency claim. Other authenticated callers, including the taxpayer, receive 404.",
 }
 
 var agencyClaimDecisionAccess = httproute.Access{
@@ -86,7 +86,8 @@ func (h agencyClaimHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !canReadAgencyClaim(actor) {
-		writeAgencyClaimForbidden(w, r)
+		// Staff-only data: hide that the claim exists.
+		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 		return
 	}
 	claim, err := h.svc.Get(r.Context(), actor, api.RequestID(r.Context()),

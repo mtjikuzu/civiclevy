@@ -112,8 +112,7 @@ func (s *AgencyClaimService) Get(ctx context.Context, actor auth.Principal,
 		return AgencyClaim{}, err
 	}
 	if !canReadAgencyClaim(actor) {
-		return AgencyClaim{}, domain.NewForbidden(domain.ReasonRoleMissing, agencyClaimRolesPointer,
-			agencyClaimRoleDetail)
+		return AgencyClaim{}, domain.ErrNotFound
 	}
 	reference = strings.TrimSpace(reference)
 	if reference == "" {

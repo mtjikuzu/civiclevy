@@ -1846,9 +1846,9 @@ list answers `422` with `agency_unknown` at `/agency`; a blank basis answers
 with the same `Idempotency-Key` returns the stored claim and records nothing
 new.
 
-`GET /api/v1/agency-claims/{agency_claim}` returns one claim. Only Payments
-officers may read claims; other authenticated callers receive `403` with
-`role_missing`.
+`GET /api/v1/agency-claims/{agency_claim}` returns one claim. Payments
+officers, refund officers and refund approvers may read claims; other
+authenticated callers, including the taxpayer, receive `404`.
 
 `POST /api/v1/agency-claims/{agency_claim}/decision` records a decision by a
 different officer. `approve` moves a proposed claim to `active` and `reject`

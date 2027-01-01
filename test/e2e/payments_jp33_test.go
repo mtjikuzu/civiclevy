@@ -240,7 +240,7 @@ func (j *jp33Journey) stepRecordAndApproveAgencyClaim() {
 	}
 	owner := journeyCall(t, j.a, "owner reads agency claim", http.MethodGet,
 		paymentsmodule.AgencyClaimsPath+"/"+claim.Reference, j.t1.party.owner, "")
-	t.Logf("TEMP owner read status = %d", owner.Status)
+	journeyProblemResponse(t, "owner reads agency claim", owner, http.StatusNotFound)
 }
 
 func (j *jp33Journey) agencyClaimRefusals() {

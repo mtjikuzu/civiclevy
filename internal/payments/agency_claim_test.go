@@ -127,6 +127,7 @@ func agencyClaimRows(t *testing.T, st *Store) int {
 
 type agencyClaimFixture struct {
 	h         http.Handler
+	svc       *AgencyClaimService
 	st        *Store
 	first     auth.Principal
 	second    auth.Principal
@@ -138,7 +139,7 @@ func newAgencyClaimFixture(t *testing.T) agencyClaimFixture {
 	t.Helper()
 	svc, st := agencyTestService(t, true)
 	return agencyClaimFixture{
-		h: NewAgencyClaimHandler(svc), st: st,
+		h: NewAgencyClaimHandler(svc), svc: svc, st: st,
 		first:     agencyTestPrincipal("officer-1", auth.Role(RoleRefundOfficer)),
 		second:    agencyTestPrincipal("officer-2", auth.Role(RoleRefundOfficer)),
 		third:     agencyTestPrincipal("officer-3", auth.Role(RoleRefundApprover)),
@@ -181,7 +182,10 @@ func TestAgencyClaimRecordAndRead(t *testing.T) {
 		t.Fatalf("officer read = %+v", got)
 	}
 	denied := agencyRequest(t, f.h, http.MethodGet, AgencyClaimsPath+"/"+created.Reference, "", f.applicant)
-	assertAgencyProblem(t, denied, http.StatusForbidden, string(domain.ReasonRoleMissing), "/roles")
+	assertAgencyProblem(t, denied, http.StatusNotFound, "", "")
+	if _, err := f.svc.Get(t.Context(), f.applicant, "req", created.Reference); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("applicant service read = %v, want not found", err)
+	}
 }
 
 func keyedAgencyRequest(t *testing.T, h http.Handler, body, key string,
