@@ -198,3 +198,22 @@ func TestPaymentsFilingFactsDefaultsToTheRealAdapter(t *testing.T) {
 		t.Fatalf("default Payments filing facts = %T, want *FilingFacts", facts)
 	}
 }
+
+func TestPaymentsFilingFactsUsesTheSuppliedPort(t *testing.T) {
+	t.Parallel()
+	supplied := &FilingFacts{}
+	if got := (buildOptions{filingFacts: supplied}).paymentsFilingFacts(); got != payments.FilingFacts(supplied) {
+		t.Fatalf("Payments filing facts = %#v, want the supplied port", got)
+	}
+}
+
+func TestRequireTestBinaryPanicsOutsideTests(t *testing.T) {
+	t.Parallel()
+	requireTestBinary(true, "doubles")
+	defer func() {
+		if recover() == nil {
+			t.Fatal("requireTestBinary(false) did not panic")
+		}
+	}()
+	requireTestBinary(false, "doubles")
+}

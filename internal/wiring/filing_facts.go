@@ -32,10 +32,15 @@ func NewFilingFacts(st *store.Store) *FilingFacts {
 // test can control when filing facts are available. Production builds use the
 // real adapter.
 func WithFilingFactsForTest(facts payments.FilingFacts) BuildOption {
-	if !testing.Testing() {
-		panic("filing facts doubles require a test binary")
-	}
+	requireTestBinary(testing.Testing(), "filing facts doubles")
 	return func(o *buildOptions) { o.filingFacts = facts }
+}
+
+// requireTestBinary panics when a test-only seam is used outside a test binary.
+func requireTestBinary(inTest bool, what string) {
+	if !inTest {
+		panic(what + " require a test binary")
+	}
 }
 
 func (o buildOptions) paymentsFilingFacts() payments.FilingFacts {
