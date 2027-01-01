@@ -25,3 +25,18 @@ func TestAccountScopeUsesCurrentRepresentativeRole(t *testing.T) {
 	e8fChange(t, scene.s, scene.rep.Taxpayer.TIN, scene.agent, RepresentativeStateSuspended, "under review")
 	check(m.Client, f4aRepresentativePrincipal, 0)
 }
+
+func TestAccountOfficeUsesCurrentAssignment(t *testing.T) {
+	t.Parallel()
+	scene := e8fNewScene(t, 1)
+	if office, err := (&Service{}).AccountOfficeForService(t.Context(), "unknown"); err == nil || office != "" {
+		t.Fatalf("unavailable Registry office = %q, %v", office, err)
+	}
+	lookup := scene.s.svc.AccountOfficeForService
+	if office, err := lookup(t.Context(), scene.mandates[0].Client); err != nil || office != "A" {
+		t.Fatalf("client office = %q, %v", office, err)
+	}
+	if office, err := lookup(t.Context(), "unknown"); err != nil || office != "" {
+		t.Fatalf("unknown client office = %q, %v", office, err)
+	}
+}

@@ -48,7 +48,7 @@ func hasAccountRole(actor auth.Principal, roles []string) bool {
 
 // Authorize checks current scope before releasing the account. Officer reads
 // and refusals must commit their audit and history records before returning.
-func (r AccountRead) Authorize(ctx context.Context, st *Store, pack *countrypack.Pack, c clock.Clock) error {
+func (r AccountRead) Authorize(ctx context.Context, st *Store, pack *countrypack.Pack, c clock.Clock, office OfficeLookup) error {
 	officer := hasAccountRole(r.Actor, pack.Permissions[readAccount])
 	denied := r.checkScope(officer, pack, c)
 	if !officer && denied == nil {
@@ -57,7 +57,7 @@ func (r AccountRead) Authorize(ctx context.Context, st *Store, pack *countrypack
 	err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if officer && denied == nil {
 			var err error
-			denied, err = r.checkOffice(ctx, tx)
+			denied, err = r.checkOffice(ctx, tx, office)
 			if err != nil {
 				return err
 			}
@@ -73,7 +73,14 @@ func (r AccountRead) Authorize(ctx context.Context, st *Store, pack *countrypack
 	return nil
 }
 
-func (r AccountRead) checkOffice(ctx context.Context, tx pgx.Tx) (*domain.Error, error) {
+// OfficeLookup resolves today's office and can observe a stale projection.
+type OfficeLookup func(ctx context.Context, taxpayer string, projected auth.Office) (auth.Office, error)
+
+func projectedOffice(_ context.Context, _ string, office auth.Office) (auth.Office, error) {
+	return office, nil
+}
+
+func (r AccountRead) checkOffice(ctx context.Context, tx pgx.Tx, lookup OfficeLookup) (*domain.Error, error) {
 	var office *auth.Office
 	err := tx.QueryRow(ctx, `SELECT (
 		SELECT v.office FROM registration_view v
@@ -89,14 +96,22 @@ func (r AccountRead) checkOffice(ctx context.Context, tx pgx.Tx) (*domain.Error,
 	if err != nil {
 		return nil, err
 	}
-	if office == nil {
-		return domain.NewForbidden("office_scope_unknown", "/registration_reference",
-			"the account's office is not yet known"), nil
+	if office == nil || lookup == nil {
+		return unknownOffice(), nil
 	}
-	if !r.Actor.InOffice(*office) || !r.Actor.OfficeScoped(*office) {
+	current, err := lookup(ctx, r.Taxpayer, *office)
+	if err != nil || current == "" {
+		return unknownOffice(), nil
+	}
+	if !r.Actor.InOffice(current) || !r.Actor.OfficeScoped(current) {
 		return domain.ErrNotFound, nil
 	}
 	return nil, nil
+}
+
+func unknownOffice() *domain.Error {
+	return domain.NewForbidden("office_scope_unknown", "/registration_reference",
+		"the account's office is not yet known")
 }
 
 func (r AccountRead) auditRead(ctx context.Context, tx pgx.Tx, c clock.Clock, officer bool, denied *domain.Error) error {

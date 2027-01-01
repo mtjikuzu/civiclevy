@@ -59,7 +59,7 @@ func TestStatementIssueFixesDocumentAndDeliversOnPost(t *testing.T) {
 	f, second := consolidatedStatementFixture(t)
 	ctx := t.Context()
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice, statementSigner(t, f))
 	const body = `{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"post"}`
 	issue := decodeStatementIssue(t, statementIssueCall(t, h, actor, http.MethodPost, StatementIssuesPath, body, ""))
 
@@ -137,7 +137,7 @@ func statementEventCount(t *testing.T, f postingFixture, issue StatementIssue) i
 func TestStatementIssueServiceCallerAndValidation(t *testing.T) {
 	t.Parallel()
 	f, _ := consolidatedStatementFixture(t)
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice, statementSigner(t, f))
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	service := auth.Principal{ID: "service", Roles: []auth.Role{auth.RoleService}, Office: "A", Offices: []auth.Office{"A"}}
 
@@ -179,7 +179,7 @@ func TestStatementIssueServiceCallerAndValidation(t *testing.T) {
 	if rec := statementIssueCall(t, h, owner, http.MethodPost, StatementIssuesPath+"/"+issued.IssueReference, body, ""); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("item POST = %d", rec.Code)
 	}
-	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil, statementSigner(t, f))
+	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil, projectedOffice, statementSigner(t, f))
 	if rec := statementIssueCall(t, unavailable, owner, http.MethodPost, StatementIssuesPath, body, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable POST = %d", rec.Code)
 	}
@@ -205,7 +205,7 @@ func TestStatementIssueInterimOwnerOfficerAndRequestBranches(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	f.clock = clock.NewFixedClock(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice, statementSigner(t, f))
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	service := auth.Principal{ID: "service", Roles: []auth.Role{auth.RoleService}, Office: "A", Offices: []auth.Office{"A"}}
 	byAccount := assertStatementInterimIssuance(t, f, h, owner, service)
@@ -289,8 +289,8 @@ func assertStatementOfficerAndUnavailableBranches(t *testing.T, f postingFixture
 		t.Fatalf("officer interim protected reads = %d", count)
 	}
 	path := StatementIssuesPath + "/" + issueReference
-	noLookup := NewStatementIssueHandler(f.store, f.pack, f.clock, nil, statementSigner(t, f))
-	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil, statementSigner(t, f))
+	noLookup := NewStatementIssueHandler(f.store, f.pack, f.clock, nil, projectedOffice, statementSigner(t, f))
+	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil, projectedOffice, statementSigner(t, f))
 	for _, tc := range []struct {
 		name           string
 		handler        http.Handler
@@ -330,7 +330,7 @@ func TestStatementIssueOfficerReadAuditsAndScope(t *testing.T) {
 	f, second := consolidatedStatementFixture(t)
 	ctx := t.Context()
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice, statementSigner(t, f))
 	issued := decodeStatementIssue(t, statementIssueCall(t, h, owner, http.MethodPost, StatementIssuesPath,
 		`{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"email"}`, ""))
 	if _, err := f.store.Exec(ctx, `INSERT INTO registration_view VALUES
@@ -397,7 +397,7 @@ func TestStatementVerificationRefusals(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), nil)
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice, nil)
 	create := func() *httptest.ResponseRecorder {
 		return statementIssueCall(t, h, actor, http.MethodPost, StatementIssuesPath,
 			`{"taxpayer_reference":"tp-1","tax_type":"vat","from":"2026-01-01","to":"2026-12-31","channel":"portal"}`, "")
@@ -451,7 +451,7 @@ func assertPublicStatementRead(t *testing.T, f postingFixture, h http.Handler, i
 		}
 	}
 	for _, st := range []*Store{nil, f.store} {
-		unavailable := NewStatementIssueHandler(st, f.pack, f.clock, nil, nil)
+		unavailable := NewStatementIssueHandler(st, f.pack, f.clock, nil, projectedOffice, nil)
 		if got := get(unavailable, ""); got.Code != http.StatusServiceUnavailable {
 			t.Fatalf("unavailable verification = %d", got.Code)
 		}

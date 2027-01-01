@@ -67,7 +67,7 @@ func checkReinstatedLiability(t *testing.T, p postingFixture, ref string) {
 	if err != nil || !linked {
 		t.Fatalf("reinstatement link = %t, %v", linked, err)
 	}
-	h := NewAccountHandler(p.store, p.pack, p.clock, nil)
+	h := NewAccountHandler(p.store, p.pack, p.clock, nil, projectedOffice)
 	var detail liabilityDetail
 	getLedgerResource(t, h, accountOfficer(), liabilityURL+restoredLiability, http.StatusOK, &detail)
 	if detail.Open != restoredAmount || detail.Collectable != restoredAmount || detail.Settlement != liabilityOpen || detail.DueOn != "2026-01-25" || len(detail.DueDates) != 1 {

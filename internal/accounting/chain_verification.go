@@ -35,7 +35,7 @@ func (s ledgerReader) verifyAccount(ctx context.Context, tx pgx.Tx, r ledgerRequ
 	if err != nil {
 		return chainResult{}, err
 	}
-	denied, err := a.checkOffice(ctx, tx)
+	denied, err := a.checkOffice(ctx, tx, s.office)
 	if err != nil {
 		return chainResult{}, err
 	}

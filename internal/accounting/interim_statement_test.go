@@ -67,7 +67,7 @@ func TestInterimStatementAsOfRangeAndTotals(t *testing.T) {
 	}
 	f.clock = clock.NewFixedClock(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice)
 	base := accountURL + f.account.Reference + "/statement"
 	get := func(query string) AccountStatement {
 		t.Helper()
@@ -137,7 +137,7 @@ func TestInterimStatementScopeAndAudit(t *testing.T) {
 	f := newPostingFixture(t)
 	ctx := t.Context()
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup(), projectedOffice)
 	base := accountURL + f.account.Reference + "/statement"
 	query := "?from=2026-01-01&to=2026-01-31"
 	var statement AccountStatement
@@ -152,14 +152,14 @@ func TestInterimStatementScopeAndAudit(t *testing.T) {
 	getLedgerResource(t, h, auth.Principal{ID: "maker", Roles: []auth.Role{auth.RoleMaker}},
 		base+query, http.StatusForbidden, nil)
 	getLedgerResource(t, h, actor, accountURL+"unknown/statement"+query, http.StatusNotFound, nil)
-	getLedgerResource(t, NewAccountHandler(nil, f.pack, f.clock, nil), actor, base+query, http.StatusServiceUnavailable, nil)
+	getLedgerResource(t, NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice), actor, base+query, http.StatusServiceUnavailable, nil)
 	rec := httptest.NewRecorder()
-	NewAccountHandler(nil, f.pack, f.clock, nil).ServeHTTP(rec,
+	NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice).ServeHTTP(rec,
 		httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+query, nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
 		t.Fatalf("statement POST = %d", rec.Code)
 	}
-	getLedgerResource(t, NewAccountHandler(f.store, f.pack, f.clock, nil), actor, base+query, http.StatusServiceUnavailable, nil)
+	getLedgerResource(t, NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice), actor, base+query, http.StatusServiceUnavailable, nil)
 
 	if _, err := f.store.Exec(ctx, "INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1)"); err != nil {
 		t.Fatal(err)

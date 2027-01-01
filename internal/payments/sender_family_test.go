@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 const senderFamilyInstant = "2026-12-29T12:00:00Z"
@@ -361,5 +362,46 @@ func TestSenderFamilyNilHandlerServiceIsUnavailable(t *testing.T) {
 	rec := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath, "", RolePaymentsOfficer)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("nil service list = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSenderFamilyWaitsOnlyForSimulatedProblemReportsToAccounting(t *testing.T) {
+	t.Parallel()
+	handler, st, ledger := newSenderFamilyHandlerForTest(t, nil)
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	insertSenderFamilyJobRun(t, st, JobLiabilityBackfill, jobStateFinished)
+	insertHealthOutbox(t, st, "payments-unrelated-refund")
+	// Both senders use the same source and problem report event type.
+	report := func(eventID string) int64 {
+		t.Helper()
+		var id int64
+		err := st.QueryRow(t.Context(), `INSERT INTO payments.outbox
+			(event_id, specversion, event_type, source, subject, revision, sequence, event_time, data, envelope)
+			VALUES ($1, '1.0', $2, $3, $1, 0, nextval('payments.outbox_sequence_seq'), $4, '{}', '{}')
+			RETURNING id`, eventID, paymentcontract.TypePrefix+paymentcontract.ActionPaymentProblemReported, Source, at).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	report("instruction:payment_problem_reported:PAY-1")
+	id := report("payments-simulated")
+	insertHealthDelivery(t, st, id, "other", "acknowledged", at)
+	path := SenderFamiliesPath + "/clearing/takeover"
+	rec := senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
+	problem := decodeSenderFamilyProblem(t, rec)
+	if rec.Code != http.StatusConflict || len(problem.Errors) != 1 ||
+		problem.Errors[0].Reason != string(domain.ReasonWorkInFlight) || ledger.source != "" {
+		t.Fatalf("takeover before Accounting acknowledgement = %d %s, ledger source %q", rec.Code, rec.Body, ledger.source)
+	}
+	// An unrelated family can switch while the problem report waits.
+	rec = senderFamilyRequest(t, handler, http.MethodPost, SenderFamiliesPath+"/plan/takeover", "", RolePaymentsOfficer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plan takeover = %d %s", rec.Code, rec.Body)
+	}
+	insertHealthDelivery(t, st, id, "accounting", "acknowledged", at)
+	rec = senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clearing takeover after acknowledgement = %d %s", rec.Code, rec.Body)
 	}
 }

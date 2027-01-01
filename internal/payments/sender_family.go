@@ -209,8 +209,7 @@ func (s *SenderFamilyService) List(ctx context.Context) ([]SenderFamily, error) 
 	return families, nil
 }
 
-// Takeover switches one family to real when the ledger holds no work in flight
-// for that family.
+// Takeover switches one family to real when no blocking work remains.
 func (s *SenderFamilyService) Takeover(ctx context.Context, actor auth.Principal,
 	requestID, family string,
 ) (SenderFamily, error) {
@@ -245,6 +244,19 @@ func (s *SenderFamilyService) takeover(ctx context.Context, tx pgx.Tx,
 	if row.State == SenderFamilyStateReal {
 		return SenderFamily{}, domain.NewConflict(domain.ReasonFamilyAlreadyReal, "/state",
 			"The sender family is already real.")
+	}
+	// Only problem reports can create blocking work. The clearing lock
+	// prevents further simulated sends. Read the ledger after delivery
+	// checks so it includes reports committed before acknowledgement.
+	if family == paymentcontract.FamilyClearing {
+		subject, err := unacknowledgedProblemReport(ctx, tx)
+		if err != nil {
+			return SenderFamily{}, err
+		}
+		if subject != "" {
+			return SenderFamily{}, domain.NewConflict(domain.ReasonWorkInFlight, "/",
+				"Accounting has not acknowledged the simulated problem report for "+subject+".")
+		}
 	}
 	items, err := s.ledger.WorkInFlight(ctx, Source)
 	if err != nil {

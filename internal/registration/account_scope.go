@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -31,4 +32,19 @@ func (s *Service) AccountScopeForService(ctx context.Context, taxpayer string, a
 		}
 	}
 	return owner, allowed, nil
+}
+
+// AccountOfficeForService returns the assignment committed by transfer
+// acceptance, regardless of the recording cutoff of the requested balance.
+func (s *Service) AccountOfficeForService(ctx context.Context, taxpayer string) (auth.Office, error) {
+	if s == nil || s.store == nil {
+		return "", domain.ErrUnavailable
+	}
+	var office auth.Office
+	err := s.store.QueryRow(ctx, `SELECT p.office FROM taxpayer t
+		JOIN party p ON p.reference=t.party WHERE t.reference=$1`, taxpayer).Scan(&office)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return office, err
 }

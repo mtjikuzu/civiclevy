@@ -51,7 +51,7 @@ func TestAccountComponentsAndMandate(t *testing.T) {
 	lookup := func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
 		return accountOwner, []AccountMandate{m}, nil
 	}
-	h := NewAccountHandler(f.store, f.pack, f.clock, lookup)
+	h := NewAccountHandler(f.store, f.pack, f.clock, lookup, projectedOffice)
 	var p api.Problem
 	getLedgerResource(t, h, actor, path, http.StatusForbidden, &p)
 	if len(p.Errors) != 1 || p.Errors[0].Reason != "mandate_action_missing" {
@@ -92,9 +92,9 @@ func TestAccountComponentsAndMandate(t *testing.T) {
 	}
 	actor.ID = accountOwner
 	getLedgerResource(t, h, actor, path, http.StatusOK, nil)
-	h = NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h = NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	getLedgerResource(t, h, actor, path, http.StatusServiceUnavailable, nil)
-	h = NewAccountHandler(nil, f.pack, f.clock, nil)
+	h = NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice)
 	getLedgerResource(t, h, actor, path, http.StatusServiceUnavailable, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
@@ -114,7 +114,7 @@ func TestJournalRequiresEveryOffice(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := journalURL + j.Reference
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	actor := accountOfficer()
 	getLedgerResource(t, h, actor, journalURL+"unknown", http.StatusNotFound, nil)
 	getLedgerResource(t, h, auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}, path, http.StatusForbidden, nil)
@@ -152,7 +152,7 @@ func TestNilAssessmentJournalUsesLiabilityOffice(t *testing.T) {
 	if err := f.store.QueryRow(t.Context(), "SELECT journal_reference, account_reference FROM ledger_journal CROSS JOIN taxpayer_account").Scan(&ref, &account); err != nil {
 		t.Fatal(err)
 	}
-	h := NewAccountHandler(f.store, f.Pack, f.Clock, nil)
+	h := NewAccountHandler(f.store, f.Pack, f.Clock, nil, projectedOffice)
 	actor := accountOfficer()
 	path := journalURL + ref
 	list := "/api/v1/registrations/" + f.Registration + "/taxpayer-accounts"

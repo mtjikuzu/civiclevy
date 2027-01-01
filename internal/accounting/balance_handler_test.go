@@ -31,7 +31,7 @@ func TestConsolidatedBalanceAtOneCutoff(t *testing.T) {
 	lookup := func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
 		return "owner", nil, nil
 	}
-	h := NewAccountHandler(f.store, f.pack, f.clock, lookup)
+	h := NewAccountHandler(f.store, f.pack, f.clock, lookup, projectedOffice)
 	actor := auth.Principal{ID: "owner", Roles: []auth.Role{auth.RoleApplicant}}
 	var b ConsolidatedBalance
 	getLedgerResource(t, h, actor, balanceURL, http.StatusOK, &b)
@@ -55,7 +55,7 @@ func TestConsolidatedBalanceAtOneCutoff(t *testing.T) {
 func TestConsolidatedBalanceOfficeAndIncompleteRead(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	getLedgerResource(t, h, auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}, balanceURL, http.StatusServiceUnavailable, nil)
 	actor := accountOfficer()
 	getLedgerResource(t, h, auth.Principal{ID: "unrelated", Roles: []auth.Role{auth.RoleMaker}}, balanceURL, http.StatusForbidden, nil)
@@ -76,7 +76,7 @@ func TestConsolidatedBalanceOfficeAndIncompleteRead(t *testing.T) {
 func TestBalanceReadOnlyAndUnavailable(t *testing.T) {
 	t.Parallel()
 	f := acctest.New(t)
-	h := NewAccountHandler(nil, f.Pack, f.Clock, nil)
+	h := NewAccountHandler(nil, f.Pack, f.Clock, nil, projectedOffice)
 	var p api.Problem
 	getLedgerResource(t, h, auth.Principal{}, balanceURL, http.StatusServiceUnavailable, &p)
 	if len(p.Errors) != 1 || p.Errors[0].Reason != "balance_unavailable" {

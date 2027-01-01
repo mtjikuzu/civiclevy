@@ -2,8 +2,10 @@ package wiring
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
@@ -20,5 +22,16 @@ func AccountScope(lookup func(context.Context, string, domain.PrincipalID) (doma
 			}
 		}
 		return owner, mandates, err
+	}
+}
+
+// AccountOffice checks the live assignment even when delivery is delayed.
+func AccountOffice(registry *registration.Service, logger *slog.Logger) accounting.OfficeLookup {
+	return func(ctx context.Context, taxpayer string, projected auth.Office) (auth.Office, error) {
+		current, err := registry.AccountOfficeForService(ctx, taxpayer)
+		if logger != nil && err == nil && current != "" && current != projected {
+			logger.WarnContext(ctx, "Accounting office projection differs from Registry")
+		}
+		return current, err
 	}
 }

@@ -230,7 +230,7 @@ func (s *Requests) reversalJournal(ctx context.Context, tx pgx.Tx, ref string, a
 	}
 	for _, a := range accounts {
 		read := AccountRead{Actor: actor, Account: a.reference, Taxpayer: a.taxpayer, TaxType: a.taxType}
-		denied, err := read.checkOffice(ctx, tx)
+		denied, err := read.checkOffice(ctx, tx, projectedOffice)
 		if err != nil {
 			return 0, nil, err
 		}

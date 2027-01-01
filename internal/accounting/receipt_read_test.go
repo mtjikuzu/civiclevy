@@ -62,7 +62,7 @@ func TestReceiptReadShowsSplitAllocationsAndUnspentRemainder(t *testing.T) {
 	if err := f.store.QueryRow(t.Context(), `SELECT receipt_reference FROM receipt WHERE payment_reference='PAY-SPLIT'`).Scan(&receiptRef); err != nil {
 		t.Fatal(err)
 	}
-	h := NewAccountHandler(f.store, f.Pack, f.Clock, nil)
+	h := NewAccountHandler(f.store, f.Pack, f.Clock, nil, projectedOffice)
 
 	listPath := accountURL + account + "/receipts"
 	var receipts []ReceiptSummary
@@ -150,7 +150,7 @@ func TestReceiptReadShowsReversedAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewAccountHandler(f.store, f.Pack, f.Clock, nil)
+	h := NewAccountHandler(f.store, f.Pack, f.Clock, nil, projectedOffice)
 	var detail ReceiptDetail
 	getLedgerResource(t, h, accountOfficer(), "/api/v1/receipts/"+receiptRef, http.StatusOK, &detail)
 	if len(detail.Allocations) != 2 {
@@ -194,7 +194,7 @@ func TestReceiptReadScopeSuspenseAndErrors(t *testing.T) {
 	lookup := func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
 		return accountOwner, nil, nil
 	}
-	h := NewAccountHandler(f.store, f.Pack, f.Clock, lookup)
+	h := NewAccountHandler(f.store, f.Pack, f.Clock, lookup, projectedOffice)
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 
 	var receipts []ReceiptSummary
@@ -241,7 +241,7 @@ func TestReceiptReadScopeSuspenseAndErrors(t *testing.T) {
 			ValidFrom: "2026-01-01", ValidUntil: "2027-01-01",
 		}}, nil
 	}
-	agentHandler := NewAccountHandler(f.store, f.Pack, f.Clock, missingMandate)
+	agentHandler := NewAccountHandler(f.store, f.Pack, f.Clock, missingMandate, projectedOffice)
 	var problem api.Problem
 	agent := auth.Principal{ID: "agent", Roles: []auth.Role{auth.RoleApplicant}}
 	getLedgerResource(t, agentHandler, agent, accountURL+account+"/credits", http.StatusForbidden, &problem)
@@ -252,7 +252,7 @@ func TestReceiptReadScopeSuspenseAndErrors(t *testing.T) {
 	getLedgerResource(t, h, maker, accountURL+account+"/receipts", http.StatusForbidden, nil)
 	getLedgerResource(t, h, accountOfficer(), accountURL+"ACC-999/receipts", http.StatusNotFound, nil)
 	getLedgerResource(t, h, accountOfficer(), "/api/v1/receipts/RCT-999", http.StatusNotFound, nil)
-	nilStore := NewAccountHandler(nil, f.Pack, f.Clock, nil)
+	nilStore := NewAccountHandler(nil, f.Pack, f.Clock, nil, projectedOffice)
 	getLedgerResource(t, nilStore, accountOfficer(), "/api/v1/receipts/"+openRef, http.StatusServiceUnavailable, nil)
 
 	f.Pack.FractionalDigits = -1

@@ -189,7 +189,7 @@ func TestDishonourRollsBackAtomicallyAndPreservesOtherPayment(t *testing.T) {
 		t.Fatalf("other payment must remain allocated, %v", err)
 	}
 	var detail ReceiptDetail
-	getLedgerResource(t, NewAccountHandler(p.store, p.Pack, p.Clock, nil), accountOfficer(), "/api/v1/receipts/RCT-1", 200, &detail)
+	getLedgerResource(t, NewAccountHandler(p.store, p.Pack, p.Clock, nil, projectedOffice), accountOfficer(), "/api/v1/receipts/RCT-1", 200, &detail)
 	if detail.State != problemReversed || detail.Allocated != "0.00" || detail.Unspent != "0.00" || len(detail.Allocations) != 2 {
 		t.Fatalf("reversed receipt = %+v", detail)
 	}

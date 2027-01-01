@@ -124,7 +124,7 @@ func TestAdjustmentApprovalPostsReviewedLinesAndEvidence(t *testing.T) {
 	if len(hidden.Journals) != 1 || hidden.Journals[0].Reason != "" || hidden.Journals[0].Evidence != "" {
 		t.Fatal("adjustment evidence visible after transfer")
 	}
-	handler := NewAccountHandler(p.store, p.pack, p.clock, nil)
+	handler := NewAccountHandler(p.store, p.pack, p.clock, nil, projectedOffice)
 	getLedgerResource(t, handler, accountOfficer(), journalURL+hidden.Journals[0].Reference, 404, nil)
 }
 
@@ -147,7 +147,7 @@ func checkAdjustmentJournal(t *testing.T, p postingFixture, ref, hash string) {
 		t.Fatalf("journal read = %+v", got.Journals)
 	}
 	var detail journalDetail
-	handler := NewAccountHandler(p.store, p.pack, p.clock, nil)
+	handler := NewAccountHandler(p.store, p.pack, p.clock, nil, projectedOffice)
 	getLedgerResource(t, handler, accountOfficer(), journalURL+got.Journals[0].Reference, 200, &detail)
 	if detail.ledgerJournal != got.Journals[0] {
 		t.Fatalf("journal header = %+v, want %+v", detail.ledgerJournal, got.Journals[0])

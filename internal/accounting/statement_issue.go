@@ -111,8 +111,8 @@ type StatementIssuer struct {
 }
 
 // NewStatementIssuer builds the Accounting statement issuer.
-func NewStatementIssuer(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup, signer StatementSigner) StatementIssuer {
-	return StatementIssuer{accountReader: accountReader{store: st, pack: pack, clock: c, lookup: lookup}, signer: signer}
+func NewStatementIssuer(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup, office OfficeLookup, signer StatementSigner) StatementIssuer {
+	return StatementIssuer{accountReader: accountReader{store: st, pack: pack, clock: c, lookup: lookup, office: office}, signer: signer}
 }
 
 // Issue validates the request, fixes the statement at its recording cutoff,

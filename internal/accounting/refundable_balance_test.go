@@ -93,7 +93,7 @@ func newRefundableFixture(t *testing.T) postingFixture {
 func TestConsolidatedBalanceRefundableNetCredit(t *testing.T) {
 	t.Parallel()
 	f := newRefundableFixture(t)
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	var b ConsolidatedBalance
 	getLedgerResource(t, h, accountOfficer(), balanceURL, http.StatusOK, &b)
 	if b.RefundableNetCredit != "12500.00" || b.CollectableArrears != "7500.00" {
@@ -104,7 +104,7 @@ func TestConsolidatedBalanceRefundableNetCredit(t *testing.T) {
 func TestRefundableSearchFindsAccountsByRefundableBalance(t *testing.T) {
 	t.Parallel()
 	f := newRefundableFixture(t)
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	path := refundableSearchURL + "?minimum=10000.00"
 	var rows []RefundableBalance
 	getLedgerResource(t, h, accountOfficer(), path, http.StatusOK, &rows)
@@ -143,7 +143,7 @@ func TestRefundableSearchFindsAccountsByRefundableBalance(t *testing.T) {
 func TestRefundableSearchRefusalsAndAudit(t *testing.T) {
 	t.Parallel()
 	f := newRefundableFixture(t)
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	for _, query := range []string{"", "?minimum=", "?minimum=-1", "?minimum=10.001", "?minimum=abc"} {
 		var p api.Problem
 		getLedgerResource(t, h, accountOfficer(), refundableSearchURL+query, http.StatusUnprocessableEntity, &p)
@@ -177,13 +177,13 @@ func TestRefundableSearchRefusalsAndAudit(t *testing.T) {
 func TestRefundableSearchUnavailableAndIncomplete(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
-	h := NewAccountHandler(nil, f.pack, f.clock, nil)
+	h := NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice)
 	var p api.Problem
 	getLedgerResource(t, h, accountOfficer(), refundableSearchURL+"?minimum=0.00", http.StatusServiceUnavailable, &p)
 	if len(p.Errors) != 1 || p.Errors[0].Reason != "balance_unavailable" {
 		t.Fatalf("unavailable = %+v", p)
 	}
-	h = NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h = NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	f.balanceFixtureSQL(t, `INSERT INTO accounting.import_progress (state) VALUES ('running')`)
 	getLedgerResource(t, h, accountOfficer(), refundableSearchURL+"?minimum=0.00", http.StatusServiceUnavailable, &p)
 	if len(p.Errors) != 1 || p.Errors[0].Reason != "balance_incomplete" {
@@ -216,7 +216,7 @@ func TestRefundableNetCreditRespectsCutoffAndReservations(t *testing.T) {
 	f.clock = clock.NewFixedClock(later)
 	f.postPayeAssessment(t, paye, 43, "paye-return", 3_000_00)
 
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	readAt := func(cutoff time.Time) string {
 		t.Helper()
 		var b ConsolidatedBalance
@@ -270,7 +270,7 @@ func TestRefundableSearchScopeRequiresEveryAccount(t *testing.T) {
 	f.postCredit(t, "tp3-advance", thirdVAT, 9, 9_000_00)
 	f.registerOffice(t, "reg-3", "vat", "tp-3", "B")
 
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	var officeA []RefundableBalance
 	getLedgerResource(t, h, accountOfficer(), refundableSearchURL+"?minimum=0.00", http.StatusOK, &officeA)
 	if len(officeA) != 2 {
@@ -308,7 +308,7 @@ func TestRefundableNetCreditDoesNotSubtractCreditLotTwice(t *testing.T) {
 	credit.Parts[0].Credit = postingTarget{AccountID: paye, CreditID: 10}
 	f.mustPost(t, credit)
 	f.postPayeAssessment(t, paye, 43, "paye-return", 8_000_00)
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	var b ConsolidatedBalance
 	getLedgerResource(t, h, accountOfficer(), balanceURL, http.StatusOK, &b)
 	if b.CollectableArrears != "3000.00" || b.RefundableNetCredit != "0.00" {
@@ -384,5 +384,25 @@ func checkRefundableAudit(t *testing.T, st *Store, want refundableAuditWant) {
 		want.requestID, want.actor, want.office, want.action, want.reason, want.outcome).Scan(&count)
 	if err != nil || count != 1 {
 		t.Fatalf("%s audit count = %d, %v", want.requestID, count, err)
+	}
+}
+
+func TestBalanceReadsFailClosedWithoutRegistryOffice(t *testing.T) {
+	t.Parallel()
+	f := newRefundableFixture(t)
+	for name, lookup := range map[string]OfficeLookup{
+		"missing": nil,
+		"unknown": func(context.Context, string, auth.Office) (auth.Office, error) { return "", nil },
+		"failed":  func(context.Context, string, auth.Office) (auth.Office, error) { return "A", domain.ErrUnavailable },
+	} {
+		h := NewAccountHandler(f.store, f.pack, f.clock, nil, lookup)
+		path := balanceURL + "?case=" + name
+		var problem api.Problem
+		getLedgerResource(t, h, accountOfficer(), path, http.StatusForbidden, &problem)
+		if len(problem.Errors) != 1 || problem.Errors[0].Reason != "office_scope_unknown" {
+			t.Fatalf("%s office lookup: %+v", name, problem)
+		}
+		checkReadAudit(t, f.store, path, audit.ActionRefusal, "account", audit.OutcomeDenied)
+		getLedgerResource(t, h, accountOfficer(), refundableSearchURL+"?minimum=0.00", http.StatusServiceUnavailable, nil)
 	}
 }

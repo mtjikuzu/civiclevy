@@ -36,8 +36,8 @@ type statementIssueHandler struct {
 }
 
 // NewStatementIssueHandler exposes statement issue creation and reading.
-func NewStatementIssueHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup, signer StatementSigner) http.Handler {
-	h := statementIssueHandler{issuer: NewStatementIssuer(st, pack, c, lookup, signer)}
+func NewStatementIssueHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup, office OfficeLookup, signer StatementSigner) http.Handler {
+	h := statementIssueHandler{issuer: NewStatementIssuer(st, pack, c, lookup, office, signer)}
 	var roles []string
 	if pack != nil {
 		roles = append(roles, pack.Permissions[readAccount]...)

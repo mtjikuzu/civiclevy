@@ -30,10 +30,10 @@ func TestOfficerVerifiesChainAndFindsFirstAlteredLink(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	f.registerOffice(t, "reg-1", "vat", "tp-1", "A")
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	path := "/api/v1/account-chains/" + f.account.Reference + "/verification"
 	actor := accountOfficer()
-	getLedgerResource(t, NewAccountHandler(nil, f.pack, f.clock, nil), actor, path, http.StatusServiceUnavailable, nil)
+	getLedgerResource(t, NewAccountHandler(nil, f.pack, f.clock, nil, projectedOffice), actor, path, http.StatusServiceUnavailable, nil)
 	getLedgerResource(t, h, auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}, path, http.StatusForbidden, nil)
 	getLedgerResource(t, h, actor, "/api/v1/account-chains/unknown/verification", http.StatusNotFound, nil)
 	other := actor
@@ -228,7 +228,7 @@ func TestChainVerificationFailsClosedAndRetriesUnreadableEvidence(t *testing.T) 
 	f := newPostingFixture(t)
 	f.registerOffice(t, "reg-1", "vat", "tp-1", "A")
 	f.mustPost(t, f.entry(firstPosting))
-	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil, projectedOffice)
 	path := "/api/v1/account-chains/" + f.account.Reference + "/verification"
 	for _, privilege := range []string{
 		"SELECT ON accounting.taxpayer_account",

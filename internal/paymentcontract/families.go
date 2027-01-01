@@ -2,6 +2,10 @@ package paymentcontract
 
 import "strings"
 
+// SimulatedSenderPrefix reserves the "payments-" event ID namespace for
+// simulated intake. Real instructions share its source but have distinct IDs.
+const SimulatedSenderPrefix = "payments"
+
 // Sender families partition the simulated Payments messages so the real
 // module can take one family over without changing the others.
 const (

@@ -34,7 +34,7 @@ func TestDisputedPrincipalBalanceAndAllocation(t *testing.T) {
 		lookup := func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
 			return "owner", nil, nil
 		}
-		h := NewAccountHandler(f.store, f.Pack, f.Clock, lookup)
+		h := NewAccountHandler(f.store, f.Pack, f.Clock, lookup, projectedOffice)
 		actor := auth.Principal{ID: "owner", Roles: []auth.Role{auth.RoleApplicant}}
 		var b ConsolidatedBalance
 		getLedgerResource(t, h, actor, "/api/v1/taxpayers/"+f.Taxpayer+"/account-balance", http.StatusOK, &b)

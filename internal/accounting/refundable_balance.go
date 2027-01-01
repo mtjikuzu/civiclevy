@@ -264,6 +264,18 @@ func (s accountReader) appendRefundable(ctx context.Context, tx pgx.Tx, result *
 	if refundable.MinorUnits() < q.minimum.MinorUnits() {
 		return nil
 	}
+	// The local office filter selects candidates. Recheck each qualifying
+	// taxpayer before returning any account balances to the former office.
+	if s.office == nil {
+		return ErrBalanceUnavailable
+	}
+	current, err := s.office(ctx, taxpayer, q.office)
+	if err != nil || current == "" {
+		return ErrBalanceUnavailable
+	}
+	if current != q.office {
+		return nil
+	}
 	for _, a := range b.Accounts {
 		*result = append(*result, RefundableBalance{
 			AccountReference: a.Reference, RegistrationReference: a.Registration,
