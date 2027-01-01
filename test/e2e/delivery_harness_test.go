@@ -73,25 +73,26 @@ func (a *app) checkDrained(ctx context.Context, t *testing.T) {
 		    AND o.event_type=$1 AND o.event_id='refund_settled_notified:' || i.reference))`,
 		paymentsmodule.RefundSettledNotifiedType)
 	a.checkOperatorPayouts(ctx, t)
+	a.checkTouristRoutes(ctx, t)
 }
 
-// A rejected file also confirms receipt. Only a successful channel handoff,
-// accepted instruction or settlement requires a paid claim and a posting.
+// A rejected file also confirms receipt. Distinguish failed instructions
+// awaiting reconciliation from accepted instructions missing their postings.
 func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 	t.Helper()
 	rows, err := a.services.PaymentsStore.Query(ctx, `
-		SELECT r.reference, c.claim, r.state='confirmed' AND t.state='paid'
-		    AND (SELECT count(*) FROM payments.instruction
-		         WHERE message='tourist_refund_paid' AND reference=c.claim)=1
-		    AND (SELECT count(*) FROM payments.outbox
-		         WHERE event_type=$1 AND subject=c.claim)=1
+		SELECT r.reference, c.claim, i.state='failed', r.state='confirmed', t.state='paid',
+		    (SELECT count(*) FROM payments.instruction
+		         WHERE message='tourist_refund_paid' AND reference=c.claim),
+		    (SELECT count(*) FROM payments.outbox
+		         WHERE event_type=$1 AND subject=c.claim)
 		FROM payments.operator_reimbursement r
 		JOIN payments.payout_instruction i ON i.operator_reimbursement_reference=r.reference
 		JOIN payments.payout_handoff h ON h.batch_reference=i.batch_reference
 		JOIN payments.payout_batch b ON b.reference=h.batch_reference
 		JOIN payments.operator_reimbursement_claim c ON c.reimbursement=r.reference
 		JOIN payments.tourist_claim t ON t.reference=c.claim
-		WHERE h.state='confirmed' AND (r.state='confirmed' OR i.state='settled'
+		WHERE h.state='confirmed' AND (r.state='confirmed' OR i.state IN ('settled','failed')
 		    OR (i.state='sent' AND (b.state='accepted' OR (h.attempts>0 AND h.last_error=''))))`, paymentsmodule.TouristClaimPaidType)
 	if err != nil {
 		t.Errorf("check operator payouts: %v", err)
@@ -99,17 +100,27 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 	}
 	defer rows.Close()
 	var claims []string
+	var entries []int64
 	for rows.Next() {
 		var reimbursement, claim string
-		var complete bool
-		if err := rows.Scan(&reimbursement, &claim, &complete); err != nil {
+		var rejected, confirmed, paid bool
+		var instructions, events int64
+		if err := rows.Scan(&reimbursement, &claim, &rejected, &confirmed, &paid, &instructions, &events); err != nil {
 			t.Errorf("read operator payout: %v", err)
 			return
 		}
-		if !complete {
+		if rejected {
+			t.Logf("rejected operator reimbursement %s for claim %s requires reconciliation", reimbursement, claim)
+		}
+		want := int64(1)
+		if rejected && !confirmed {
+			want = 0
+		}
+		if confirmed != paid || paid != (want == 1) || instructions != want || events != want {
 			t.Errorf("incomplete operator reimbursement %s for claim %s", reimbursement, claim)
 		}
 		claims = append(claims, claim)
+		entries = append(entries, want)
 	}
 	if err := rows.Err(); err != nil {
 		t.Errorf("read operator payouts: %v", err)
@@ -117,9 +128,73 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 	if len(claims) > 0 {
 		checkInstructions(ctx, t, a.accountingStore, `
 			SELECT 'operator claim ' || claim || ' has ' || count(e.business_reference) || ' ledger entries'
-			FROM unnest($1::text[]) AS claim
-			LEFT JOIN ledger_entry e ON e.source=$2 AND e.kind='tourist_refund' AND e.business_reference=claim
-			GROUP BY claim HAVING count(e.business_reference)<>1`, claims, paymentcontract.Source)
+			FROM unnest($1::text[], $2::bigint[]) AS expected(claim, entries)
+			LEFT JOIN ledger_entry e ON e.source=$3 AND e.kind='tourist_refund' AND e.business_reference=claim
+			GROUP BY claim, entries HAVING count(e.business_reference)<>entries`, claims, entries, paymentcontract.Source)
+	}
+}
+
+// Count each operator share separately. A direct reservation is live even
+// before preparation, and a settled instruction still owns its claim.
+func (a *app) checkTouristRoutes(ctx context.Context, t *testing.T) {
+	t.Helper()
+	rows, err := a.services.PaymentsStore.Query(ctx, `
+		WITH routes AS (
+			SELECT c.claim, i.batch_reference AS route, i.state, c.amount_minor,
+			       false AS queued, sum(c.amount_minor) OVER (PARTITION BY i.batch_reference) <> i.amount_minor AS wrong_total
+			FROM payments.operator_reimbursement_claim c
+			JOIN payments.payout_instruction i ON i.operator_reimbursement_reference=c.reimbursement
+			WHERE i.state IN ('queued','sent','settled')
+			UNION ALL
+			SELECT coalesce(i.tourist_claim_reference,p.claim), coalesce(i.batch_reference,'direct'),
+			       i.state, i.amount_minor, p.state IS DISTINCT FROM 'paid', false
+			FROM payments.tourist_payout p FULL JOIN payments.payout_instruction i
+			     ON i.tourist_claim_reference=p.claim AND i.state<>'withdrawn'
+			WHERE (i.tourist_claim_reference IS NOT NULL AND i.state IN ('queued','sent','settled'))
+			   OR (i.batch_reference IS NULL AND p.state='queued')
+		)
+		SELECT claim, count(DISTINCT route), coalesce(sum(amount_minor) FILTER (WHERE state='settled'),0)::bigint,
+		       bool_or(queued AND state IS NOT DISTINCT FROM 'settled'), bool_or(wrong_total)
+		FROM routes GROUP BY claim`)
+	if err != nil {
+		t.Errorf("check tourist payout routes: %v", err)
+		return
+	}
+	defer rows.Close()
+	var claims []string
+	var amounts []int64
+	for rows.Next() {
+		var claim string
+		var routes, settled int64
+		var queued, wrongTotal bool
+		if err := rows.Scan(&claim, &routes, &settled, &queued, &wrongTotal); err != nil {
+			t.Errorf("read tourist payout routes: %v", err)
+			return
+		}
+		if routes > 1 {
+			t.Errorf("claim %s has %d live payout routes", claim, routes)
+		}
+		if queued {
+			t.Errorf("claim %s has a queued direct payout under a settled instruction", claim)
+		}
+		if wrongTotal {
+			t.Errorf("operator instruction total differs from its lines for claim %s", claim)
+		}
+		if settled > 0 {
+			claims = append(claims, claim)
+			amounts = append(amounts, settled)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Errorf("read tourist payout routes: %v", err)
+	}
+	if len(claims) > 0 {
+		checkInstructions(ctx, t, a.accountingStore, `
+			SELECT claim || ' settled ' || amount || ', ledger credits ' || coalesce(sum(l.amount_minor),0)
+			FROM unnest($1::text[], $2::bigint[]) AS expected(claim,amount)
+			LEFT JOIN ledger_entry e ON e.source=$3 AND e.kind='tourist_refund' AND e.business_reference=claim
+			LEFT JOIN ledger_line l ON l.entry_id=e.id AND l.side='credit' AND l.bank_account<>''
+			GROUP BY claim, amount HAVING coalesce(sum(l.amount_minor),0)<>amount`, claims, amounts, paymentcontract.Source)
 	}
 }
 

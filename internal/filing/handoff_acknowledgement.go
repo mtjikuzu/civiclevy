@@ -251,10 +251,7 @@ func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
 		return handoffAcknowledgementRecord{}, fmt.Errorf(
 			"lock handoff %s for acknowledgement: %w", reference, err)
 	}
-	var returnRow string
-	if err := tx.QueryRow(ctx,
-		`SELECT reference FROM tax_return WHERE reference = $1 FOR UPDATE`,
-		record.returnRef).Scan(&returnRow); err != nil {
+	if err := lockReturnBeforeVersion(ctx, tx, record.returnRef); err != nil {
 		return handoffAcknowledgementRecord{}, fmt.Errorf("lock return %s for acknowledgement: %w", record.returnRef, err)
 	}
 	return record, nil

@@ -2,7 +2,6 @@ package payments
 
 import (
 	"context"
-	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -110,11 +109,7 @@ func (s *OperatorReimbursementService) createTx(ctx context.Context, tx pgx.Tx,
 	if above {
 		return OperatorReimbursement{}, newFieldValidationError(commissionIssue)
 	}
-	account, err := lockOperatorReimbursementDestination(ctx, tx, input.PayoutAccountReference)
-	if err != nil {
-		return OperatorReimbursement{}, err
-	}
-	rows, err := lockOperatorReimbursementClaims(ctx, tx, input.Claims)
+	rows, err := lockTouristClaims(ctx, tx, input.Claims)
 	if err != nil {
 		return OperatorReimbursement{}, err
 	}
@@ -123,6 +118,10 @@ func (s *OperatorReimbursementService) createTx(ctx context.Context, tx pgx.Tx,
 		return OperatorReimbursement{}, err
 	}
 	if err := ensureOperatorClaimsUnclaimed(ctx, tx, input.Claims); err != nil {
+		return OperatorReimbursement{}, err
+	}
+	account, err := lockTouristPayoutDestinationAccount(ctx, tx, input.PayoutAccountReference)
+	if err != nil {
 		return OperatorReimbursement{}, err
 	}
 	row := storedOperatorReimbursement{
@@ -156,6 +155,7 @@ func (s *OperatorReimbursementService) createTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return OperatorReimbursement{}, err
 	}
+	view.PayoutInstructionState = PayoutInstructionStateQueued
 	if err := writeOperatorReimbursementHistory(ctx, tx, s.writer, HistoryChange{
 		Record: audit.HistoryRecord{
 			Target: view.Reference, TargetKind: operatorReimbursementTargetKind,
@@ -183,10 +183,12 @@ func operatorReimbursementClaimAmounts(ctx context.Context, tx pgx.Tx,
 		return nil, 0, domain.ErrUnavailable
 	}
 	claims := make([]storedOperatorReimbursementClaim, 0, len(refs))
-	total := int64(0)
 	for index, ref := range refs {
 		pointer := operatorClaimPointer(index)
-		row := rows[ref]
+		row, found := rows[ref]
+		if !found {
+			return nil, 0, domain.ErrNotFound
+		}
 		if err := operatorReimbursementClaimRefusal(row, actor, pointer); err != nil {
 			return nil, 0, err
 		}
@@ -203,27 +205,22 @@ func operatorReimbursementClaimAmounts(ctx context.Context, tx pgx.Tx,
 				Detail: operatorReimbursementNoAmountDetail,
 			})
 		}
-		if amount > math.MaxInt64-total {
-			return nil, 0, domain.ErrUnavailable
-		}
-		total += amount
 		claims = append(claims, storedOperatorReimbursementClaim{
 			Claim: ref, AmountMinor: amount,
 		})
 	}
-	return claims, total, nil
+	total, err := operatorReimbursementTotal(claims)
+	return claims, total, err
 }
 
 func ensureOperatorClaimsUnclaimed(ctx context.Context, tx pgx.Tx, refs []string) error {
-	for _, ref := range refs {
-		claimed, err := operatorClaimReimbursed(ctx, tx, ref)
-		if err != nil {
-			return err
-		}
-		if claimed {
-			return domain.NewConflict(domain.ReasonClaimAlreadyPaid,
-				operatorReimbursementClaimsPointer, operatorReimbursementClaimPaidDetail)
-		}
+	reserved, err := touristClaimsReserved(ctx, tx, refs, "")
+	if err != nil {
+		return err
+	}
+	if reserved {
+		return domain.NewConflict(domain.ReasonClaimAlreadyPaid,
+			operatorReimbursementClaimsPointer, operatorReimbursementClaimPaidDetail)
 	}
 	return nil
 }
@@ -246,9 +243,11 @@ func (s *OperatorReimbursementService) Get(ctx context.Context, actor auth.Princ
 	if err != nil {
 		return OperatorReimbursement{}, err
 	}
-	batchReference, err := operatorReimbursementBatchReference(ctx, s.store, row.Reference)
+	batchReference, state, err := operatorReimbursementInstruction(ctx, s.store, row.Reference)
 	if err != nil {
 		return OperatorReimbursement{}, err
 	}
-	return operatorReimbursementView(row, claims, batchReference)
+	view, err := operatorReimbursementView(row, claims, batchReference)
+	view.PayoutInstructionState = state
+	return view, err
 }

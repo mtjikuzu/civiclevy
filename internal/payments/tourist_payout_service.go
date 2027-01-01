@@ -83,14 +83,29 @@ func (s *TouristPayoutService) Payout(ctx context.Context, actor auth.Principal,
 	return out, nil
 }
 
+func lockPayableTouristClaim(ctx context.Context, tx pgx.Tx, ref string) (storedTouristClaim, error) {
+	row, err := lockTouristClaim(ctx, tx, ref)
+	if err != nil {
+		return storedTouristClaim{}, err
+	}
+	if err := touristPayoutRefusal(row); err != nil {
+		return storedTouristClaim{}, err
+	}
+	reserved, err := touristClaimsReserved(ctx, tx, []string{row.Reference}, "")
+	if err != nil {
+		return storedTouristClaim{}, err
+	}
+	if reserved {
+		return storedTouristClaim{}, touristPayoutConflict()
+	}
+	return row, nil
+}
+
 func (s *TouristPayoutService) payoutTx(ctx context.Context, tx pgx.Tx,
 	cmd touristPayoutCommand, req TouristPayoutRequest,
 ) (TouristClaim, error) {
-	row, err := lockTouristClaim(ctx, tx, cmd.claim)
+	row, err := lockPayableTouristClaim(ctx, tx, cmd.claim)
 	if err != nil {
-		return TouristClaim{}, err
-	}
-	if err := touristPayoutRefusal(row); err != nil {
 		return TouristClaim{}, err
 	}
 	input, issues := validateTouristPayoutRequest(row.PayoutMode, req)

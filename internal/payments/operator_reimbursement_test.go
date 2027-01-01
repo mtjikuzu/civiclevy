@@ -703,3 +703,69 @@ func TestOperatorBankConfirmationRequiresPayingAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorReservationBlocksDirectPayoutAndConflictingRetries(t *testing.T) {
+	t.Parallel()
+	rt := newOperatorReimbursementRuntime(t)
+	view, claim, channel := rt.interruptRelease(t)
+	rec := payoutHTTP(t, NewTouristPayoutHandler(rt.store, rt.pack, rt.clock), payoutOfficerPrincipal(),
+		http.MethodPost, TouristClaimsPath+"/"+claim.Reference+"/payout", bankAccountPayoutBody(rt.account.Reference))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("direct payout after reservation = %d", rec.Code)
+	}
+
+	// A legacy payout row is enough to hold the file, even if the claim
+	// still shows exit_validated and the direct batch has not been built.
+	if _, err := rt.store.Exec(t.Context(), `INSERT INTO payments.tourist_payout
+		(claim,mode,amount_minor,paying_account,payout_account_reference,state,recorded_by,recorded_at)
+		VALUES ($1,'operator',10000,'refunds',$2,'queued','officer',$3)`, claim.Reference, rt.account.Reference, rt.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	other := rt.validatedClaim(t, "INV-2", "200.00")
+	otherView := rt.create(t, other.Reference)
+	channel.failRemaining = 1
+	if _, err := rt.batches.Release(t.Context(), fundingOfficer(payoutReleaseTestActor), "release-other", otherView.PayoutBatchReference); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.batches.RetryHandoffs(t.Context()); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), view.PayoutBatchReference) {
+		t.Fatalf("held handoff = %v", err)
+	}
+	assertReimbursementConfirmed(t, rt, otherView.Reference, other.Reference)
+	rt.recordBankOutcome(t, view.PayoutBatchReference, "accepted", "sent", "confirmed")
+	if err := rt.batches.RetryHandoffs(t.Context()); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("conflicting repair = %v", err)
+	}
+	if calls, writes, _ := channel.counts(); calls != 3 || writes != 1 || countTouristRefundInstructions(t, rt, claim.Reference) != 0 {
+		t.Fatalf("conflicting payout escaped hold, calls=%d writes=%d", calls, writes)
+	}
+}
+
+func TestTouristReleaseRechecksFrozenInstruction(t *testing.T) {
+	t.Parallel()
+	rt := newOperatorReimbursementRuntime(t)
+	first := rt.validatedClaim(t, "INV-1", "100.00")
+	second := rt.validatedClaim(t, "INV-2", "200.00")
+	operator := rt.create(t, first.Reference)
+	rec := payoutHTTP(t, NewTouristPayoutHandler(rt.store, rt.pack, rt.clock), payoutOfficerPrincipal(),
+		http.MethodPost, TouristClaimsPath+"/"+second.Reference+"/payout", bankAccountPayoutBody(rt.account.Reference))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("queue direct = %d", rec.Code)
+	}
+	direct, err := rt.batches.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), "prepare", PayoutBatchRequest{Claims: []string{second.Reference}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, batch := range []string{operator.PayoutBatchReference, direct.Reference} {
+		err := rt.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			lines, err := listPayoutInstructions(ctx, tx, batch)
+			if err != nil {
+				return err
+			}
+			lines[0].AmountMinor++
+			return guardTouristSend(ctx, tx, rt.pack, lines)
+		})
+		if !errors.Is(err, domain.ErrConflict) {
+			t.Fatalf("mismatched instruction %s: %v", batch, err)
+		}
+	}
+}

@@ -248,8 +248,17 @@ func refundClaimReferences(claims []batchClaim) []string {
 func (s *PayoutBatchService) lockPayoutAccounts(ctx context.Context, tx pgx.Tx,
 	claims []batchClaim,
 ) ([]storedPayoutAccount, error) {
-	accounts := make([]storedPayoutAccount, 0, len(claims))
-	for _, claim := range claims {
+	// Lock in destination order but preserve file line order.
+	order := make([]int, len(claims))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(i, j int) int {
+		return strings.Compare(claims[i].payoutAccountRef, claims[j].payoutAccountRef)
+	})
+	accounts := make([]storedPayoutAccount, len(claims))
+	for _, i := range order {
+		claim := claims[i]
 		var row storedPayoutAccount
 		var err error
 		switch claim.kind {
@@ -263,7 +272,7 @@ func (s *PayoutBatchService) lockPayoutAccounts(ctx context.Context, tx pgx.Tx,
 		if err != nil {
 			return nil, err
 		}
-		accounts = append(accounts, row)
+		accounts[i] = row
 	}
 	return accounts, nil
 }
@@ -306,13 +315,17 @@ func (s *PayoutBatchService) loadPreparedClaims(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return nil, err
 	}
+	tourists, err := lockTouristClaims(ctx, tx, refs)
+	if err != nil {
+		return nil, err
+	}
 	liveTourist, err := liveTouristPayoutBatchClaims(ctx, tx, refs)
 	if err != nil {
 		return nil, err
 	}
 	ordered := make([]batchClaim, 0, len(refs))
 	for i, ref := range refs {
-		claim, err := s.preparedBatchClaim(ctx, tx, ref, claims[ref], live[ref], liveTourist[ref])
+		claim, err := s.preparedBatchClaim(ctx, tx, claims[ref], tourists[ref], live[ref] || liveTourist[ref])
 		if err != nil {
 			return nil, err
 		}
@@ -325,45 +338,29 @@ func (s *PayoutBatchService) loadPreparedClaims(ctx context.Context, tx pgx.Tx,
 }
 
 func (s *PayoutBatchService) preparedBatchClaim(ctx context.Context, tx pgx.Tx,
-	ref string, refund RefundClaim, live, liveTourist bool,
+	refund RefundClaim, row storedTouristClaim, live bool,
 ) (*batchClaim, error) {
 	if refund.Reference != "" {
 		if !payoutBatchClaimReady(s.pack, refund) || live {
 			return nil, nil
 		}
 		refundCopy := refund
-		return &batchClaim{kind: batchClaimRefund, reference: ref,
+		return &batchClaim{kind: batchClaimRefund, reference: refund.Reference,
 			taxpayer: refund.TaxpayerReference, payoutAccountRef: refund.PayoutAccountReference,
 			amountMinor: *refund.residualMinor, refund: &refundCopy}, nil
 	}
-	row, payout, found, err := lockTouristBatchClaim(ctx, tx, ref)
+	if row.Reference == "" || live {
+		return nil, nil
+	}
+	payout, err := queuedTouristPayout(ctx, tx, s.pack, row)
+	if errors.Is(err, domain.ErrConflict) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !found || !touristPayoutReady(s.pack, row, payout) || liveTourist {
-		return nil, nil
-	}
-	return &batchClaim{kind: batchClaimTourist, reference: ref,
+	return &batchClaim{kind: batchClaimTourist, reference: row.Reference,
 		payoutAccountRef: payout.PayoutAccountReference, amountMinor: payout.AmountMinor}, nil
-}
-
-func lockTouristBatchClaim(ctx context.Context, tx pgx.Tx, reference string,
-) (storedTouristClaim, storedTouristPayout, bool, error) {
-	row, err := lockTouristClaim(ctx, tx, reference)
-	if errors.Is(err, domain.ErrNotFound) {
-		return storedTouristClaim{}, storedTouristPayout{}, false, nil
-	}
-	if err != nil {
-		return storedTouristClaim{}, storedTouristPayout{}, false, err
-	}
-	payout, err := lockTouristPayout(ctx, tx, reference)
-	if errors.Is(err, domain.ErrNotFound) {
-		return row, storedTouristPayout{}, true, nil
-	}
-	if err != nil {
-		return storedTouristClaim{}, storedTouristPayout{}, false, err
-	}
-	return row, payout, true, nil
 }
 
 func claimPointer(index int) string {

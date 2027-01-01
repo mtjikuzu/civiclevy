@@ -135,7 +135,10 @@ func (s *PayoutBatchService) guardReleaseClaims(ctx context.Context, tx pgx.Tx,
 	if decided {
 		return payoutBatchApproverReleased()
 	}
-	return guardPayoutBatchClaims(ctx, tx, refs)
+	if err := guardPayoutBatchClaims(ctx, tx, refs); err != nil {
+		return err
+	}
+	return guardTouristSend(ctx, tx, s.pack, in.instructions)
 }
 
 func (s *PayoutBatchService) signReleaseFile(ctx context.Context,
@@ -354,12 +357,17 @@ func (s *PayoutBatchService) RetryHandoffs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var held []error
 	for _, reference := range rows {
 		if err := s.handOff(ctx, reference); err != nil {
-			return err
+			if !errors.Is(err, domain.ErrConflict) {
+				return err
+			}
+			// A held batch must not prevent unrelated handoffs.
+			held = append(held, fmt.Errorf("payout batch %s: %w", reference, err))
 		}
 	}
-	return nil
+	return errors.Join(held...)
 }
 
 func (s *PayoutBatchService) handOff(ctx context.Context, reference string) error {
@@ -386,10 +394,7 @@ func (s *PayoutBatchService) handOff(ctx context.Context, reference string) erro
 			slices.ContainsFunc(instructions, hasPayoutOutcome) {
 			return s.reconcileHandoff(ctx, tx, row, handoff, instructions, now)
 		}
-		if s.channel == nil {
-			return domain.ErrUnavailable
-		}
-		if err := payoutBatchFileValid(row); err != nil {
+		if err := s.guardHandoff(ctx, tx, row, instructions); err != nil {
 			return err
 		}
 		payload := PayoutHandoff{
@@ -404,6 +409,18 @@ func (s *PayoutBatchService) handOff(ctx context.Context, reference string) erro
 		return s.confirmHandoff(bookkeeping, tx, reference, instructions, now)
 	})
 	return errors.Join(channelErr, err)
+}
+
+func (s *PayoutBatchService) guardHandoff(ctx context.Context, tx pgx.Tx, row storedPayoutBatch,
+	instructions []storedPayoutInstruction,
+) error {
+	if s.channel == nil {
+		return domain.ErrUnavailable
+	}
+	if err := payoutBatchFileValid(row); err != nil {
+		return err
+	}
+	return guardTouristSend(ctx, tx, s.pack, instructions)
 }
 
 func hasPayoutOutcome(instruction storedPayoutInstruction) bool {
