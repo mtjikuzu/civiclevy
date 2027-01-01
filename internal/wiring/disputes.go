@@ -16,7 +16,8 @@ func WithAuditStore(st *store.Store) BuildOption {
 
 func auditOutboxSource(st *store.Store) delivery.Source {
 	return delivery.Source{
-		Name: simaudit.SourceName, CloudEventsSource: disputecontract.Source, Store: st,
+		OfficeScope: systemOnlyScope,
+		Name:        simaudit.SourceName, CloudEventsSource: disputecontract.Source, Store: st,
 		Tables: delivery.TableNames{Outbox: "audit.outbox", Deliveries: "audit.event_delivery", Attempts: "audit.event_delivery_attempt", DeadLetters: "audit.event_dead_letter"},
 		Decode: func(raw []byte) (delivery.Event, error) {
 			event, err := decodeSenderEnvelope(raw, disputecontract.TypePrefix)

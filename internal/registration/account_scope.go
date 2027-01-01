@@ -8,6 +8,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/registration/assignment"
 )
 
 // AccountScopeForService resolves current ownership and only this caller's
@@ -47,4 +48,12 @@ func (s *Service) AccountOfficeForService(ctx context.Context, taxpayer string) 
 		return "", nil
 	}
 	return office, err
+}
+
+// AssignedSubjectsForService exposes the same assignment check to service clients.
+func (s *Service) AssignedSubjectsForService(ctx context.Context, office string, subjects []domain.OfficeSubject) ([]string, error) {
+	if s == nil || s.store == nil {
+		return nil, domain.ErrUnavailable
+	}
+	return assignment.Subjects(ctx, s.store, office, subjects)
 }

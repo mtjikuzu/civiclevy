@@ -107,10 +107,22 @@ func confirmPayoutHandoff(ctx context.Context, db store.DBTX,
 ) error {
 	tag, err := db.Exec(ctx, `UPDATE `+payoutHandoffTable+`
 		SET state=$2, attempts=attempts+1, last_error='', last_attempt_at=$3, confirmed_at=$3
-		WHERE batch_reference=$1`,
-		batchReference, payoutHandoffStateConfirmed, at)
+		WHERE batch_reference=$1 AND state=$4`,
+		batchReference, payoutHandoffStateConfirmed, at, payoutHandoffStatePending)
 	if err == nil && tag.RowsAffected() != 1 {
 		return domain.ErrNotFound
+	}
+	return err
+}
+
+// Bank evidence confirms receipt of the message without inventing another
+// channel attempt or erasing the last transport error.
+func reconcilePayoutHandoff(ctx context.Context, tx pgx.Tx, reference string, at time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE `+payoutHandoffTable+`
+		SET state=$2, confirmed_at=$3 WHERE batch_reference=$1 AND state=$4`,
+		reference, payoutHandoffStateConfirmed, at, payoutHandoffStatePending)
+	if err == nil && tag.RowsAffected() != 1 {
+		return domain.ErrConflict
 	}
 	return err
 }

@@ -825,6 +825,13 @@ func jp12RegistryTaskKey(t *testing.T, a *app, caseRef string) string {
 
 func paySingleClaim(t *testing.T, a *app, owner, claimRef, amount, day string) {
 	t.Helper()
+	batch := releaseSingleClaim(t, a, claimRef, amount)
+	assertFrozenPayout(t, a, batch.Reference)
+	settleSingleClaim(t, a, owner, batch, day)
+}
+
+func releaseSingleClaim(t *testing.T, a *app, claimRef, amount string) paymentsmodule.PayoutBatch {
+	t.Helper()
 	funded := journeyStepRequest(t, a, "fund claim", http.MethodPost,
 		paymentsmodule.RefundFundingsPath, cast.TreasuryOfficer.Token,
 		map[string]any{jp12ClaimsField: []string{claimRef}})
@@ -848,6 +855,16 @@ func paySingleClaim(t *testing.T, a *app, owner, claimRef, amount, day string) {
 	if released.ReleasedBy == "" || released.ReleasedBy == batch.PreparedBy {
 		t.Fatalf("payout signer = %s, preparer = %s", released.ReleasedBy, batch.PreparedBy)
 	}
+	if released.Reference != batch.Reference || released.Total != amount || len(released.Instructions) != 1 ||
+		released.Instructions[0].ClaimReference != claimRef || released.Instructions[0].Amount != amount {
+		t.Fatalf("released batch differs from prepared batch: %+v", released)
+	}
+	return batch
+}
+
+func settleSingleClaim(t *testing.T, a *app, owner string, batch paymentsmodule.PayoutBatch, day string) {
+	t.Helper()
+	claimRef, amount := batch.Instructions[0].ClaimReference, batch.Total
 	status := pain002Status(a.pack, pain002Spec{
 		MessageID: "STATUS-" + claimRef, CreatedOn: day + "T11:00:00Z",
 		OriginalMessageID: batch.Reference,

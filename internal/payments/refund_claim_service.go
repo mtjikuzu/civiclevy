@@ -314,21 +314,47 @@ func (s refundClaims) officerRefundClaims(ctx context.Context, actor auth.Princi
 	if balance.Taxpayer != taxpayer || !balance.Cutoff.Equal(now) {
 		return nil, domain.ErrUnavailable
 	}
-	offices := make(map[string]string, len(balance.Accounts))
-	for _, account := range balance.Accounts {
-		offices[account.AccountReference] = account.Office
+	lookup, ok := s.registry.(OfficeAssignments)
+	if !ok {
+		return nil, domain.ErrUnavailable
 	}
-	out := make([]storedRefundClaim, 0, len(rows))
-	for _, row := range rows {
-		office := offices[row.AccountReference]
-		if office != "" && actor.InOffice(auth.Office(office)) && actor.OfficeScoped(auth.Office(office)) {
-			out = append(out, row)
-		}
+	subjects, err := refundOfficeSubjects(balance, rows)
+	if err != nil {
+		return nil, err
 	}
-	if len(out) == 0 {
+	allowed, err := lookup.AssignedSubjectsForService(ctx, string(actor.Office), subjects)
+	if err != nil {
+		return nil, err
+	}
+	if len(allowed) != 1 || allowed[0] != taxpayer {
 		return nil, domain.ErrNotFound
 	}
-	return out, nil
+	return rows, nil
+}
+
+// The account links the claim to a registration. Its projected office can be
+// stale after a transfer. Only Registry can authorize this taxpayer-wide list.
+func refundOfficeSubjects(balance RefundableBalance, rows []storedRefundClaim) ([]domain.OfficeSubject, error) {
+	accounts := make(map[string]RefundableAccount, len(balance.Accounts))
+	for _, account := range balance.Accounts {
+		if _, duplicate := accounts[account.AccountReference]; duplicate {
+			return nil, domain.ErrNotFound
+		}
+		accounts[account.AccountReference] = account
+	}
+	subjects := make([]domain.OfficeSubject, 0, len(rows))
+	for _, row := range rows {
+		account := accounts[row.AccountReference]
+		if account.RegistrationReference == "" || account.TaxType != row.TaxType || row.Taxpayer != balance.Taxpayer ||
+			(row.RegistrationReference != "" && row.RegistrationReference != account.RegistrationReference) {
+			return nil, domain.ErrNotFound
+		}
+		subjects = append(subjects, domain.OfficeSubject{
+			Reference: balance.Taxpayer, Registration: account.RegistrationReference,
+			Taxpayer: row.Taxpayer, TaxType: row.TaxType,
+		})
+	}
+	return subjects, nil
 }
 
 func refundAgentClaims(rows []storedRefundClaim, mandates []AccountMandate,

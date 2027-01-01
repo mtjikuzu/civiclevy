@@ -132,3 +132,8 @@ type ClosureRefundRequest struct {
 	TaxType         string `json:"tax_type"`
 	Amount          string `json:"amount"`
 }
+
+// OfficeAssignments checks the current office of a group of source records.
+type OfficeAssignments interface {
+	AssignedSubjectsForService(context.Context, string, []domain.OfficeSubject) ([]string, error)
+}

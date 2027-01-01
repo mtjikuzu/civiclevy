@@ -259,12 +259,36 @@ type statusApplication struct {
 }
 
 func (a *statusApplication) apply(ctx context.Context) error {
+	if err := a.confirmReceipt(ctx); err != nil {
+		return err
+	}
 	for _, item := range a.in.report.Transactions {
 		if err := a.applyTransaction(ctx, item); err != nil {
 			return err
 		}
 	}
 	return a.advanceBatch(ctx)
+}
+
+// Batch and transaction identities have been resolved under the batch lock.
+// Even one settled or rejected line proves the bank received the frozen file.
+func (a *statusApplication) confirmReceipt(ctx context.Context) error {
+	report := a.in.report
+	terminal := slices.ContainsFunc(report.Transactions, func(item iso20022.TransactionStatus) bool {
+		return payoutStatusTransactionSettled(item.Status) || payoutStatusTransactionRejected(item.Status)
+	})
+	if !terminal && !payoutStatusGroupAccepted(report.GroupStatus) && report.GroupStatus != payoutStatusRejectedCode {
+		return nil
+	}
+	handoff, err := releasedHandoff(ctx, a.tx, a.batch)
+	if err != nil || handoff.State == payoutHandoffStateConfirmed {
+		return err
+	}
+	if err := reconcilePayoutHandoff(ctx, a.tx, handoff.BatchReference, a.now); err != nil {
+		return err
+	}
+	a.applied = true
+	return nil
 }
 
 func (a *statusApplication) applyTransaction(ctx context.Context,

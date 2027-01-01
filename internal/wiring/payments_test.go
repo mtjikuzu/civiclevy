@@ -652,7 +652,7 @@ func assertClaimRefusal(t *testing.T, st *store.Store) {
 		WHERE event_type='io.civiclevy.accounting.instruction_refused'`).Scan(&envelope); err != nil {
 		t.Fatal(err)
 	}
-	event, err := accountingOutboxSource(st).Decode(envelope)
+	event, err := accountingOutboxSource(st, nil).Decode(envelope)
 	if err != nil || event.PayloadError != nil {
 		t.Fatalf("refusal envelope = %v, %v", err, event.PayloadError)
 	}

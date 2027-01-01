@@ -327,3 +327,15 @@ func paymentsClosureRefundRequests(requests []registration.DeregistrationRefundR
 	}
 	return out
 }
+
+// AssignedSubjectsForService checks the current office of Payments records.
+func (f *RegistryFacts) AssignedSubjectsForService(ctx context.Context, office string, subjects []domain.OfficeSubject) ([]string, error) {
+	if err := registryFactsAvailable(f, "office assignment"); err != nil {
+		return nil, err
+	}
+	source, ok := f.registry.(payments.OfficeAssignments)
+	if !ok {
+		return nil, domain.ErrUnavailable
+	}
+	return source.AssignedSubjectsForService(ctx, office, subjects)
+}

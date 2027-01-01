@@ -92,9 +92,9 @@ func accountingChargeRunRoutes(st *store.Store, c clock.Clock) []server.Option {
 
 // accountingOutboxSource describes the accounting outbox to the shared
 // delivery dispatcher.
-func accountingOutboxSource(st *store.Store) delivery.Source {
+func accountingOutboxSource(st, filingStore *store.Store) delivery.Source {
 	return delivery.Source{
-		OfficeScope:       accountingOfficeScope,
+		OfficeScope:       currentOfficeScope(accountingSubjects(filingStore)),
 		Name:              accountingcontract.SourceName,
 		CloudEventsSource: accountingcontract.Source,
 		Store:             st,

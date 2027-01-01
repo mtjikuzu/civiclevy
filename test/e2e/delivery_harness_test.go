@@ -64,6 +64,8 @@ func (a *app) checkDrained(ctx context.Context, t *testing.T) {
 	// A disbursement stays sent. Its answer is the paid claim's settlement
 	// notice, committed in the same transaction as the paid transition.
 	checkInstructions(ctx, t, a.services.PaymentsStore, `
+		SELECT 'payout handoff ' || batch_reference FROM payments.payout_handoff WHERE state='pending'
+		UNION ALL
 		SELECT 'Payments ' || message || ' ' || reference FROM payments.instruction i
 		WHERE state='sent' AND NOT (message='refund_disbursed' AND EXISTS (
 		  SELECT 1 FROM payments.outbox o WHERE o.subject=i.reference
