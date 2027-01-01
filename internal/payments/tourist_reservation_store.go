@@ -91,7 +91,7 @@ type lockedReimbursementLine struct {
 }
 
 // Operator batches contain one instruction. Lock all its lines before
-// checking the owner and state, even if the channel already has the file.
+// checking the owner, mode and state, even if the channel already has the file.
 func lockReimbursementLines(ctx context.Context, tx pgx.Tx, row storedOperatorReimbursement,
 ) ([]lockedReimbursementLine, error) {
 	lines, err := loadOperatorReimbursementClaims(ctx, tx, row.Reference)
@@ -121,7 +121,8 @@ func lockReimbursementLines(ctx context.Context, tx pgx.Tx, row storedOperatorRe
 	locked := make([]lockedReimbursementLine, len(lines))
 	for i, line := range lines {
 		claim := claims[line.Claim]
-		if claim.OperatorPrincipal != row.SubmittedBy || claim.State != want ||
+		if claim.PayoutMode != countrypack.TouristRefundPayoutOperator ||
+			claim.OperatorPrincipal != row.SubmittedBy || claim.State != want ||
 			claim.Currency != row.Currency || claim.FractionalDigits != row.FractionalDigits {
 			return nil, touristPayoutConflict()
 		}

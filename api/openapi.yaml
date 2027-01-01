@@ -8711,7 +8711,7 @@ paths:
       operationId: post_api_v1_tourist_claims_claim_payout
       tags: [Payments]
       summary: Pay a tourist claim
-      description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once; a cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim waiting for an inspection answers 409 inspection_pending, a claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. A claim reserved for an operator reimbursement answers 409 invalid_state. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
+      description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once. Reusing a card receipt digest for another card claim returns 409 evidence_conflict at /evidence_sha256 regardless of letter case. A cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim waiting for an inspection answers 409 inspection_pending, a claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. A claim reserved for an operator reimbursement answers 409 invalid_state. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
       x-access-policy:
@@ -8763,7 +8763,7 @@ paths:
       operationId: post_api_v1_operator_reimbursements
       tags: [Payments]
       summary: Claim an operator reimbursement
-      description: An operator claims one reimbursement for a list of its exit-validated, unpaid tourist claims and names a verified payout account. The request reserves all claims. An individually queued claim refuses the list with 409 exit_not_validated. One prepared payout instruction carries the total until a treasury officer releases it. On channel confirmation or bank acceptance or settlement each claim is paid, tourist_refund_paid is sent for each claim, and tourist_claim_paid is published. A claim whose exit is not validated answers 409 exit_not_validated at its claim pointer, a claim of another operator answers 403 not_claim_operator, and a claim already paid or reserved for reimbursement answers 409 claim_already_paid.
+      description: An operator claims one reimbursement for a list of its exit-validated, unpaid tourist claims with payout mode operator and names a verified payout account. An exit-validated claim with another payout mode refuses the list with 409 invalid_state at /claims/{index}. A mode mismatch in an existing reimbursement blocks release and confirmation with 409 invalid_state pending reconciliation. The request reserves all claims. An individually queued claim refuses the list with 409 exit_not_validated. One prepared payout instruction carries the total until a treasury officer releases it. On channel confirmation or bank acceptance or settlement each claim is paid, tourist_refund_paid is sent for each claim, and tourist_claim_paid is published. A claim whose exit is not validated answers 409 exit_not_validated at its claim pointer, a claim of another operator answers 403 not_claim_operator, and a claim already paid or reserved for reimbursement answers 409 claim_already_paid.
       x-access-policy:
         roles: [refund_operator]
         ownership: none
@@ -21635,7 +21635,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        evidence_sha256: {type: string, pattern: '^[a-fA-F0-9]{64}$', description: Required for card and cash desk payments; the SHA-256 digest of the recorded payment evidence.}
+        evidence_sha256: {type: string, pattern: '^[a-fA-F0-9]{64}$', description: SHA-256 digest of the payment evidence required for card and cash desk payments. Each card receipt is valid for one card claim.}
         payout_account_reference: {type: string, minLength: 1, description: Verified payout account destination for a bank transfer or operator payout.}
     TouristInspectionRequest:
       type: object
@@ -21770,7 +21770,7 @@ components:
           type: array
           minItems: 1
           items: {type: string, minLength: 1}
-          description: References of the operator's exit-validated, unpaid tourist claims.
+          description: References of the operator's exit-validated, unpaid tourist claims with payout mode operator.
     OperatorReimbursementClaim:
       type: object
       additionalProperties: false

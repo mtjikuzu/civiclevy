@@ -24,6 +24,7 @@ import (
 
 type operatorReimbursementRuntime struct {
 	store       *Store
+	url         string
 	pack        *countrypack.Pack
 	clock       clock.Clock
 	account     PayoutAccount
@@ -38,7 +39,8 @@ type operatorReimbursementRuntime struct {
 
 func newOperatorReimbursementRuntime(t *testing.T) *operatorReimbursementRuntime {
 	t.Helper()
-	st, pack, c := payoutTestRuntime(t)
+	st, url := jobTestStore(t)
+	pack, c := paymentTestPack(t)
 	accounts := NewPayoutAccountService(PayoutAccountDeps{
 		Store: st, Pack: pack, Clock: c, Registry: payoutRegistry(),
 		StepUp: payoutTestStepUp{valid: payoutTestCode},
@@ -63,7 +65,7 @@ func newOperatorReimbursementRuntime(t *testing.T) *operatorReimbursementRuntime
 		Store: st, Pack: pack, Clock: c, Signer: signer, Channel: channel,
 	})
 	return &operatorReimbursementRuntime{
-		store: st, pack: pack, clock: c, account: account, operator: operator,
+		store: st, url: url, pack: pack, clock: c, account: account, operator: operator,
 		claims:  NewTouristClaimHandler(st, pack, c, claimRegistry{}),
 		border:  NewBorderCheckHandler(st, pack, c),
 		handler: NewOperatorReimbursementHandler(st, pack, c),
@@ -84,10 +86,15 @@ func (rt *operatorReimbursementRuntime) issueClaimAmounts(t *testing.T, invoice,
 	spend, vat string,
 ) TouristClaim {
 	t.Helper()
+	return rt.issueClaimMode(t, countrypack.TouristRefundPayoutOperator, invoice, spend, vat)
+}
+
+func (rt *operatorReimbursementRuntime) issueClaimMode(t *testing.T, mode, invoice, spend, vat string) TouristClaim {
+	t.Helper()
 	body := fmt.Sprintf(`{"traveller_document":"TRAVEL-1234","planned_departure":"2026-12-20",
-		"payout_mode":"operator",
+		"payout_mode":%q,
 		"invoices":[{"seller_registration":"VAT-SHOP","invoice_number":%q,
-		"invoice_day":"2026-12-10","spend":%q,"vat":%q}]}`, invoice, spend, vat)
+		"invoice_day":"2026-12-10","spend":%q,"vat":%q}]}`, mode, invoice, spend, vat)
 	rec := payoutHTTP(t, rt.claims, rt.operatorAct, http.MethodPost, TouristClaimsPath, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("issue claim %s = %d %s", invoice, rec.Code, rec.Body)
@@ -319,6 +326,9 @@ func TestOperatorReimbursementRefusesUnvalidatedClaimAndCreatesNothing(t *testin
 	rt := newOperatorReimbursementRuntime(t)
 	validated := rt.validatedClaim(t, "INV-1", "100.00")
 	pending := rt.issueClaim(t, "INV-2", "100.00")
+	if pending.State != TouristClaimStateIssued {
+		t.Fatalf("pending claim state = %s", pending.State)
+	}
 	rec := rt.post(t, rt.operatorAct,
 		operatorReimbursementBody(rt.account.Reference, validated.Reference, pending.Reference))
 	if rec.Code != http.StatusConflict {
@@ -329,11 +339,78 @@ func TestOperatorReimbursementRefusesUnvalidatedClaimAndCreatesNothing(t *testin
 		problem.Errors[0].Pointer != "/claims/1" || problem.Errors[0].Reason != "exit_not_validated" {
 		t.Fatalf("problem = %+v, %v", problem, err)
 	}
-	assertNoOperatorReimbursementCreated(t, rt, validated.Reference, pending.Reference)
+	assertNoOperatorReimbursementCreated(t, rt, validated, pending)
+}
+
+func TestOperatorReimbursementRequiresOperatorMode(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"card", "cash_desk", "bank_transfer"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			rt := newOperatorReimbursementRuntime(t)
+			first := rt.validatedClaim(t, "INV-1", "100.00")
+			second := rt.validateExit(t, rt.issueClaimMode(t, mode, "INV-2", "100.00", "100.00"))
+			rec := rt.post(t, rt.operatorAct,
+				operatorReimbursementBody(rt.account.Reference, first.Reference, second.Reference))
+			assertBatchProblem(t, rec, http.StatusConflict, "/claims/1", "invalid_state")
+			assertNoOperatorReimbursementCreated(t, rt, first, second)
+		})
+	}
+}
+
+func TestOperatorReimbursementHoldsLegacyDeskClaim(t *testing.T) {
+	t.Parallel()
+	rt := newOperatorReimbursementRuntime(t)
+	claim := rt.validatedClaim(t, "INV-1", "100.00")
+	view := rt.create(t, claim.Reference)
+	rt.setLegacyCardMode(t, claim.Reference)
+	rec := payoutHTTP(t, NewTouristPayoutHandler(rt.store, rt.pack, rt.clock), payoutOfficerPrincipal(),
+		http.MethodPost, TouristClaimsPath+"/"+claim.Reference+"/payout", evidencePayoutBody())
+	assertBatchProblem(t, rec, http.StatusConflict, "/state", "invalid_state")
+
+	channel := &releaseTestChannel{}
+	rt.batches.channel = channel
+	_, err := rt.batches.Release(t.Context(), fundingOfficer(payoutReleaseTestActor), "release", view.PayoutBatchReference)
+	if conflictReason(err) != domain.ReasonInvalidState {
+		t.Fatalf("release of card claim = %v", err)
+	}
+	if calls, _, _ := channel.counts(); calls != 0 || countTouristRefundInstructions(t, rt, claim.Reference) != 0 {
+		t.Fatalf("held reimbursement reached payment, channel calls=%d", calls)
+	}
+}
+
+// Recreate a card claim already reserved by an earlier reimbursement.
+func (rt *operatorReimbursementRuntime) setLegacyCardMode(t *testing.T, claim string) {
+	t.Helper()
+	admin := openPaymentReceiptAdmin(t, rt.url)
+	if _, err := admin.Exec(t.Context(), `UPDATE payments.tourist_claim SET payout_mode='card'
+		WHERE reference=$1`, claim); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOperatorReimbursementHoldsLegacyDeskHandoff(t *testing.T) {
+	t.Parallel()
+	rt := newOperatorReimbursementRuntime(t)
+	view, claim, channel := rt.interruptRelease(t)
+	rt.setLegacyCardMode(t, claim.Reference)
+	if err := rt.batches.RetryHandoffs(t.Context()); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("retry of card claim = %v", err)
+	}
+	svc := NewPayoutStatusService(PayoutStatusDeps{Store: rt.store, Pack: rt.pack, Clock: rt.clock})
+	report := payoutStatusTestXML("accepted", view.PayoutBatchReference, "2026-12-20T12:00:00Z", "ACCP")
+	_, err := svc.Load(t.Context(), fundingOfficer(payoutReleaseTestActor), "accepted", report)
+	if conflictReason(err) != domain.ReasonInvalidState {
+		t.Fatalf("bank acceptance of card claim = %v", err)
+	}
+	if calls, writes, _ := channel.counts(); calls != 1 || writes != 0 ||
+		countClaimsPaid(t, rt, claim.Reference) != 0 || countTouristRefundInstructions(t, rt, claim.Reference) != 0 {
+		t.Fatalf("held handoff escaped, calls=%d writes=%d", calls, writes)
+	}
 }
 
 func assertNoOperatorReimbursementCreated(t *testing.T, rt *operatorReimbursementRuntime,
-	claims ...string,
+	claims ...TouristClaim,
 ) {
 	t.Helper()
 	var reimbursements, lines, batches, instructions, sent int
@@ -349,12 +426,12 @@ func assertNoOperatorReimbursementCreated(t *testing.T, rt *operatorReimbursemen
 		t.Fatalf("created rows = reimbursements %d lines %d batches %d instructions %d sent %d, %v",
 			reimbursements, lines, batches, instructions, sent, err)
 	}
-	for i, want := range []string{TouristClaimStateExitValidated, TouristClaimStateIssued} {
+	for i, claim := range claims {
 		var state string
 		if err := rt.store.QueryRow(t.Context(),
 			`SELECT state FROM payments.tourist_claim WHERE reference = $1`,
-			claims[i]).Scan(&state); err != nil || state != want {
-			t.Fatalf("claim %d state = %s, %v; want %s", i, state, err, want)
+			claim.Reference).Scan(&state); err != nil || state != claim.State {
+			t.Fatalf("claim %d state = %s, %v; want %s", i, state, err, claim.State)
 		}
 	}
 }

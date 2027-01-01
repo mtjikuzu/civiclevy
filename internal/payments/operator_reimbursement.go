@@ -122,6 +122,10 @@ func operatorReimbursementClaimRefusal(row storedTouristClaim, actor domain.Prin
 	}
 	switch row.State {
 	case TouristClaimStateExitValidated:
+		if row.PayoutMode != countrypack.TouristRefundPayoutOperator {
+			return domain.NewConflict(domain.ReasonInvalidState, pointer,
+				"Only claims with the operator payout mode can be reimbursed.")
+		}
 		return nil
 	case TouristClaimStatePaid:
 		return domain.NewConflict(domain.ReasonClaimAlreadyPaid, pointer,

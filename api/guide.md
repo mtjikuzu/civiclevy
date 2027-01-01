@@ -1814,8 +1814,12 @@ reimbursement answers `409 invalid_state`, even if the claim still reads
 `exit_validated`.
 
 A `card` credit or `cash_desk` payment supplies the SHA-256 digest of the
-payment evidence in `evidence_sha256` and is confirmed at once. A cash desk
-payout above `payments.touristRefunds.cashCap` answers
+payment evidence in `evidence_sha256` and is confirmed at once. Each card
+receipt can pay only one card claim. Reusing the digest, even with different
+letter casing, returns `409 evidence_conflict` at `/evidence_sha256`. The
+second claim remains `exit_validated`.
+
+A cash desk payout above `payments.touristRefunds.cashCap` answers
 `409 cash_cap_exceeded`. The paying account is the pack bank account whose
 purpose is `refund`.
 
@@ -1830,16 +1834,22 @@ the ledger, and publishes `tourist_claim_paid`.
 ### Operator reimbursements
 
 A refund operator claims one reimbursement for a list of its own
-exit-validated, unpaid tourist claims with
+exit-validated, unpaid tourist claims with payout mode `operator` using
 `POST /api/v1/operator-reimbursements`. Send a verified
 `payout_account_reference` and at least one entry in `claims`. The operator is
 the authenticated principal's registered operator. A claim whose exit is not
 validated answers `409 exit_not_validated` at its claim pointer, a claim of
 another operator answers `403 not_claim_operator`, and a claim already paid
-answers `409 claim_already_paid`. A refused list creates no reimbursement or
-payout instruction. The request reserves every listed claim as soon as it
-succeeds. An individual payout already queued for any claim prevents the
-entire reimbursement with `409 exit_not_validated` at that claim.
+answers `409 claim_already_paid`. An exit-validated claim with another payout
+mode returns `409 invalid_state` at its list position, such as `/claims/1`.
+A refused list creates no reimbursement or payout instruction. The request
+reserves every listed claim as soon as it succeeds. An individual payout
+already queued for any claim prevents the entire reimbursement with
+`409 exit_not_validated` at that claim.
+
+If an existing reimbursement includes a claim with another payout mode,
+release and confirmation return `409 invalid_state`. The claim stays
+reserved for reconciliation and the service holds any pending handoff.
 
 One prepared payout batch holds a single instruction for the total of the
 listed claims, paid to the operator's account. The refundable amount is each
