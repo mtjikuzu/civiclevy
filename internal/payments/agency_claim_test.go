@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
@@ -126,6 +127,7 @@ func agencyClaimRows(t *testing.T, st *Store) int {
 
 type agencyClaimFixture struct {
 	h         http.Handler
+	svc       *AgencyClaimService
 	st        *Store
 	first     auth.Principal
 	second    auth.Principal
@@ -137,7 +139,7 @@ func newAgencyClaimFixture(t *testing.T) agencyClaimFixture {
 	t.Helper()
 	svc, st := agencyTestService(t, true)
 	return agencyClaimFixture{
-		h: NewAgencyClaimHandler(svc), st: st,
+		h: NewAgencyClaimHandler(svc), svc: svc, st: st,
 		first:     agencyTestPrincipal("officer-1", auth.Role(RoleRefundOfficer)),
 		second:    agencyTestPrincipal("officer-2", auth.Role(RoleRefundOfficer)),
 		third:     agencyTestPrincipal("officer-3", auth.Role(RoleRefundApprover)),
@@ -180,7 +182,45 @@ func TestAgencyClaimRecordAndRead(t *testing.T) {
 		t.Fatalf("officer read = %+v", got)
 	}
 	denied := agencyRequest(t, f.h, http.MethodGet, AgencyClaimsPath+"/"+created.Reference, "", f.applicant)
-	assertAgencyProblem(t, denied, http.StatusForbidden, string(domain.ReasonRoleMissing), "/roles")
+	assertAgencyProblem(t, denied, http.StatusNotFound, "", "")
+	if _, err := f.svc.Get(t.Context(), f.applicant, "req", created.Reference); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("applicant service read = %v, want not found", err)
+	}
+}
+
+func keyedAgencyRequest(t *testing.T, h http.Handler, body, key string,
+	actor auth.Principal,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), actor),
+		http.MethodPost, AgencyClaimsPath, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(idempotency.HeaderKey, key)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAgencyClaimRecordReplaysUnderIdempotencyKey(t *testing.T) {
+	t.Parallel()
+	f := newAgencyClaimFixture(t)
+	first := keyedAgencyRequest(t, f.h, agencyClaimBody(), "agency-key-1", f.first)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first keyed record = %d %s", first.Code, first.Body)
+	}
+	replay := keyedAgencyRequest(t, f.h, agencyClaimBody(), "agency-key-1", f.first)
+	if replay.Code != http.StatusCreated || replay.Body.String() != first.Body.String() {
+		t.Fatalf("replayed record = %d %s, want the first response %s", replay.Code, replay.Body, first.Body)
+	}
+	if rows := agencyClaimRows(t, f.st); rows != 1 {
+		t.Fatalf("agency claims after the replay = %d, want 1", rows)
+	}
+	other := strings.Replace(agencyClaimBody(), agencyClaimTestAmount, "1.00", 1)
+	conflict := keyedAgencyRequest(t, f.h, other, "agency-key-1", f.first)
+	assertAgencyProblem(t, conflict, http.StatusConflict, string(domain.ReasonIdempotencyKeyConflict), "/idempotency_key")
+	if rows := agencyClaimRows(t, f.st); rows != 1 {
+		t.Fatalf("agency claims after the conflicting key = %d, want 1", rows)
+	}
 }
 
 func TestAgencyClaimMakerForbiddenAndSecondApproves(t *testing.T) {

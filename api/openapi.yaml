@@ -6950,7 +6950,7 @@ paths:
       operationId: post_api_v1_agency_claims
       tags: [Payments]
       summary: Record an agency claim against a taxpayer
-      description: Mounted only when the country pack enables payments.refunds.agencyOffsets; when disabled every agency claim route answers 404 and none appears in the served route contract. A refund officer records a proposed claim; an agency the pack does not list answers 422 agency_unknown at /agency, a blank legal basis answers 422 basis_required at /basis, and a missing or malformed request digest answers 422 evidence_required at /evidence_sha256.
+      description: Mounted only when the country pack enables payments.refunds.agencyOffsets; when disabled every agency claim route answers 404 and none appears in the served route contract. A refund officer records a proposed claim; an agency the pack does not list answers 422 agency_unknown at /agency, a blank legal basis answers 422 basis_required at /basis, and a missing or malformed request digest answers 422 evidence_required at /evidence_sha256. Repeating the request with the same Idempotency-Key replays the stored claim.
       x-pack-feature: payments.refunds.agencyOffsets
       x-access-policy:
         roles: [refund_officer]
@@ -6959,6 +6959,8 @@ paths:
         separation_of_duties: false
         requires_principal: true
         description: A refund officer records an agency claim when the pack enables payments.refunds.agencyOffsets. An unknown agency answers 422 agency_unknown at /agency, a blank basis answers 422 basis_required at /basis and a missing or malformed digest answers 422 evidence_required at /evidence_sha256.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -7001,7 +7003,7 @@ paths:
       operationId: get_api_v1_agency_claims_agency_claim
       tags: [Payments]
       summary: Read one agency claim
-      description: Mounted only when the country pack enables payments.refunds.agencyOffsets; when disabled every agency claim route answers 404. Payments officers read one recorded agency claim; other authenticated callers receive 403 role_missing.
+      description: Mounted only when the country pack enables payments.refunds.agencyOffsets; when disabled every agency claim route answers 404. Payments officers, refund officers and refund approvers read one recorded agency claim; other authenticated callers, including the taxpayer, receive 404.
       x-pack-feature: payments.refunds.agencyOffsets
       parameters:
         - { name: agency_claim, in: path, required: true, schema: { type: string }, example: agencyclaim-example1234 }
@@ -7011,7 +7013,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Payments officers read one agency claim. Other authenticated callers receive 403 role_missing.
+        description: Payments officers, refund officers and refund approvers read one agency claim. Other authenticated callers, including the taxpayer, receive 404.
       responses:
         '200':
           description: Agency claim
