@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
@@ -30,6 +31,10 @@ func TestE14tRevokedCredentialCannotBecomeValid(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	assertCredentialEvents(t, st, taxpayer, signedReference(req.Signed.Serial), []credentialStep{
+		{statusPending, StatusValid, "credential_issued"},
+		{StatusValid, StatusInvalid, "credential_revoked"},
+	})
 	snapshot := func() [2]int {
 		var counts [2]int
 		if err := st.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM history_record),(SELECT count(*) FROM domain_events_outbox)`).Scan(&counts[0], &counts[1]); err != nil {
@@ -97,12 +102,43 @@ func TestRefundLapseThenRevocationKeepsSeparateHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	assertCredentialEvents(t, st, taxpayer, signedReference(signed.Serial), []credentialStep{
+		{statusPending, StatusValid, "credential_issued"},
+		{StatusValid, statusExpired, "credential_expired"},
+		{statusExpired, StatusInvalid, "credential_revoked"},
+	})
 	var states []string
 	if err := st.QueryRow(t.Context(), `SELECT array_agg(previous_state||'/'||next_state ORDER BY id) FROM history_record WHERE basis_reference=$1`, signedReference(signed.Serial)).Scan(&states); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(states, []string{"pending/valid", "valid/expired", "expired/invalid"}) {
 		t.Fatal(states)
+	}
+}
+
+type credentialStep struct{ from, to, action string }
+
+func assertCredentialEvents(t *testing.T, st *store.Store, taxpayer, reference string, steps []credentialStep) {
+	t.Helper()
+	subject := "credentials:" + taxpayer
+	var events []outbox.Event
+	err := st.QueryRow(t.Context(), `SELECT jsonb_agg(envelope ORDER BY revision, sequence)
+		FROM domain_events_outbox WHERE subject=$1`, subject).Scan(&events)
+	if err != nil || len(events) != len(steps) {
+		t.Fatalf("got %d events for %s, want %d: %v", len(events), subject, len(steps), err)
+	}
+	for i, step := range steps {
+		event := events[i]
+		data := event.Data
+		if err := event.ValidatePayload(); err != nil || event.Type != "io.civiclevy.registry."+step.action || event.Subject != subject {
+			t.Errorf("event for %v = %+v, %v", step, event, err)
+		}
+		if data.SchemaID != "TransitionData" || data.SchemaVersion != 1 || data.Action != step.action ||
+			data.PreviousState != step.from || data.NextState != step.to || data.Revision != i+1 ||
+			data.TargetKind != "credential" || data.Target != subject || data.BasisReference != reference ||
+			!slices.Equal(data.ChangedFields, []string{"status"}) {
+			t.Errorf("payload for %v = %+v", step, data)
+		}
 	}
 }
 

@@ -18,12 +18,19 @@ const requestFields = `id, request_reference, kind, state, coalesce(taxpayer_ref
 // Taxpayer work follows the registration view on transfer. General ledger
 // work stays with its originating office. A cancelled draft stays private.
 const visibleRequest = `(maker = $1 OR state = 'pending_approval') AND ` + requestOffice
+
+// Join the optional account once per registration. A nested EXISTS made
+// PostgreSQL price an account search for every registration on every
+// request, triggering JIT even for a queue containing one private draft.
 const requestOffice = `((taxpayer_reference IS NULL AND office = $2) OR EXISTS (
-		SELECT FROM registration_view v WHERE v.taxpayer_reference = request.taxpayer_reference AND v.office = $2
-			AND (request.kind NOT IN ('adjustment','penalty','waiver','write_off','reinstatement','payment_extension','credit_reallocation','suspense_clearance','reversal') OR request.payload->>'account_reference' IS NULL OR EXISTS (
-				SELECT FROM taxpayer_account a WHERE a.account_reference=request.payload->>'account_reference'
-					AND a.registration_reference=v.registration_reference AND a.tax_type=v.tax_type AND a.taxpayer_reference=v.taxpayer_reference))
-			FOR SHARE))`
+		SELECT FROM registration_view v
+		LEFT JOIN taxpayer_account a ON a.account_reference=request.payload->>'account_reference'
+			AND a.registration_reference=v.registration_reference AND a.tax_type=v.tax_type
+			AND a.taxpayer_reference=v.taxpayer_reference
+		WHERE v.taxpayer_reference=request.taxpayer_reference AND v.office=$2
+			AND (request.kind NOT IN ('adjustment','penalty','waiver','write_off','reinstatement','payment_extension','credit_reallocation','suspense_clearance','reversal')
+				OR request.payload->>'account_reference' IS NULL OR a.account_reference IS NOT NULL)
+		FOR SHARE OF v))`
 
 func (s *Requests) scanRequest(row pgx.Row) (Request, error) {
 	var r Request
@@ -57,10 +64,12 @@ func (s *Requests) getRequest(ctx context.Context, tx pgx.Tx, p auth.Principal, 
 	return r, err
 }
 
+const requestWorkSQL = `SELECT ` + requestFields + `, NULL::jsonb FROM request
+		WHERE ` + visibleRequest + ` AND state IN ('draft','sent_back','pending_approval')
+		AND ($3::bigint=0 OR id<$3) ORDER BY id DESC LIMIT 100`
+
 func (s *Requests) work(ctx context.Context, tx pgx.Tx, p auth.Principal, before int64) ([]Request, error) {
-	rows, err := tx.Query(ctx, `SELECT `+requestFields+`, NULL::jsonb FROM request
-		WHERE `+visibleRequest+` AND state IN ('draft','sent_back','pending_approval')
-		AND ($3::bigint=0 OR id<$3) ORDER BY id DESC LIMIT 100`, p.ID, p.Office, before)
+	rows, err := tx.Query(ctx, requestWorkSQL, p.ID, p.Office, before)
 	if err != nil {
 		return nil, err
 	}

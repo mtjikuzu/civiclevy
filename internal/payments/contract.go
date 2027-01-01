@@ -36,6 +36,39 @@ const (
 	SchemaRefundSettledNotified = "RefundSettledNotified"
 )
 
+// OutboxSchemas returns the schema ID for each action published by Payments.
+// The shared contract owns cleared payments and instructions to Accounting.
+func OutboxSchemas() map[string]string {
+	schemas := map[string]string{
+		ActionPaymentCleared:         SchemaPaymentCleared,
+		ChequeDishonouredAction:      SchemaChequeDishonoured,
+		PaymentOrderIssuedAction:     SchemaPaymentOrderIssued,
+		PaymentReceiptedAction:       SchemaPaymentReceipted,
+		PaymentReturnNotifiedAction:  SchemaPaymentReturnNotified,
+		PayoutAccountChangedAction:   SchemaPayoutAccountChanged,
+		PayoutAccountRequiredAction:  SchemaPayoutAccountRequired,
+		PlanApprovedAction:           SchemaPlanApproved,
+		PlanCompletedAction:          SchemaPlanCompleted,
+		PlanDefaultedAction:          SchemaPlanDefaulted,
+		PlanInGraceAction:            SchemaPlanInGrace,
+		PlanInstalmentReminderAction: SchemaPlanInstalmentReminder,
+		PlanReducedAction:            SchemaPlanReduced,
+		PlanRejectedAction:           SchemaPlanRejected,
+		RefundAuditReferredAction:    SchemaRefundAuditReferred,
+		RefundAuditSampledAction:     SchemaRefundAuditSampled,
+		RefundClaimDecidedAction:     SchemaRefundClaimDecided,
+		RefundReturnedNotifiedAction: SchemaRefundReturnedNotified,
+		RefundSetOffNotifiedAction:   SchemaRefundSetOffNotified,
+		RefundSettledNotifiedAction:  SchemaRefundSettledNotified,
+		TouristClaimIssuedAction:     SchemaTouristClaimIssued,
+		TouristClaimPaidAction:       SchemaTouristClaimPaid,
+	}
+	for action, def := range paymentcontract.Instructions() {
+		schemas[action] = def.Schema
+	}
+	return schemas
+}
+
 // PayoutAccountRequired asks the owner to register a verified refund destination.
 type PayoutAccountRequired struct {
 	SchemaID          string `json:"schema_id"`
