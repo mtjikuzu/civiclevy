@@ -308,6 +308,7 @@ type app struct {
 	pack             *countrypack.Pack
 	packAdjust       func(*countrypack.Pack)
 	filingFacts      *toggleFilingFacts
+	ledgerFacts      *toggleLedgerFacts
 	environment      map[string]string
 	server           *http.Server
 	listener         net.Listener
@@ -449,10 +450,11 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 	}
 	logger := slog.New(slog.DiscardHandler)
 	filingFacts := &toggleFilingFacts{base: wiring.NewFilingFacts(filingStore)}
+	ledgerFacts := &toggleLedgerFacts{LedgerFacts: wiring.NewLedgerFacts(accountingStore, pack)}
 	opts := []wiring.BuildOption{
 		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingStore),
 		wiring.WithEnforcementStore(enforcementStore), wiring.WithPaymentsStore(paymentsStore), wiring.WithAuditStore(auditStore),
-		wiring.WithFilingFactsForTest(filingFacts),
+		wiring.WithFilingFactsForTest(filingFacts), wiring.WithRefundLedgerFactsForTest(ledgerFacts),
 	}
 	if dir, ok := environment[accountingFixtureDir]; ok {
 		if err := storetest.EnableAccountingSimulation(t.Context(), accountingStore); err != nil {
@@ -497,6 +499,7 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		pack:             pack,
 		packAdjust:       adjust,
 		filingFacts:      filingFacts,
+		ledgerFacts:      ledgerFacts,
 		environment:      environment,
 		server:           srv,
 		listener:         listener,
@@ -645,6 +648,13 @@ type httpResult struct {
 }
 
 func (a *app) do(ctx context.Context, method, path, token, body, idempotencyKey string) (httpResult, error) {
+	return a.doWithHeaders(ctx, method, path, token, body, idempotencyKey, nil)
+}
+
+// doWithHeaders is do with extra request headers, such as a session reference.
+func (a *app) doWithHeaders(ctx context.Context, method, path, token, body, idempotencyKey string,
+	headers map[string]string,
+) (httpResult, error) {
 	var reader io.Reader = http.NoBody
 	if body != "" {
 		reader = strings.NewReader(body)
@@ -661,6 +671,9 @@ func (a *app) do(ctx context.Context, method, path, token, body, idempotencyKey 
 	}
 	if idempotencyKey != "" {
 		req.Header.Set(idempotency.HeaderKey, idempotencyKey)
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {

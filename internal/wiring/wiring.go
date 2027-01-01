@@ -104,6 +104,8 @@ type buildOptions struct {
 	accountingMode   AccountingMode
 	handoffDouble    delivery.EventSender
 	filingFacts      paymentsmodule.FilingFacts
+	// refundLedgerFacts replaces the refund claim routes' ledger port in tests.
+	refundLedgerFacts paymentsmodule.LedgerFacts
 }
 
 // An unavailable database leaves readiness down. Once the stores are ready,
@@ -358,7 +360,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	)
 	opts = append(opts, withFilingReceiptVerification(config.filingStore, pack, c)...)
 	registryFacts := NewRegistryFacts(regSvc)
-	opts = append(opts, refundClaimRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
+	opts = append(opts, refundClaimRoutes(config.paymentsStore, pack, c, registryFacts, config.paymentsRefundLedgerFacts(pack))...)
 	opts = append(opts, circuitBreakerRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, payoutBatchRoutes(payoutBatches)...)
 	opts = append(opts, payoutStatusFileRoutes(config.paymentsStore, pack, c)...)
@@ -438,11 +440,11 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	}, nil
 }
 
-func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.Clock, facts paymentsmodule.RegistryFacts) []server.Option {
+func refundClaimRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock, facts paymentsmodule.RegistryFacts, ledger paymentsmodule.LedgerFacts) []server.Option {
 	if st == nil {
 		return nil
 	}
-	refunds := paymentsmodule.NewRefundClaimHandler(st, pack, c, facts, NewLedgerFacts(ledger, pack))
+	refunds := paymentsmodule.NewRefundClaimHandler(st, pack, c, facts, ledger)
 	fundings := paymentsmodule.NewRefundFundingHandler(paymentsmodule.NewRefundFundingService(
 		paymentsmodule.RefundFundingDeps{Store: st, Pack: pack, Clock: c}))
 	return []server.Option{
