@@ -390,18 +390,23 @@ func TestJP21VariablePlansSettleAfterReview(t *testing.T) {
 			if active.Method != method || active.State != paymentsmodule.PlanStateActive || len(active.Schedule) != 3 {
 				t.Fatalf("booked %s plan = %+v", method, active)
 			}
-			for i, item := range active.Schedule {
-				j.setDay(item.DueDate)
-				j.payInstalment(j.t2, active.Reference, fmt.Sprintf("PAY-JP21-V-%d", i+1), item.Capital)
-				ledger := j.ledgerInstalments(active.Reference)
-				if len(ledger) != 3 || ledger[i].Amount != item.Capital || ledger[i].State != accounting.PlanInstalmentSettled {
-					t.Fatalf("ledger after paying %+v = %+v", item, ledger)
-				}
-			}
-			if got := j.readPlan(active.Reference); got.State != paymentsmodule.PlanStateCompleted {
-				t.Fatalf("fully paid %s plan = %+v", method, got)
-			}
+			j.settleVariablePlan(active)
 		})
+	}
+}
+
+func (j *jp21Journey) settleVariablePlan(active paymentsmodule.Plan) {
+	j.t.Helper()
+	for i, item := range active.Schedule {
+		j.setDay(item.DueDate)
+		j.payInstalment(j.t2, active.Reference, fmt.Sprintf("PAY-JP21-V-%d", i+1), item.Capital)
+		ledger := j.ledgerInstalments(active.Reference)
+		if len(ledger) != len(active.Schedule) || ledger[i].Amount != item.Capital || ledger[i].State != accounting.PlanInstalmentSettled {
+			j.t.Fatalf("ledger after paying %+v = %+v", item, ledger)
+		}
+	}
+	if got := j.readPlan(active.Reference); got.State != paymentsmodule.PlanStateCompleted {
+		j.t.Fatalf("fully paid %s plan = %+v", active.Method, got)
 	}
 }
 
