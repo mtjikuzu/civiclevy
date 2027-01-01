@@ -228,7 +228,11 @@ OpenAPI `x-access-policy` extension:
   type at submission. The reference pack uses `taxes.defaultReviewChain`
   with one checker. For `["checker", "supervisor"]`, the first approval
   keeps the request pending. A different supervisor completes approval.
-  Only the current tier can reject. A same-office supervisor can POST a
+  For a compulsory request with a single checker tier, an independent
+  supervisor in the serving office may also approve. Only the current tier
+  can reject, including on compulsory requests. Later status changes always
+  require an independent checker, regardless of how the type was registered.
+  A same-office supervisor can POST a
   question and revision to the request's `legal-referrals` route. The legal
   queue identifies the request by `registration`. A verified opinion clears
   that hold and notifies the referring supervisor.
@@ -284,7 +288,9 @@ not the case reference. Check `deadline`, `acknowledgement_state` and
 `escalation_state`. The daily job escalates overdue unacknowledged tasks.
 
 POST to `/api/v1/task-notices/{id}/acknowledge` without a body to acknowledge
-receipt. Repeating the call keeps the original acknowledgement time.
+receipt. The same roles and office check apply to both operations. A refused
+acknowledgement leaves the notice eligible for escalation. Repeating an
+authorised acknowledgement keeps the original acknowledgement time.
 If you use `Idempotency-Key`, use a separate key for each notice. Reusing
 a key for another notice returns `409`. If the first call is still running,
 the `409` includes `Retry-After`; wait before retrying the same request.
@@ -354,9 +360,12 @@ overdue unfiled period answers `409`, and each blocker is named in the
 problem's `errors` (`/open_cases`, `/unposted_returns`, `/overdue_periods`).
 The case stays pending and the destination office cannot read the dossier.
 Once nothing blocks, the case becomes `transferred`: the destination office
-can read the dossier and its evidence, and its supervisor sees one task at
-`/api/v1/transfers/acceptance-tasks`. Draft returns, non-zero balances and
-unavailable warning sources come back as `warnings` on the case and the task.
+can read the dossier and its evidence. Only supervisors can list
+`/api/v1/transfers/acceptance-tasks`. Each sees incoming tasks for their
+active office, or an empty list if none are pending. Accepting a specific
+transfer outside the destination office returns `404` for a supervisor.
+Draft returns, non-zero balances and unavailable warning sources come back
+as `warnings` on the case and the task.
 
 The destination supervisor then POSTs to `/api/v1/transfers/{reference}/accept`.
 This moves the home office, releases the reservation, applies a verified
@@ -743,6 +752,10 @@ Each row below matches one operation in `openapi.yaml` (method, path template an
 operationId). Path parameters use `{name}`. The OpenAPI document also records
 each operation's `x-access-policy` roles, ownership, office scoping,
 separation-of-duties rule, request/response schemas and synthetic examples.
+A true `separation_of_duties` flag includes conditional identity checks.
+For example, the officer who completed the first blind capture pass cannot
+open the second. A treasury officer may list fundings but cannot fund a
+claim they made or approved, or sign a batch containing that claim.
 
 | Method | Path | operationId |
 | --- | --- | --- |
@@ -1254,9 +1267,11 @@ Operation families:
   identifies a copy of the first submission even after a correction.
   An independent checker resolves candidates at
   `.../candidates/{candidate}/resolve`, returns (`/return`), rejects (`/reject`)
-  or approves (`/approve`); separation of duties forbids any contributor from
-  deciding. Owners or same-office makers withdraw (`/withdraw`) and revise
-  (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
+  or approves (`/approve`). An independent supervisor in the serving office
+  may also approve a compulsory application. This exception does not cover
+  returns, rejections, documentary review or new verification cycles.
+  Contributors cannot decide. Owners or same-office makers withdraw
+  (`/withdraw`) and revise (`/revise`). `GET /api/v1/registrations/{id}` is owner-or-scoped-staff;
   `GET /api/v1/registrations/review-queue` lists the checker's own office.
   Independent checkers and supervisors can POST `revision` and `reason` to `/api/v1/registrations/{id}/escalate`. This releases the claim and moves the work to `GET /api/v1/registrations/senior-queue`. Only an independent `senior_approver` can then approve, return or reject it. The example pack requires two different senior approvals for full registrations and profile amendments. A partial approval keeps the same revision held.
   During a provider outage, an independent checker can use
@@ -1334,6 +1349,8 @@ Operation families:
 - **Suspension expiry review**: `GET /api/v1/suspension-cases/review-queue` lists approved
   suspensions in the checker's office that are inside the pack warning lead window
   or flagged for review, exposing both reactivation and closure referral options.
+  Extensions and referrals require a checker in the serving office who neither
+  opened the suspension case nor contributed to the type registration.
   `POST /api/v1/suspension-cases/{reference}/extensions` records an evidenced
   extension with its reason and requested end date within the reason ceiling;
   `POST /api/v1/suspension-cases/{reference}/referrals` records an officer referral
@@ -2568,8 +2585,10 @@ Use `POST /api/v1/taxpayer-accounts/{account}/plan-simulations` to ask for an
 instalment plan simulation. The body supplies `track`, `instalments`, `method`
 and `down_payment`. The answer says whether the account is eligible and gives
 the monthly schedule for the term; it stores nothing. The taxpayer owner, an
-agent with a current mandate for the taxpayer, or Payments staff may simulate
-a plan for the account; another applicant receives `404`.
+agent with a current mandate for the taxpayer, or an officer with the pack's
+`manage_payments` permission may simulate a plan. The same access applies to
+creating, reading, submitting and withdrawing a plan. The example pack grants
+this permission to `payments_officer`. Unrelated callers receive `404`.
 
 The pack's `payments.plans` policy decides the allowed tracks, methods, terms,
 arrears range, down payment share and plan interest rate. Arrears are the
@@ -2609,7 +2628,8 @@ have zero capital, both endpoints return `422` with `invalid_instalments` at
 
 ## Refund operators
 
-Use `POST /api/v1/refund-operators` to register a tourist refund operator.
+Only a payments officer or refund officer can register a tourist refund
+operator with `POST /api/v1/refund-operators`.
 The body names the acting `principal`, the `licence_number` and its inclusive
 `licence_valid_until` day, the positive `bond_amount` and its inclusive
 `bond_expires_on` day, and the disclosed `commission` share. A licence or bond
@@ -2620,6 +2640,8 @@ pack's `payments.touristRefunds.maximumOperatorCommission` answers `422` with
 `422` with field pointers.
 
 `GET /api/v1/refund-operators/{operator}` returns one registered operator.
+Payments officers, refund officers, refund approvers, cashiers, till supervisors,
+customs officers and refund operators can read it. Other roles receive `403`.
 The reply includes the pack's commission cap and exit window days, the
 operator's observed `exit_stamp_to_payout_days`, and whether that time is
 `within_pack_window`. Both observed timing fields are `null` until paid claims
@@ -2675,7 +2697,7 @@ active plan, or with the simulation's validation and eligibility reasons.
 
 `GET /api/v1/plans/{plan}` returns one plan with its pinned cover, down
 payment shares, schedule and any acceptance evidence digest to the owner, a
-mandated applicant or Payments staff; another applicant receives `404`.
+mandated applicant or an officer with `manage_payments`. Other callers receive `404`.
 
 `POST /api/v1/plans/{plan}/submission` submits a draft. Inside the pack's
 self-service arrears and term band the system approves a taxpayer's standard
@@ -2722,7 +2744,7 @@ When grace expires with an instalment still unsettled, the job moves the plan
 to `terminating`, opens a termination and publishes `plan_defaulted`. When the
 pack's default action is `terminate`, Payments sends `plan_terminated` with the
 pack's termination penalty at once; when it is `propose`, a two-role review
-decides first. An officer may also propose a termination for an active or
+decides first. An officer with `manage_payments` may propose termination of an active or
 in-grace plan with `POST /api/v1/plans/{plan}/terminations`, which opens the
 same review; a plan outside those states answers `409 plan_not_active` and a
 caller outside the Payments officer roles receives `403 role_missing`.
@@ -2748,8 +2770,8 @@ remains open, and the accelerated amount for a terminated plan. When a set-off
 settles tail instalments the plan publishes `plan_reduced` with the remaining
 instalments and the new last due day; the next instalment keeps its due day and
 the schedule is not re-spread. The owner, an agent
-with a current `request_plan` mandate for the taxpayer, or Payments staff may
-read the list; another applicant receives `404` and an insufficient mandate
+with a current `request_plan` mandate for the taxpayer, or an officer with
+`manage_payments` may read the list. An unrelated caller receives `404` and an insufficient mandate
 returns `403` `mandate_action_missing`.
 
 ## Payment report snapshots

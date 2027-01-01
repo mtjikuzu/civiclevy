@@ -11,13 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
-const planSimulationAccessDescription = "The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may simulate a plan. Another applicant receives 404."
-
-var planSimulationAccess = httproute.Access{
-	Roles: []string{}, Ownership: accessOwnerOrStaff, Office: accessNone,
-	RequiresPrincipal: true,
-	Description:       planSimulationAccessDescription,
-}
+const planSimulationAccessDescription = "The taxpayer owner, a currently mandated applicant or an officer with manage_payments may simulate a plan. Unrelated callers receive 404."
 
 type planSimulationHandler struct {
 	svc *PlanSimulationService
@@ -27,7 +21,11 @@ type planSimulationHandler struct {
 func NewPlanSimulationHandler(svc *PlanSimulationService) http.Handler {
 	h := planSimulationHandler{svc: svc}
 	mux := httproute.NewMux()
-	mux.Handle(PlanSimulationsPath, h.serve, httproute.POST(planSimulationAccess))
+	var roles []string
+	if svc != nil && svc.pack != nil {
+		roles = svc.pack.Permissions[PermissionManagePayments]
+	}
+	mux.Handle(PlanSimulationsPath, h.serve, httproute.POST(planApplicantAccess(roles, planSimulationAccessDescription)))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 	})

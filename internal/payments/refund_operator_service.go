@@ -58,7 +58,7 @@ func (s *RefundOperatorService) Create(ctx context.Context, actor auth.Principal
 	if err := s.available(); err != nil {
 		return RefundOperator{}, err
 	}
-	if actor.ID == "" {
+	if actor.ID == "" || !actor.HasAnyRole(RolePaymentsOfficer, RoleRefundOfficer) {
 		return RefundOperator{}, domain.ErrForbidden
 	}
 	value, issues, err := refundOperatorValueFor(s.pack, s.clock.Now(), req)
@@ -115,7 +115,7 @@ func (s *RefundOperatorService) Get(ctx context.Context, actor auth.Principal,
 	if err := s.available(); err != nil {
 		return RefundOperator{}, err
 	}
-	if actor.ID == "" {
+	if actor.ID == "" || !hasPaymentStaffRole(actor) {
 		return RefundOperator{}, domain.ErrForbidden
 	}
 	row, found, err := loadRefundOperator(ctx, s.store, strings.TrimSpace(reference))

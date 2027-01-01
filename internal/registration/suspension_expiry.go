@@ -138,7 +138,7 @@ func (s *Service) prepareSuspensionExtension(ctx context.Context, tx pgx.Tx, act
 	if err != nil {
 		return SuspensionCase{}, typeActionContext{}, err
 	}
-	if err := s.authorizeSuspensionChecker(ctx, tx, actor, data); err != nil {
+	if err := s.authorizeSuspensionReview(ctx, tx, actor, data, c); err != nil {
 		return SuspensionCase{}, typeActionContext{},
 			refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
@@ -350,7 +350,7 @@ func (s *Service) referSuspensionCaseTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return SuspensionCase{}, err
 	}
-	if err := s.authorizeSuspensionChecker(ctx, tx, cmd.Actor, data); err != nil {
+	if err := s.authorizeSuspensionReview(ctx, tx, cmd.Actor, data, c); err != nil {
 		return SuspensionCase{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, err)
 	}
 	if c.State != SuspensionCaseStateExecuted || data.reg.State != TypeRegistrationStateSuspended {

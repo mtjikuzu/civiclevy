@@ -26,7 +26,7 @@ var tillSupervisorAccess = httproute.Access{
 
 var tillCashierAccess = httproute.Access{
 	Roles: []string{RoleCashier}, Ownership: accessNone, Office: accessNone,
-	RequiresPrincipal: true, Description: tillCashierAccessDescription,
+	SeparationOfDuty: true, RequiresPrincipal: true, Description: tillCashierAccessDescription,
 }
 
 var tillSuspendAccess = httproute.Access{
@@ -41,12 +41,12 @@ var tillReadAccess = httproute.Access{
 
 var tillCloseAccess = httproute.Access{
 	Roles: []string{RoleCashier}, Ownership: accessNone, Office: accessNone,
-	RequiresPrincipal: true, Description: tillCloseAccessDescription,
+	SeparationOfDuty: true, RequiresPrincipal: true, Description: tillCloseAccessDescription,
 }
 
 var tillReconcileAccess = httproute.Access{
 	Roles: []string{RoleTillSupervisor}, Ownership: accessNone, Office: accessNone,
-	RequiresPrincipal: true, Description: tillReconcileAccessDescription,
+	SeparationOfDuty: true, RequiresPrincipal: true, Description: tillReconcileAccessDescription,
 }
 
 type tillHandler struct {

@@ -100,6 +100,10 @@ func (s *PlanService) planSummaryFor(ctx context.Context, row storedPlan) (PlanS
 func (s *PlanService) visiblePlans(ctx context.Context, actor auth.Principal,
 	taxpayer string, rows []storedPlan, now time.Time,
 ) ([]storedPlan, error) {
+	officer := hasManagePaymentsRole(actor, s.pack)
+	if !officer && !actor.HasRole(auth.RoleApplicant) {
+		return nil, domain.ErrNotFound
+	}
 	scope, err := s.sim.registry.AccountScope(ctx, taxpayer, actor.ID)
 	if err != nil {
 		return nil, err
@@ -107,7 +111,7 @@ func (s *PlanService) visiblePlans(ctx context.Context, actor auth.Principal,
 	if scope.Owner == "" {
 		return nil, domain.ErrNotFound
 	}
-	if isPaymentsOfficer(actor, s.pack) || scope.Owner == actor.ID {
+	if officer || scope.Owner == actor.ID {
 		return rows, nil
 	}
 	return planAgentPlans(rows, scope.Mandates, actor, taxpayer, s.pack, now)

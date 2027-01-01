@@ -136,6 +136,8 @@ func TestE1cTaskNoticeHandlerErrorsAndMethods(t *testing.T) {
 func TestE1cTaskNoticeHandlerWithoutStoreStillExposesRoutes(t *testing.T) {
 	t.Parallel()
 	handler := NewHandler(nil)
+	anon := serveTaskRequest(t, handler, http.MethodGet, "/api/v1/task-notices/1", "")
+	requireEqual(t, "anonymous read", anon.Code, http.StatusUnauthorized)
 	catalog, ok := handler.(httproute.Cataloger)
 	if !ok {
 		t.Fatal("handler does not implement Cataloger")
@@ -159,4 +161,48 @@ func serveTaskRequest(t *testing.T, handler http.Handler, method, path, key stri
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestNoticeAccessAndEscalation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		role   auth.Role
+		office auth.Office
+		want   int
+	}{
+		{auth.RoleApplicant, "", http.StatusForbidden},
+		{auth.RoleSupervisor, "A", http.StatusForbidden},
+		{auth.RoleChecker, "B", http.StatusForbidden},
+		{auth.RoleService, "A", http.StatusOK},
+		{auth.RoleMaker, "A", http.StatusOK},
+		{auth.RoleChecker, "A", http.StatusOK},
+	} {
+		name := string(tc.role) + string(tc.office)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := newTestService(t, newStepClock(testInstant))
+			committed, err := svc.commitCase(t.Context(), refundCase("case-"+name, "retry-"+name))
+			requireNoError(t, "commit", err)
+			notice := committed.Tasks[0]
+			actor := auth.Principal{ID: domain.PrincipalID(name), Roles: []auth.Role{tc.role}, Office: tc.office, Offices: []auth.Office{"A"}}
+			h := auth.Middleware(auth.NewStaticResolver(actor))(NewHandler(svc))
+			path := "/api/v1/task-notices/" + strconv.FormatInt(notice.ID, 10)
+			get := serveTaskRequest(t, h, http.MethodGet, path, "")
+			ack := serveTaskRequest(t, h, http.MethodPost, path+"/acknowledge", "ack-"+name)
+			if get.Code != tc.want || ack.Code != tc.want {
+				t.Errorf("read %d, acknowledge %d, want %d", get.Code, ack.Code, tc.want)
+			}
+			_, err = svc.EscalateDue(t.Context(), notice.Deadline, name)
+			requireNoError(t, "escalate", err)
+			stored, err := svc.GetNotice(t.Context(), notice.ID)
+			requireNoError(t, "read notice", err)
+			if tc.want == http.StatusForbidden {
+				requireTrue(t, "no acknowledgement", stored.AcknowledgedAt == nil)
+				assertEscalatedNotice(t, stored, notice.Deadline)
+			} else {
+				requireTrue(t, "acknowledged", stored.AcknowledgedAt != nil)
+				requireEqual(t, "escalation", stored.EscalationState, EscalationPending)
+			}
+		})
+	}
 }

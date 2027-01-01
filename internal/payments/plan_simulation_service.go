@@ -88,8 +88,11 @@ func (s *PlanSimulationService) authorize(ctx context.Context,
 	if actor.ID == "" {
 		return domain.ErrForbidden
 	}
-	if isPaymentsOfficer(actor, s.pack) {
+	if hasManagePaymentsRole(actor, s.pack) {
 		return nil
+	}
+	if !actor.HasRole(auth.RoleApplicant) {
+		return domain.ErrNotFound
 	}
 	scope, err := s.registry.AccountScope(ctx, facts.TaxpayerReference, actor.ID)
 	if err != nil {

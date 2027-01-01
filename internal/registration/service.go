@@ -588,26 +588,6 @@ func (s *Service) authorizeCompulsoryReviewer(actor auth.Principal, app Applicat
 	return nil
 }
 
-// authorizeCompulsoryChecker requires an independent checker or supervisor in
-// the serving office for a compulsory application.
-func (s *Service) authorizeCompulsoryChecker(actor auth.Principal, app Application, contributors []domain.PrincipalID) error {
-	return s.authorizeCompulsoryReviewer(actor, app, contributors)
-}
-
-// authorizeCompulsoryTypeChecker requires an independent checker or supervisor
-// in the serving office for a compulsory type registration.
-func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	partyInfo partyRecord, reg TypeRegistration) error {
-	if actor.ID == "" || actor.ID == domain.PrincipalID(reg.Requester) {
-		return domain.ErrForbidden
-	}
-	contributors, err := loadTypeRegistrationContributors(ctx, tx, reg.Reference)
-	if err != nil {
-		return err
-	}
-	return s.authorizeCompulsoryReviewer(actor, Application{Maker: reg.Requester, Office: partyInfo.Office}, contributors)
-}
-
 type mandateEventFacts struct {
 	actions                 []string
 	clientReference         string
@@ -933,21 +913,32 @@ func (s *Service) loadForWrite(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	return app, nil
 }
 
+type reviewPurpose uint8
+
+const (
+	reviewVerification reviewPurpose = iota
+	reviewReturnOrReject
+	reviewApproval
+)
+
 func (s *Service) loadForChecker(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, []domain.PrincipalID, error) {
-	return s.loadReviewer(ctx, tx, actor, reference, false)
+	return s.loadReviewer(ctx, tx, actor, reference, reviewVerification)
 }
 
-func (s *Service) authorizeReviewer(actor auth.Principal, app Application, contributors []domain.PrincipalID, decision bool) error {
-	if decision && app.escalatedBy != "" {
+func (s *Service) authorizeReviewer(actor auth.Principal, app Application, contributors []domain.PrincipalID, purpose reviewPurpose) error {
+	if purpose != reviewVerification && app.escalatedBy != "" {
 		return s.authorizeSenior(actor, app, contributors)
 	}
 	if app.Compulsory != nil {
-		return s.authorizeCompulsoryChecker(actor, app, contributors)
+		if purpose != reviewApproval && !actor.HasRole(auth.RoleChecker) {
+			return domain.ErrForbidden
+		}
+		return s.authorizeCompulsoryReviewer(actor, app, contributors)
 	}
 	return s.authorizeChecker(actor, app, contributors)
 }
 
-func (s *Service) loadReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string, decision bool) (Application, []domain.PrincipalID, error) {
+func (s *Service) loadReviewer(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string, purpose reviewPurpose) (Application, []domain.PrincipalID, error) {
 	app, found, err := loadApplication(ctx, tx, reference, true)
 	if err != nil {
 		return Application{}, nil, err
@@ -959,7 +950,7 @@ func (s *Service) loadReviewer(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if err != nil {
 		return Application{}, nil, err
 	}
-	if err := s.authorizeReviewer(actor, app, contributors, decision); err != nil {
+	if err := s.authorizeReviewer(actor, app, contributors, purpose); err != nil {
 		return Application{}, nil, refuse(refusalTargetApplication, app.Office, err)
 	}
 	if app.Claimant != "" && app.Claimant != string(actor.ID) {
@@ -1892,7 +1883,7 @@ type reviewInput struct {
 func (s *Service) reviewCore(ctx context.Context, tx pgx.Tx, in reviewInput) (result, error) {
 	actor, requestID, reference, req, toState, now :=
 		in.actor, in.requestID, in.reference, in.req, in.toState, in.now
-	app, _, err := s.loadReviewer(ctx, tx, actor, reference, true)
+	app, _, err := s.loadReviewer(ctx, tx, actor, reference, reviewReturnOrReject)
 	if err != nil {
 		return result{}, err
 	}
@@ -2308,7 +2299,7 @@ func (s *Service) authorizeTierTwoApproval(ctx context.Context, tx pgx.Tx, actor
 }
 
 func (s *Service) loadForApproval(ctx context.Context, tx pgx.Tx, actor auth.Principal, reference string) (Application, error) {
-	app, _, err := s.loadReviewer(ctx, tx, actor, reference, true)
+	app, _, err := s.loadReviewer(ctx, tx, actor, reference, reviewApproval)
 	if err != nil {
 		return Application{}, err
 	}

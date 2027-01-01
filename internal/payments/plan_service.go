@@ -96,7 +96,7 @@ func (s *PlanService) Create(ctx context.Context, actor auth.Principal,
 	if err := s.available(); err != nil {
 		return Plan{}, err
 	}
-	values, err := validatePlanRequestFor(s.pack, req, isPaymentsOfficer(actor, s.pack))
+	values, err := validatePlanRequestFor(s.pack, req, hasManagePaymentsRole(actor, s.pack))
 	if err != nil {
 		return Plan{}, err
 	}
@@ -351,13 +351,13 @@ func (s *PlanService) Submit(ctx context.Context, actor auth.Principal,
 		if !found {
 			return domain.ErrNotFound
 		}
+		if err := s.sim.authorize(ctx, actor, planFactsFor(row)); err != nil {
+			return err
+		}
 		if req.Revision > 0 && req.Revision != row.Revision {
 			return planRevisionConflict()
 		}
 		if _, err := planStateTransition(row.State, planActionSubmitted); err != nil {
-			return err
-		}
-		if err := s.sim.authorize(ctx, actor, planFactsFor(row)); err != nil {
 			return err
 		}
 		out, err = s.submitInTx(ctx, tx, row, action)
@@ -771,13 +771,13 @@ func (s *PlanService) Withdraw(ctx context.Context, actor auth.Principal,
 		if !found {
 			return domain.ErrNotFound
 		}
+		if err := s.sim.authorize(ctx, actor, planFactsFor(row)); err != nil {
+			return err
+		}
 		if req.Revision > 0 && req.Revision != row.Revision {
 			return planRevisionConflict()
 		}
 		if _, err := planStateTransition(row.State, planActionWithdrawn); err != nil {
-			return err
-		}
-		if err := s.sim.authorize(ctx, actor, planFactsFor(row)); err != nil {
 			return err
 		}
 		out, err = s.withdrawInTx(ctx, tx, row, action)

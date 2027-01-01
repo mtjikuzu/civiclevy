@@ -57,20 +57,3 @@ func hasManagePaymentsRole(actor auth.Principal, pack *countrypack.Pack) bool {
 	}
 	return false
 }
-
-// isPaymentsOfficer reports whether actor holds a role the pack grants
-// manage_payments or any staff role other than the applicant.
-func isPaymentsOfficer(actor auth.Principal, pack *countrypack.Pack) bool {
-	if actor.ID == "" {
-		return false
-	}
-	if hasManagePaymentsRole(actor, pack) {
-		return true
-	}
-	for _, role := range actor.Roles {
-		if role != auth.RoleApplicant {
-			return true
-		}
-	}
-	return false
-}

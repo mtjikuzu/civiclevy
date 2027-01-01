@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	planTerminationProposeAccessDescription  = "A Payments officer proposes terminating an active or in-grace plan. The plan must be active or in grace and a caller outside the Payments officer roles receives 403 role_missing; a plan in another state answers 409 plan_not_active."
+	planTerminationProposeAccessDescription  = "An officer with manage_payments may propose termination. Other callers receive 403 role_missing. A plan outside active or in-grace status returns 409 plan_not_active."
 	planTerminationDecisionAccessDescription = "An officer holding the next role pinned by the termination review approves or rejects a proposed termination. The proposer receives 403 maker_is_approver, a caller outside the next role receives 403 role_not_in_band, and a plan that is no longer terminating answers 409 plan_not_active."
 )
 

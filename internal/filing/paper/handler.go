@@ -38,9 +38,9 @@ var paperDocumentReadAccess = httproute.Access{
 	},
 	Ownership:         accessNone,
 	Office:            accessStaffScope,
-	SeparationOfDuty:  false,
+	SeparationOfDuty:  true,
 	RequiresPrincipal: true,
-	Description:       "A capture officer, intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+	Description:       "A capture officer, intake officer or in-scope staff in the document's office and segment may read it. During blind capture the first officer cannot open the second pass. A caller without an allowed role receives 403 role_missing. An out-of-scope office or segment receives 403 office_scope.",
 }
 
 var captureAttemptAccess = httproute.Access{

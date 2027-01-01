@@ -164,7 +164,8 @@ func refundVerificationOutcomeAccess(pack *countrypack.Pack) httproute.Access {
 
 func refundLaneOverrideAccess(pack *countrypack.Pack) httproute.Access {
 	return httproute.Access{
-		Roles: refundOfficerRoles(pack), Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+		Roles: refundOfficerRoles(pack), Ownership: accessNone, Office: accessNone,
+		SeparationOfDuty: true, RequiresPrincipal: true,
 		Description: "A refund officer proposes a lower risk lane for a verifying claim and a second refund officer agrees with a rationale.",
 	}
 }
