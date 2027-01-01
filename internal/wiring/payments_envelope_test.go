@@ -31,7 +31,6 @@ func TestPaymentsOutboxDecodesPublishedEvents(t *testing.T) {
 		}
 		messages = append(messages, msg)
 	}
-	source := paymentsOutboxSource(nil)
 	tested := map[string]bool{}
 	for i, msg := range messages {
 		action := strings.TrimPrefix(msg.EventType, paymentcontract.TypePrefix)
@@ -42,25 +41,30 @@ func TestPaymentsOutboxDecodesPublishedEvents(t *testing.T) {
 				SpecVersion: "1.0", ID: action + ":" + msg.Subject, Source: payments.Source,
 				Type: msg.EventType, Subject: msg.Subject, Time: now, Sequence: i + 1, Data: paymentJSON(t, msg.Payload),
 			}
-			var marker domain.PayloadSchema
-			if err := json.Unmarshal(event.Data, &marker); err != nil || marker.SchemaID != paymentsOutboxActions[action] || marker.SchemaVersion < 1 {
-				t.Errorf("payload schema = %+v, want %q: %v", marker, paymentsOutboxActions[action], err)
-			}
-			got, err := source.Decode(paymentJSON(t, event))
-			if err != nil || got.PayloadError != nil {
-				t.Fatalf("decode: %v, payload: %v", err, got.PayloadError)
-			}
-			if got.Action != action || got.Type != event.Type || got.Source != event.Source ||
-				got.ID != event.ID || got.Subject != event.Subject || got.Sequence != event.Sequence ||
-				!got.Time.Equal(event.Time) || got.SpecVersion != event.SpecVersion || !bytes.Equal(got.Data, event.Data) {
-				t.Errorf("decoded event differs from published event: %+v", got)
-			}
+			assertPaymentEnvelope(t, action, event)
 		})
 	}
 	for action := range paymentsOutboxActions {
 		if !tested[action] {
 			t.Errorf("no published event tested for %s", action)
 		}
+	}
+}
+
+func assertPaymentEnvelope(t *testing.T, action string, event payments.Event) {
+	t.Helper()
+	var marker domain.PayloadSchema
+	if err := json.Unmarshal(event.Data, &marker); err != nil || marker.SchemaID != paymentsOutboxActions[action] || marker.SchemaVersion < 1 {
+		t.Errorf("payload schema = %+v, want %q: %v", marker, paymentsOutboxActions[action], err)
+	}
+	got, err := paymentsOutboxSource(nil).Decode(paymentJSON(t, event))
+	if err != nil || got.PayloadError != nil {
+		t.Fatalf("decode: %v, payload: %v", err, got.PayloadError)
+	}
+	if got.Action != action || got.Type != event.Type || got.Source != event.Source ||
+		got.ID != event.ID || got.Subject != event.Subject || got.Sequence != event.Sequence ||
+		!got.Time.Equal(event.Time) || got.SpecVersion != event.SpecVersion || !bytes.Equal(got.Data, event.Data) {
+		t.Errorf("decoded event differs from published event: %+v", got)
 	}
 }
 
