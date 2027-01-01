@@ -338,25 +338,33 @@ func jp13DecideClaim(t *testing.T, a *app, reference string) paymentsmodule.Refu
 func jp13ReleaseBatch(t *testing.T, f *jp13Fixture) {
 	t.Helper()
 	claims := []string{f.t1.claimRef, f.t2.claimRef, f.t3.claimRef}
+	f.batch = jp13ReleaseClaims(t, f.a, claims, jp13TotalAmount)
+}
+
+// jp13ReleaseClaims funds the claims with the treasury officer, prepares one
+// payout batch for them and has the second treasury officer sign it, after the
+// first refuses to sign their own batch. It returns the batch reference.
+func jp13ReleaseClaims(t *testing.T, a *app, claims []string, total string) string {
+	t.Helper()
 	funding := journeyDecodeResponse[paymentsmodule.RefundFunding](t, jp13StepFunding,
-		journeyCall(t, f.a, jp13StepFunding, http.MethodPost, paymentsmodule.RefundFundingsPath,
+		journeyCall(t, a, jp13StepFunding, http.MethodPost, paymentsmodule.RefundFundingsPath,
 			cast.TreasuryOfficer.Token, journeyBody(t, jp13StepFunding, map[string]any{
-				"claims": claims, "total": jp13TotalAmount,
+				"claims": claims, "total": total,
 			})), http.StatusCreated)
-	if funding.Total != jp13TotalAmount || len(funding.Claims) != 3 {
-		t.Fatalf("refund funding = %+v, want three claims totalling %s", funding, jp13TotalAmount)
+	if funding.Total != total || len(funding.Claims) != len(claims) {
+		t.Fatalf("refund funding = %+v, want %d claims totalling %s", funding, len(claims), total)
 	}
 	batch := journeyDecodeResponse[paymentsmodule.PayoutBatch](t, jp13StepPrepare,
-		journeyCall(t, f.a, jp13StepPrepare, http.MethodPost, paymentsmodule.PayoutBatchesPath,
+		journeyCall(t, a, jp13StepPrepare, http.MethodPost, paymentsmodule.PayoutBatchesPath,
 			cast.TreasuryOfficer.Token, journeyBody(t, jp13StepPrepare, map[string]any{
 				"claims": claims,
 			})), http.StatusCreated)
-	if batch.State != paymentsmodule.PayoutBatchStatePrepared || batch.InstructionCount != 3 ||
-		batch.Total != jp13TotalAmount || batch.ControlSum != jp13TotalAmount {
-		t.Fatalf("prepared batch = %+v, want three instructions totalling %s", batch, jp13TotalAmount)
+	if batch.State != paymentsmodule.PayoutBatchStatePrepared || batch.InstructionCount != len(claims) ||
+		batch.Total != total || batch.ControlSum != total {
+		t.Fatalf("prepared batch = %+v, want %d instructions totalling %s", batch, len(claims), total)
 	}
-	if len(batch.Instructions) != 3 {
-		t.Fatalf("prepared instructions = %+v, want three", batch.Instructions)
+	if len(batch.Instructions) != len(claims) {
+		t.Fatalf("prepared instructions = %+v, want %d", batch.Instructions, len(claims))
 	}
 	for _, instruction := range batch.Instructions {
 		if instruction.State != paymentsmodule.PayoutInstructionStateQueued ||
@@ -365,7 +373,7 @@ func jp13ReleaseBatch(t *testing.T, f *jp13Fixture) {
 		}
 	}
 	signature := jp13Replace(paymentsmodule.PayoutBatchSignaturePath, "batch", batch.Reference)
-	self := journeyCall(t, f.a, jp13StepRelease, http.MethodPost, signature,
+	self := journeyCall(t, a, jp13StepRelease, http.MethodPost, signature,
 		cast.TreasuryOfficer.Token, "")
 	problem := journeyProblemResponse(t, jp13StepRelease, self, http.StatusForbidden)
 	if len(problem.Errors) != 1 || problem.Errors[0].Reason != "preparer_is_releaser" ||
@@ -373,13 +381,13 @@ func jp13ReleaseBatch(t *testing.T, f *jp13Fixture) {
 		t.Fatalf("self release problem = %+v, want preparer_is_releaser at /released_by", problem.Errors)
 	}
 	released := journeyDecodeResponse[paymentsmodule.PayoutBatch](t, jp13StepRelease,
-		journeyCall(t, f.a, jp13StepRelease, http.MethodPost, signature,
+		journeyCall(t, a, jp13StepRelease, http.MethodPost, signature,
 			cast.TreasuryOfficer2.Token, ""), http.StatusOK)
 	if released.State != paymentsmodule.PayoutBatchStateReleased ||
 		string(released.ReleasedBy) != "principal-"+cast.TreasuryOfficer2.Token {
 		t.Fatalf("released batch = %+v, want released by the second treasury officer", released)
 	}
-	f.batch = batch.Reference
+	return batch.Reference
 }
 
 func jp13LoadStatus(t *testing.T, f *jp13Fixture, messageID, createdOn string,
