@@ -25,7 +25,7 @@ func (j *jp30Journey) assertAccessBoundaries() {
 		Step: jp30StepClaim, Method: http.MethodPost, Path: j.claimsPath(), Token: cast.Representative.Token,
 		Key: "jp30-agent", Body: map[string]any{"amount": jp30SecondAmount, "payout_account_reference": j.payout},
 	})
-	j.requireReason("agent without the refund action", resp, http.StatusForbidden, jp30ReasonMandate)
+	j.requireForbidden("agent without the refund action", resp, jp30ReasonMandate)
 	list := strings.Replace(paymentsmodule.TaxpayerRefundClaimsPath, "{taxpayer_reference}", j.party.taxpayerRef, 1)
 	own := journeyCall(t, j.a, jp30StepListClaims, http.MethodGet, list, cast.RefundOfficer.Token, "")
 	journeyStatus(t, jp30StepListClaims, own, http.StatusOK)
@@ -43,8 +43,7 @@ func (j *jp30Journey) assertMakerIsNotApprover() {
 	j.second = opened
 	paymentFamilyDrain(t, j.a)
 	j.recordOutcome(cast.RefundApprover.Token, opened.Reference)
-	j.requireReason("dual role holder decides own outcome", j.decide(cast.RefundApprover.Token, opened.Reference),
-		http.StatusForbidden, jp30ReasonMaker)
+	j.requireForbidden("dual role holder decides own outcome", j.decide(cast.RefundApprover.Token, opened.Reference), jp30ReasonMaker)
 	if claim := j.readClaim(j.party.owner, opened.Reference); claim.State == "approved" ||
 		claim.State == paymentsmodule.RefundClaimStateAwaitingFunding {
 		t.Fatalf("second claim = %+v, want it still undecided", claim)
@@ -67,12 +66,12 @@ func (j *jp30Journey) assertRoleSeparation() {
 	verify := journeyStepRequest(t, j.a, "payments officer verifies in ledger", http.MethodPost,
 		jp5ProblemPath+problem.ProblemReference+jp5ProblemVerification, cast.PaymentsOfficer.Token,
 		map[string]any{"revision": problem.Revision, "decision": "verify"})
-	j.requireReason("payments officer verifies in ledger", verify, http.StatusForbidden, jp30ReasonRole)
+	j.requireForbidden("payments officer verifies in ledger", verify, jp30ReasonRole)
 	report := journeyStepRequest(t, j.a, "ledger officer reports as Payments", http.MethodPost,
 		"/api/v1/payments/"+j.paymentRef+"/problem-reports", cast.LedgerMaker.Token,
 		map[string]any{"class": paymentsmodule.PaymentProblemClassDishonoured,
 			"source_party": paymentsmodule.PaymentProblemSourceTaxpayer})
-	j.requireReason("ledger officer reports as Payments", report, http.StatusForbidden, jp30ReasonRole)
+	j.requireForbidden("ledger officer reports as Payments", report, jp30ReasonRole)
 }
 
 // assertSharedRolePackFails loads the reference pack with one role holding

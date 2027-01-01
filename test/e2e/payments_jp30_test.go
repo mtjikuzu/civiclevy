@@ -149,9 +149,9 @@ func (j *jp30Journey) send(r jp30Request) httpResult {
 	return resp
 }
 
-func (j *jp30Journey) requireReason(step string, resp httpResult, status int, reason string) {
+func (j *jp30Journey) requireForbidden(step string, resp httpResult, reason string) {
 	j.t.Helper()
-	problem := journeyProblemResponse(j.t, step, resp, status)
+	problem := journeyProblemResponse(j.t, step, resp, http.StatusForbidden)
 	for _, issue := range problem.Errors {
 		if issue.Reason == reason {
 			return
@@ -358,8 +358,7 @@ func (j *jp30Journey) payOutClaim() {
 	t.Helper()
 	ref := j.claim.Reference
 	j.recordOutcome(cast.RefundOfficer.Token, ref)
-	j.requireReason("maker approves own outcome", j.decide(cast.RefundOfficer.Token, ref),
-		http.StatusForbidden, jp30ReasonMaker)
+	j.requireForbidden("maker approves own outcome", j.decide(cast.RefundOfficer.Token, ref), jp30ReasonMaker)
 	approved := journeyDecodeResponse[paymentsmodule.RefundClaim](t, jp30StepDecide,
 		j.decide(cast.RefundApprover.Token, ref), http.StatusOK)
 	if approved.State != "approved" {
@@ -382,8 +381,7 @@ func (j *jp30Journey) fundAndSettle(ref string) {
 			Token: token, Body: map[string]any{"claims": []string{ref}},
 		})
 	}
-	j.requireReason("approver funds own approval", fund(cast.RefundApprover.Token),
-		http.StatusForbidden, "approver_is_funder")
+	j.requireForbidden("approver funds own approval", fund(cast.RefundApprover.Token), "approver_is_funder")
 	journeyStatus(t, jp30StepFund, fund(cast.TreasuryOfficer.Token), http.StatusCreated)
 	prepared := journeyDecodeResponse[paymentsmodule.PayoutBatch](t, jp30StepBatch,
 		j.send(jp30Request{
@@ -397,8 +395,7 @@ func (j *jp30Journey) fundAndSettle(ref string) {
 			Token: token,
 		})
 	}
-	j.requireReason("preparer signs own batch", sign(cast.TreasuryOfficer.Token),
-		http.StatusForbidden, "preparer_is_releaser")
+	j.requireForbidden("preparer signs own batch", sign(cast.TreasuryOfficer.Token), "preparer_is_releaser")
 	released := journeyDecodeResponse[paymentsmodule.PayoutBatch](t, jp30StepSign,
 		sign(cast.TreasuryOfficer2.Token), http.StatusOK)
 	if released.State != paymentsmodule.PayoutBatchStateReleased {
