@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -85,14 +86,23 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 	if d.sourceErr != nil {
 		return d.sourceErr
 	}
+	// A concurrent recovery or audit append can advance a row in the
+	// snapshot. Only restart a transaction PostgreSQL has rolled back,
+	// including the office decision and exact-letter lock.
+	for attempt := 1; ; attempt++ {
+		err := d.recoverAtSnapshot(ctx, p, requestID, handle)
+		var pgErr *pgconn.PgError
+		if attempt >= 3 || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
+			return err
+		}
+	}
+}
+
+func (d *Dispatcher) recoverAtSnapshot(ctx context.Context, p auth.Principal, requestID string, handle letterHandle) error {
 	event := accessEvent(p, requestID, recoveryAction)
 	source := d.sourceNamed(handle.source)
-	st := d.store
-	if source != nil {
-		st = source.store
-	}
 	var refused error
-	err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := d.withRecoverySnapshot(ctx, source, func(tx, registry pgx.Tx) error {
 		deny := func(reason string, err error) error {
 			refused = err
 			event.Reason = reason
@@ -104,7 +114,7 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 		if handle.id <= 0 {
 			return deny("invalid_letter", domain.ErrInvalid)
 		}
-		l, err := d.operatorLetter(ctx, tx, source, handle.id, event.Office)
+		l, err := operatorLetter(ctx, tx, registry, source, handle.id, event.Office)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return deny("unresolved_letter_not_found", domain.ErrNotFound)
 		}
@@ -119,7 +129,7 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 	return refused
 }
 
-func (d *Dispatcher) operatorLetter(ctx context.Context, tx pgx.Tx, source *sourceBinding, id int64, office string) (DeadLetter, error) {
+func operatorLetter(ctx context.Context, tx, registry pgx.Tx, source *sourceBinding, id int64, office string) (DeadLetter, error) {
 	if source == nil {
 		return DeadLetter{}, pgx.ErrNoRows
 	}
@@ -127,7 +137,7 @@ func (d *Dispatcher) operatorLetter(ctx context.Context, tx pgx.Tx, source *sour
 	if err != nil {
 		return DeadLetter{}, err
 	}
-	allowed, err := source.visibleEvents(ctx, tx, d.store, ScopeFilter{Office: office, EventID: l.EventID})
+	allowed, err := source.visibleEvents(ctx, tx, registry, ScopeFilter{Office: office, EventID: l.EventID})
 	if err != nil {
 		return DeadLetter{}, err
 	}

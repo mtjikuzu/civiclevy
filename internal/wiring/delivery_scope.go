@@ -37,7 +37,15 @@ func accountingSubjects(filingStore *store.Store) subjectLookup {
 		if err != nil || len(links) == 0 {
 			return owners, err
 		}
-		replies, err := filing.HandoffSubjects(ctx, filingStore, links)
+		var replies []domain.OfficeSubject
+		err = filingStore.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			if err := delivery.ShareSnapshot(ctx, db, tx); err != nil {
+				return err
+			}
+			var err error
+			replies, err = filing.HandoffSubjects(ctx, tx, links)
+			return err
+		})
 		return append(owners, replies...), err
 	}
 }

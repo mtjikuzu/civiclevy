@@ -11,6 +11,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -157,7 +158,18 @@ func TestDeliveryPageSpansSourcesAndExcludesOtherOffices(t *testing.T) {
 	tr.Subject, tr.Office = "b", "B"
 	commitEvent(t, st, tr)
 	commitSecondEvent(t, st, secondEnvelope{ID: "pending-second", Type: "notice", Subject: "c", Time: testInstant, Data: json.RawMessage(`{"office":"A"}`)})
-	d := NewDispatcher(st, newTestClock(testInstant), testConfig(), testRegistry(t, map[string]Sender{"local": nil}), WithSource(RegistrySource()), WithSource(secondSource()))
+	// The synthetic source owns its direct office assignment.
+	second := secondSource()
+	second.OfficeScope = func(ctx context.Context, tx pgx.Tx, _ store.DBTX, filter ScopeFilter) ([]string, error) {
+		rows, err := tx.Query(ctx, `SELECT event_id FROM secondary.second_outbox
+			WHERE data->>'office'=$1 AND ($2='' OR subject=$2) AND ($3='' OR event_id=$3)`,
+			filter.Office, filter.Subject, filter.EventID)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, pgx.RowTo[string])
+	}
+	d := NewDispatcher(st, newTestClock(testInstant), testConfig(), testRegistry(t, map[string]Sender{"local": nil}), WithSource(RegistrySource()), WithSource(second))
 	view := deliveryRequest(t, d, auth.RoleSupervisor, http.MethodGet, Path+"?destination=local&offset=1&limit=1", 200)
 	requireEqual(t, "visible only", view.Total, 2)
 	requireEqual(t, "pending across sources", view.Counts[StatePending], 2)

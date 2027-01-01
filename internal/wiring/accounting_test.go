@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
@@ -484,7 +485,15 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 	handoff := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-refused", 1, instant)
 
 	assertFixtureRefusal(t, dispatcher, accountingStore, handoff.ID)
-	owners, err := accountingSubjects(filingStore)(t.Context(), accountingStore, wiringHandoffReference, "")
+	var owners []domain.OfficeSubject
+	err = accountingStore.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); err != nil {
+			return err
+		}
+		var err error
+		owners, err = accountingSubjects(filingStore)(ctx, tx, wiringHandoffReference, "")
+		return err
+	})
 	if err != nil || len(owners) != 1 || owners[0].Taxpayer != wiringTaxpayer || owners[0].Registration != wiringRegistration {
 		t.Fatalf("refusal assignment = %+v, %v", owners, err)
 	}

@@ -30,10 +30,7 @@ func (d *Dispatcher) deliveryViews(ctx context.Context, tx pgx.Tx, office, subje
 }
 
 func (d *Dispatcher) deliveryViewsFor(ctx context.Context, registryTx pgx.Tx, source *sourceBinding, filter ScopeFilter, p *statusPage) error {
-	if source.store == nil {
-		return fmt.Errorf("source %q store unavailable", source.name())
-	}
-	read := func(ctx context.Context, tx pgx.Tx) error {
+	return d.withSourceSnapshot(ctx, registryTx, source, func(tx pgx.Tx) error {
 		ids, err := source.visibleEvents(ctx, tx, registryTx, filter)
 		if err != nil || len(ids) == 0 {
 			return err
@@ -43,11 +40,7 @@ func (d *Dispatcher) deliveryViewsFor(ctx context.Context, registryTx pgx.Tx, so
 			return err
 		}
 		return p.readStates(ctx, tx, source, routes)
-	}
-	if source.store == d.store {
-		return read(ctx, registryTx)
-	}
-	return source.store.WithTx(ctx, read)
+	})
 }
 
 // Preserve subscription pattern semantics, including events still waiting
