@@ -81,8 +81,11 @@ func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 // non-filer case, due date recalculation, submission batch, assessment sweep,
 // post-filing check and performance snapshot stages in pack order for the
 // clock's statutory local day. A day already claimed or completed by another
-// run does nothing.
-func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
+// run does nothing, except that startup waits for an unfinished window.
+func (d *Daily) RunScheduledDaily(ctx context.Context, requestID string) error {
+	if requestID == "startup-catch-up" {
+		ctx = jobs.WithCatchUp(ctx)
+	}
 	if err := d.RunHorizon(ctx); err != nil {
 		return err
 	}

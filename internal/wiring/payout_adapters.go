@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
@@ -96,14 +98,54 @@ func NewFilePayoutChannel(dir string) (*FilePayoutChannel, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("payout channel: create directory: %w", err)
 	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		return nil, fmt.Errorf("payout channel: inspect directory: %w", err)
-	}
-	if !info.IsDir() {
-		return nil, errors.New("payout channel: path is not a directory")
+	if err := cleanPayoutTemps(dir); err != nil {
+		return nil, fmt.Errorf("payout channel: clean directory: %w", err)
 	}
 	return &FilePayoutChannel{dir: dir}, nil
+}
+
+const payoutTempPrefix = ".payout-handoff-"
+
+// rand.Text uses the base32 alphabet with at least 128 bits of entropy.
+var payoutTempName = regexp.MustCompile(`^\.payout-handoff-[A-Z2-7]{26,}$`)
+
+// Coordinate startup cleanup with writers across processes. Closing the
+// directory, including on process death, releases its advisory lock.
+func lockPayoutDirectory(root *os.Root, mode int) (*os.File, error) {
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), mode); err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+func cleanPayoutTemps(path string) error {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := lockPayoutDirectory(root, syscall.LOCK_EX)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && payoutTempName.MatchString(entry.Name()) {
+			if err := root.Remove(entry.Name()); err != nil {
+				return err
+			}
+		}
+	}
+	return dir.Sync()
 }
 
 // HandOff writes the message to the channel directory once. A message id the
@@ -132,13 +174,26 @@ func (c *FilePayoutChannel) HandOff(ctx context.Context,
 		return fmt.Errorf("payout channel: open directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	name := handoff.MessageID + ".xml"
-	if existing, err := root.ReadFile(name); err == nil && bytes.Equal(existing, handoff.File) {
-		return nil
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+	return storePayoutFile(root, handoff.MessageID+".xml", handoff.File)
+}
+
+func storePayoutFile(root *os.Root, name string, data []byte) error {
+	dir, err := lockPayoutDirectory(root, syscall.LOCK_SH)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	existing, err := root.ReadFile(name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("payout channel: read held file: %w", err)
 	}
-	return writePayoutFileAtomically(root, name, handoff.File)
+	if !bytes.Equal(existing, data) {
+		if err := writePayoutFileAtomically(root, name, data); err != nil {
+			return err
+		}
+	}
+	// A preceding attempt may have died after rename but before this sync.
+	return dir.Sync()
 }
 
 func validPayoutMessageID(messageID string) bool {
@@ -168,7 +223,7 @@ func payoutFileDigestMatches(file []byte, digest string) error {
 }
 
 func writePayoutFileAtomically(root *os.Root, name string, data []byte) error {
-	tempName := ".payout-handoff-" + rand.Text()
+	tempName := payoutTempPrefix + rand.Text()
 	temp, err := root.OpenFile(tempName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
 		return fmt.Errorf("payout channel: create temporary file: %w", err)
@@ -182,6 +237,10 @@ func writePayoutFileAtomically(root *os.Root, name string, data []byte) error {
 	if _, err := temp.Write(data); err != nil {
 		_ = temp.Close()
 		return fmt.Errorf("payout channel: write file: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("payout channel: sync file: %w", err)
 	}
 	if err := temp.Close(); err != nil {
 		return fmt.Errorf("payout channel: close file: %w", err)

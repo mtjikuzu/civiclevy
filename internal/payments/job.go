@@ -75,7 +75,7 @@ func (r JobRun) transition(next string, at time.Time) (JobRun, error) {
 func jobTransitionAllowed(from, to string) bool {
 	switch from {
 	case jobStateClaimed:
-		return to == jobStateRunning
+		return to == jobStateRunning || to == jobStateStopped
 	case jobStateRunning:
 		return to == jobStateStopped || to == jobStateFinished
 	case jobStateStopped:
@@ -139,14 +139,19 @@ func (w *JobWorker) Start(ctx context.Context, kind string, cutoff time.Time) (J
 }
 
 func (w *JobWorker) stopExpired(ctx context.Context, tx pgx.Tx, kind string, now time.Time) error {
-	run, err := loadRunningJob(ctx, tx, kind)
+	run, err := loadActiveJob(ctx, tx, kind)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	expired, err := jobs.FenceExpired(ctx, tx, run.leaseKey(), now)
+	var expired bool
+	if run.State == jobStateClaimed {
+		expired, err = jobs.FenceClaim(ctx, tx, run.leaseKey(), run.StartedAt, now)
+	} else {
+		expired, err = jobs.FenceExpired(ctx, tx, run.leaseKey(), now)
+	}
 	if err != nil {
 		return err
 	}

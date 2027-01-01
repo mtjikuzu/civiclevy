@@ -17,9 +17,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -114,11 +114,11 @@ func (m *Middleware) Handler(next http.Handler) http.Handler {
 			return
 		}
 		requestHash := hashRequest(r.Method, r.URL.Path, r.URL.RawQuery, body)
-		principalKey := string(principal.ID)
-		if m.reserveOrReplay(w, r, principalKey, key, requestHash) {
+		owner := reservation{principal: string(principal.ID), key: key}
+		if m.reserveOrReplay(w, r, &owner, requestHash) {
 			return
 		}
-		m.executeAndStore(w, r, next, principalKey, key)
+		m.executeAndStore(w, r, next, owner)
 	})
 }
 
@@ -153,22 +153,26 @@ func readIdempotentBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return nil, false
 }
 
+type reservation struct {
+	principal, key string
+	created        time.Time
+	accessed       bool
+}
+
 // reserveOrReplay reserves the key or replays a stored response, reporting
 // whether it wrote a response.
-func (m *Middleware) reserveOrReplay(w http.ResponseWriter, r *http.Request, principalKey, key, requestHash string) bool {
-	// Reserve: one short transaction whose primary key serialises
-	// concurrent duplicates.
+func (m *Middleware) reserveOrReplay(w http.ResponseWriter, r *http.Request, owner *reservation, requestHash string) bool {
 	err := m.store.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		return reserve(ctx, tx, principalKey, key, requestHash)
+		return owner.reserve(ctx, tx, requestHash)
 	})
 	if err == nil {
 		return false
 	}
-	if !isUniqueViolation(err) {
+	if !errors.Is(err, pgx.ErrNoRows) {
 		api.WriteErrorProblem(w, r, err)
 		return true
 	}
-	stored, state, lerr := m.lookup(r.Context(), principalKey, key)
+	stored, state, lerr := m.lookup(r.Context(), owner.principal, owner.key)
 	if lerr != nil {
 		api.WriteErrorProblem(w, r, lerr)
 		return true
@@ -177,42 +181,38 @@ func (m *Middleware) reserveOrReplay(w http.ResponseWriter, r *http.Request, pri
 	return true
 }
 
-func (m *Middleware) executeAndStore(w http.ResponseWriter, r *http.Request, next http.Handler, principalKey, key string) {
-	// Execute the handler outside any middleware transaction.
+var errServerResponse = errors.New("command returned a server error")
+
+func (m *Middleware) executeAndStore(w http.ResponseWriter, r *http.Request, next http.Handler, owner reservation) {
 	rec := httptest.NewRecorder()
-	next.ServeHTTP(rec, r)
-
-	// A 5xx response means the service rolled back its own write on error,
-	// so the reservation is deleted rather than replayed forever.
-	if rec.Code >= http.StatusInternalServerError {
-		m.deleteReservationBestEffort(r.Context(), principalKey, key)
-		writeStored(w, recorderToStored(rec))
-		return
-	}
-
-	// Complete: a second short transaction stores the outcome. If it fails,
-	// leave the in-progress row in place so a retry cannot re-execute.
-	if err := m.complete(r.Context(), principalKey, key, rec); err != nil {
+	err := m.store.WithCommand(r.Context(), owner.lock, func(ctx context.Context) error {
+		next.ServeHTTP(rec, r.WithContext(ctx))
+		if rec.Code >= http.StatusInternalServerError {
+			return errServerResponse
+		}
+		return m.complete(ctx, owner.principal, owner.key, rec)
+	})
+	if errors.Is(err, errServerResponse) {
+		m.release(r.Context(), owner)
+	} else if err != nil {
 		api.LoggerFrom(r.Context()).ErrorContext(r.Context(),
-			"complete idempotency record failed",
-			slog.String("error", err.Error()),
-			slog.String("principal", principalKey),
-			slog.String("key", key),
-		)
+			"complete idempotency record failed", slog.Any("error", err))
+		// A handler that never touched the database has no transaction to
+		// roll back. Preserve its original response on a recorder failure.
+		if owner.accessed {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
 	}
 	writeStored(w, recorderToStored(rec))
 }
 
-func (m *Middleware) deleteReservationBestEffort(ctx context.Context, principalKey, key string) {
-	if err := m.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return deleteReservation(ctx, tx, principalKey, key)
-	}); err != nil {
-		api.LoggerFrom(ctx).ErrorContext(ctx,
-			"delete idempotency reservation failed",
-			slog.String("error", err.Error()),
-			slog.String("principal", principalKey),
-			slog.String("key", key),
-		)
+func (m *Middleware) release(ctx context.Context, owner reservation) {
+	_, err := m.store.Exec(ctx, `DELETE FROM idempotency_record
+		WHERE principal=$1 AND key=$2 AND created_at=$3 AND state='in_progress'`,
+		owner.principal, owner.key, owner.created)
+	if err != nil {
+		api.LoggerFrom(ctx).ErrorContext(ctx, "delete idempotency reservation failed", slog.Any("error", err))
 	}
 }
 
@@ -247,14 +247,14 @@ func (m *Middleware) lookup(ctx context.Context, principal, key string) (storedR
 }
 
 func (m *Middleware) replay(w http.ResponseWriter, r *http.Request, stored storedResponse, state recordState, requestHash string) {
+	if stored.requestHash != requestHash {
+		api.WriteErrorProblem(w, r, domain.NewConflict(
+			domain.ReasonIdempotencyKeyConflict, "/idempotency_key",
+			"Idempotency-Key reused with different request content"))
+		return
+	}
 	switch state {
 	case stateCompleted:
-		if stored.requestHash != requestHash {
-			api.WriteErrorProblem(w, r, domain.NewConflict(
-				domain.ReasonIdempotencyKeyConflict, "/idempotency_key",
-				"Idempotency-Key reused with different request content"))
-			return
-		}
 		if m.refresh != nil && stored.status == http.StatusOK {
 			body, err := m.refresh(r.Context(), stored.body)
 			if errors.Is(err, domain.ErrForbidden) {
@@ -351,13 +351,30 @@ func lookup(ctx context.Context, tx pgx.Tx, principal, key string) (storedRespon
 	return s, recordState(state), true, nil
 }
 
-func reserve(ctx context.Context, tx pgx.Tx, principal, key, requestHash string) error {
-	_, err := tx.Exec(ctx,
-		`INSERT INTO idempotency_record (principal, key, request_hash, state)
-		 VALUES ($1, $2, $3, 'in_progress')`,
-		principal, key, requestHash,
-	)
-	return err
+// A short lease covers the gap before the service first accesses the store.
+// Once locked, even a long-running command cannot be displaced. The lock,
+// its business writes and the replay record all end in the same commit.
+func (o *reservation) reserve(ctx context.Context, tx pgx.Tx, requestHash string) error {
+	err := tx.QueryRow(ctx, `INSERT INTO idempotency_record (principal, key, request_hash, state)
+		VALUES ($1, $2, $3, 'in_progress') ON CONFLICT DO NOTHING RETURNING created_at`,
+		o.principal, o.key, requestHash).Scan(&o.created)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return tx.QueryRow(ctx, `UPDATE idempotency_record SET created_at=now()
+		WHERE (principal,key) IN (
+			SELECT principal,key FROM idempotency_record
+			WHERE principal=$1 AND key=$2 AND request_hash=$3 AND state='in_progress'
+			AND created_at <= now() - interval '1 second' FOR UPDATE SKIP LOCKED
+		) RETURNING created_at`, o.principal, o.key, requestHash).Scan(&o.created)
+}
+
+func (o *reservation) lock(ctx context.Context, tx pgx.Tx) error {
+	o.accessed = true
+	var owned bool
+	return tx.QueryRow(ctx, `SELECT true FROM idempotency_record
+		WHERE principal=$1 AND key=$2 AND created_at=$3 AND state='in_progress' FOR UPDATE`,
+		o.principal, o.key, o.created).Scan(&owned)
 }
 
 func storeComplete(ctx context.Context, tx pgx.Tx, principal, key string, rec *httptest.ResponseRecorder) error {
@@ -372,20 +389,6 @@ func storeComplete(ctx context.Context, tx pgx.Tx, principal, key string, rec *h
 		rec.Code, headersJSON, rec.Body.Bytes(), principal, key,
 	)
 	return err
-}
-
-func deleteReservation(ctx context.Context, tx pgx.Tx, principal, key string) error {
-	_, err := tx.Exec(ctx,
-		`DELETE FROM idempotency_record
-		 WHERE principal = $1 AND key = $2 AND state = 'in_progress'`,
-		principal, key,
-	)
-	return err
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func writeStored(w http.ResponseWriter, s storedResponse) {

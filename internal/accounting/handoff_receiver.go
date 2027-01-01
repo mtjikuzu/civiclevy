@@ -65,6 +65,10 @@ func (r HandoffReceiver) SendEvent(ctx context.Context, destination string, even
 		if err := checkImport(ctx, tx, r.RequireImport); err != nil {
 			return err
 		}
+		replied, err := handoffAlreadyAnswered(ctx, tx, event.ID)
+		if err != nil || replied {
+			return err
+		}
 		result, err := r.Intake.Apply(ctx, tx, event.Data, r.post)
 		for _, reason := range handoffRefusalErrors {
 			if errors.Is(err, reason) {
@@ -76,8 +80,26 @@ func (r HandoffReceiver) SendEvent(ctx context.Context, destination string, even
 		if err != nil {
 			return err
 		}
-		return result.publishReply(ctx, tx, r.Intake.Clock.Now().UTC())
+		return result.publishReply(ctx, tx, event.ID, r.Intake.Clock.Now().UTC())
 	})
+}
+
+const handoffReplyPrefix = "handoff-reply:request:"
+
+// Serialize copies of the same envelope before intake. Even a refusal must
+// remain final for this delivery if configuration changes before replay.
+// An explicit Filing retry has its own event ID.
+func handoffAlreadyAnswered(ctx context.Context, tx pgx.Tx, requestID string) (bool, error) {
+	if requestID == "" {
+		return false, nil
+	}
+	id := handoffReplyPrefix + requestID
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, id); err != nil {
+		return false, err
+	}
+	var replied bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM outbox WHERE event_id=$1)`, id).Scan(&replied)
+	return replied, err
 }
 
 // A conflicting entry can be discovered after opening an account or a
@@ -92,14 +114,14 @@ func (r HandoffReceiver) post(ctx context.Context, tx pgx.Tx, request LiabilityH
 	return id, err
 }
 
-func (r HandoffResult) publishReply(ctx context.Context, tx pgx.Tx, at time.Time) error {
+func (r HandoffResult) publishReply(ctx context.Context, tx pgx.Tx, requestID string, at time.Time) error {
 	ref := r.Request.HandoffReference
 	if r.Refusal != "" {
 		refusal, err := BuildLiabilityHandoffRefused(ref, r.Refusal)
 		if err != nil {
 			return err
 		}
-		return appendHandoffReply(ctx, tx, ref, "liability_handoff_refused", at, refusal)
+		return appendHandoffReply(ctx, tx, requestID, ref, "liability_handoff_refused", at, refusal)
 	}
 	var journal string
 	if err := tx.QueryRow(ctx, `SELECT journal_reference FROM ledger_journal WHERE id=$1`, r.JournalID).Scan(&journal); err != nil {
@@ -113,18 +135,20 @@ func (r HandoffResult) publishReply(ctx context.Context, tx pgx.Tx, at time.Time
 	if err != nil {
 		return err
 	}
-	return appendHandoffReply(ctx, tx, ref, "liability_handoff_acknowledged", at, ack)
+	return appendHandoffReply(ctx, tx, requestID, ref, "liability_handoff_acknowledged", at, ack)
 }
 
-func appendHandoffReply[T any](ctx context.Context, tx pgx.Tx, ref, action string, at time.Time, payload T) error {
-	// Every delivery needs a fresh outbox ID, including a replay of the
-	// original acknowledgement with its original application time.
+func appendHandoffReply[T any](ctx context.Context, tx pgx.Tx, requestID, ref, action string, at time.Time, payload T) error {
 	var sequence int
 	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
 		return err
 	}
+	id := handoffReplyPrefix + requestID
+	if requestID == "" {
+		id = fmt.Sprintf("handoff-reply:%d", sequence)
+	}
 	event := accountingEvent[T]{
-		SpecVersion: cloudEventsVersion, ID: fmt.Sprintf("handoff-reply:%d", sequence),
+		SpecVersion: cloudEventsVersion, ID: id,
 		Source: accountingSource, Type: "io.civiclevy.accounting." + action,
 		Subject: ref, Revision: 1, Sequence: sequence, Time: at, Data: payload,
 	}

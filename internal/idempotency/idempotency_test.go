@@ -530,3 +530,100 @@ func TestReservationRollbackAllowsClientRetry(t *testing.T) {
 		t.Fatalf("retry = %d, replay = %d, calls = %d", retry.Code, replay.Code, calls)
 	}
 }
+
+func TestRetryAfterCrashBeforeResponseStorage(t *testing.T) {
+	t.Parallel()
+	for _, point := range []string{"reserved", "written", "committed"} {
+		t.Run(point, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.NewRegistry(t)
+			post := func(kill string) *httptest.ResponseRecorder {
+				t.Helper()
+				rec := httptest.NewRecorder()
+				handler := New(st).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if kill == "reserved" {
+						panic(http.ErrAbortHandler)
+					}
+					err := st.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
+						_, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('one command')")
+						return err
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if kill == "written" {
+						panic(http.ErrAbortHandler)
+					}
+					if kill == "committed" {
+						st.AfterCommit(r.Context(), func(context.Context) { panic(http.ErrAbortHandler) })
+					}
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte("receipt"))
+				}))
+				handler.ServeHTTP(rec, newRequest(t, http.MethodPost, "{}", "lost", principal()))
+				return rec
+			}
+			func() {
+				defer func() {
+					if got, _ := recover().(error); !errors.Is(got, http.ErrAbortHandler) {
+						t.Fatalf("interruption = %v", got)
+					}
+				}()
+				post(point)
+			}()
+			if _, err := st.Exec(t.Context(), "UPDATE idempotency_record SET created_at=now()-interval '2 days'"); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if rec := post(""); rec.Code != http.StatusCreated || rec.Body.String() != "receipt" {
+					t.Fatalf("retry = %d %s", rec.Code, rec.Body)
+				}
+			}
+			if count, err := st.CountRows(t.Context()); err != nil || count != 1 {
+				t.Fatalf("committed writes = %d, %v", count, err)
+			}
+		})
+	}
+}
+
+func TestExpiredReservationCannotDisplaceActiveCommand(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistry(t)
+	ctx := t.Context()
+	owner := reservation{principal: string(principal().ID), key: "held"}
+	hash := hashRequest(http.MethodPost, "/applications", "", []byte("{}"))
+	err := st.QueryRow(ctx, `INSERT INTO idempotency_record (principal,key,request_hash,created_at)
+		VALUES ($1,$2,$3,now()-interval '1 day') RETURNING created_at`,
+		owner.principal, owner.key, hash).Scan(&owner.created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		New(st).Handler(okHandler(http.StatusCreated, "receipt")).ServeHTTP(rec,
+			newRequest(t, http.MethodPost, body, owner.key, principal()))
+		return rec
+	}
+	err = st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := owner.lock(ctx, tx); err != nil {
+			return err
+		}
+		if rec := post("{}"); rec.Code != http.StatusConflict || rec.Header().Get("Retry-After") != "1" {
+			t.Errorf("active reservation displaced: %d %s", rec.Code, rec.Body)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := post("changed"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "idempotency_key_conflict") {
+		t.Fatalf("content mismatch: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post("{}"); rec.Code != http.StatusCreated {
+		t.Fatalf("takeover: %d %s", rec.Code, rec.Body)
+	}
+	if err := st.WithTx(ctx, owner.lock); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("displaced owner reacquired the reservation: %v", err)
+	}
+}

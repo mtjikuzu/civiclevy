@@ -737,3 +737,33 @@ func TestF1lRefusesUnusableDraftAndWrongObligationState(t *testing.T) {
 		t.Fatal("invalid_state refusal changed stored state")
 	}
 }
+
+func TestSubmissionInterruptedWhileStoringResponse(t *testing.T) {
+	t.Parallel()
+	base, st := openFilingTestStoreWithURL(t)
+	handler := filing.NewReturnHandler(st, f1iPack(t), f1iClock(), f1oTestOptions()...)
+	f1iSeedRegistration(t, st, "typereg-1")
+	f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
+	opened := f1lPrepareCleanDraft(t, handler)
+	before := f1lSnapshot(t, st)
+	// Abort at the last database write, after the handler accepted the draft.
+	execAdmin(t, base, `ALTER TABLE core.idempotency_record ADD CONSTRAINT interrupt_completion
+		CHECK (key <> 'interrupted' OR state <> 'completed')`)
+	submit := func() *httptest.ResponseRecorder {
+		return f1lSubmit(t, handler, f1eOwner1(), opened.Reference, "{}", "interrupted")
+	}
+	failed := submit()
+	execAdmin(t, base, `ALTER TABLE core.idempotency_record DROP CONSTRAINT interrupt_completion;
+		UPDATE core.idempotency_record SET created_at=now()-interval '2 seconds' WHERE key='interrupted'`)
+	// PostgreSQL sequences advance even on rollback. Only the sequence
+	// should change, proving that the attempt reached receipt issuance.
+	want := strings.TrimSuffix(before, "|1:false") + "|1:true"
+	if failed.Code != http.StatusInternalServerError || f1lSnapshot(t, st) != want {
+		t.Fatalf("unexpected interrupted submission: %d %s, snapshot=%s", failed.Code, failed.Body, f1lSnapshot(t, st))
+	}
+	retry, replay := submit(), submit()
+	if retry.Code != http.StatusCreated || replay.Code != retry.Code ||
+		replay.Body.String() != retry.Body.String() || countF1oReceipts(t, st) != 1 {
+		t.Fatalf("retry=%d %s replay=%d %s", retry.Code, retry.Body, replay.Code, replay.Body)
+	}
+}

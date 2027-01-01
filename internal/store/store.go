@@ -432,26 +432,42 @@ func (s *Store) CountRows(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// Exec implements DBTX against the pool.
+// Exec implements DBTX against the command transaction or pool.
 func (s *Store) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	return s.pool.Exec(ctx, sql, args...)
+	db, err := s.database(ctx)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return db.Exec(ctx, sql, args...)
 }
 
-// Query implements DBTX against the pool.
+// Query implements DBTX against the command transaction or pool.
 func (s *Store) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	return s.pool.Query(ctx, sql, args...)
+	db, err := s.database(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return db.Query(ctx, sql, args...)
 }
 
-// QueryRow implements DBTX against the pool.
+// QueryRow implements DBTX against the command transaction or pool.
 func (s *Store) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	return s.pool.QueryRow(ctx, sql, args...)
+	db, err := s.database(ctx)
+	if err != nil {
+		return failedRow{err}
+	}
+	return db.QueryRow(ctx, sql, args...)
 }
 
 // WithTx runs fn inside a transaction: it commits when fn returns nil, rolls
 // back when fn returns an error or panics, and returns the commit error when
 // the commit itself fails. The callback receives the transaction's context.
 func (s *Store) WithTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) (err error) {
-	tx, err := s.pool.Begin(ctx)
+	db, err := s.database(ctx)
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}

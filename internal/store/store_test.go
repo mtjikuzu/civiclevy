@@ -480,3 +480,66 @@ func TestSaturatedWorkerPoolLeavesRequestConnectionsAvailable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCommandCommitAndSavepoints(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistry(t)
+	var called bool
+	guard := func(context.Context, pgx.Tx) error { return nil }
+	err := st.WithCommand(t.Context(), guard, func(ctx context.Context) error {
+		const insert = "INSERT INTO technical_write_probe (note) VALUES ('one')"
+		if _, err := st.Exec(ctx, insert); err != nil {
+			return err
+		}
+		stop := errors.New("rollback inner write")
+		err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, insert); err != nil {
+				return err
+			}
+			return stop
+		})
+		if !errors.Is(err, stop) {
+			t.Errorf("savepoint rollback: %v", err)
+		}
+		st.AfterCommit(ctx, func(ctx context.Context) {
+			called = true
+			if n, err := st.CountRows(ctx); err != nil || n != 1 {
+				t.Errorf("committed rows=%d err=%v", n, err)
+			}
+		})
+		if called {
+			t.Error("ran before commit")
+		}
+		return nil
+	})
+	if err != nil || !called {
+		t.Fatalf("command err=%v, after commit called=%v", err, called)
+	}
+}
+
+func TestCommandGuardFencesAllStoreAccess(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistry(t)
+	lost := errors.New("reservation lost")
+	err := st.WithCommand(t.Context(), func(context.Context, pgx.Tx) error { return lost }, func(ctx context.Context) error {
+		st.AfterCommit(ctx, func(context.Context) { t.Error("callback after rollback") })
+		if _, err := st.Exec(ctx, "SELECT 1"); !errors.Is(err, lost) {
+			t.Errorf("exec: %v", err)
+		}
+		rows, err := st.Query(ctx, "SELECT 1")
+		if rows != nil {
+			rows.Close()
+		}
+		if !errors.Is(err, lost) {
+			t.Errorf("query: %v", err)
+		}
+		var n int
+		if err := st.QueryRow(ctx, "SELECT 1").Scan(&n); !errors.Is(err, lost) {
+			t.Errorf("row: %v", err)
+		}
+		return st.WithTx(ctx, func(context.Context, pgx.Tx) error { return nil })
+	})
+	if !errors.Is(err, lost) {
+		t.Fatalf("transaction: %v", err)
+	}
+}
