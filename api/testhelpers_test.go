@@ -323,6 +323,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.TouristClaimPayoutPath, touristPayouts),
 		server.WithRoute(paymentsmodule.OperatorReimbursementsPath, operatorReimbursements),
 		server.WithRoute(paymentsmodule.OperatorReimbursementPath, operatorReimbursements),
+		server.WithRoute(paymentsmodule.OperatorReimbursementClosurePath, operatorReimbursements),
 		server.WithRoute(paymentsmodule.PayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PayoutAccountPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PayoutAccountDisputePath, payoutAccountHandler),

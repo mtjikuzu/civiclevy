@@ -76,14 +76,39 @@ func (a *app) checkDrained(ctx context.Context, t *testing.T) {
 	a.checkTouristRoutes(ctx, t)
 }
 
+// A pending reimbursement whose payout the bank rejected or returned waits
+// for an officer to close it. Closing releases its claims and leaves the
+// bank outcome and any reversal as they were.
+func (a *app) unreconciledOperatorRejections(ctx context.Context, t *testing.T) []string {
+	t.Helper()
+	rows, err := a.services.PaymentsStore.Query(ctx, `
+		SELECT r.reference FROM payments.operator_reimbursement r
+		WHERE r.state='pending' AND EXISTS (SELECT FROM payments.payout_instruction i
+		    WHERE i.operator_reimbursement_reference=r.reference AND i.state IN ('failed','recalled','unclaimed'))
+		ORDER BY r.reference`)
+	if err != nil {
+		t.Errorf("check rejected operator reimbursements: %v", err)
+		return nil
+	}
+	references, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Errorf("read rejected operator reimbursements: %v", err)
+	}
+	return references
+}
+
 // A rejected file also confirms receipt. Distinguish failed instructions
 // awaiting reconciliation from accepted instructions missing their postings.
 func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 	t.Helper()
+	for _, reference := range a.unreconciledOperatorRejections(ctx, t) {
+		t.Logf("rejected operator reimbursement %s requires closing by a treasury officer", reference)
+	}
 	rows, err := a.services.PaymentsStore.Query(ctx, `
 		SELECT r.reference, c.claim, i.state IN ('failed','recalled','unclaimed'), r.state='confirmed', t.state='paid',
             (SELECT count(*) FROM payments.tourist_payout p
-                 WHERE p.claim=c.claim AND p.returned_at IS NOT NULL AND p.confirmed_at IS NOT NULL), r.revision,
+                 WHERE p.claim=c.claim AND p.returned_at IS NOT NULL AND p.confirmed_at IS NOT NULL),
+            r.revision - (r.state='cancelled')::int,
             (SELECT count(*) FROM payments.instruction
              WHERE message='tourist_refund_reversed' AND state='answered' AND split_part(reference,':',1)=c.claim),
 		    (SELECT count(*) FROM payments.instruction
@@ -112,9 +137,6 @@ func (a *app) checkOperatorPayouts(ctx context.Context, t *testing.T) {
 		if err := rows.Scan(&reimbursement, &claim, &rejected, &confirmed, &paid, &prior, &revision, &reversed, &instructions, &events); err != nil {
 			t.Errorf("read operator payout: %v", err)
 			return
-		}
-		if rejected {
-			t.Logf("rejected operator reimbursement %s for claim %s requires reconciliation", reimbursement, claim)
 		}
 		want, wantReversed := expectedOperatorPostings(prior, revision, rejected)
 		if confirmed != paid || confirmed == rejected || instructions != want || events != want || reversed != wantReversed {

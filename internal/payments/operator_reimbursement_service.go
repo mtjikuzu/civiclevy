@@ -235,15 +235,22 @@ func (s *OperatorReimbursementService) Get(ctx context.Context, actor auth.Princ
 	if actor.ID == "" {
 		return OperatorReimbursement{}, domain.ErrForbidden
 	}
-	row, err := loadOperatorReimbursement(ctx, s.store, reference, false)
+	return readOperatorReimbursement(ctx, s.store, reference)
+}
+
+// Read the reimbursement with its claim lines and payout instruction state.
+func readOperatorReimbursement(ctx context.Context, q operatorReimbursementQueryer,
+	reference string,
+) (OperatorReimbursement, error) {
+	row, err := loadOperatorReimbursement(ctx, q, reference, false)
 	if err != nil {
 		return OperatorReimbursement{}, err
 	}
-	claims, err := loadOperatorReimbursementClaims(ctx, s.store, row.Reference)
+	claims, err := loadOperatorReimbursementClaims(ctx, q, row.Reference)
 	if err != nil {
 		return OperatorReimbursement{}, err
 	}
-	batchReference, state, err := operatorReimbursementInstruction(ctx, s.store, row.Reference)
+	batchReference, state, err := operatorReimbursementInstruction(ctx, q, row.Reference)
 	if err != nil {
 		return OperatorReimbursement{}, err
 	}

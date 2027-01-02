@@ -210,6 +210,61 @@ func TestOperatorPayoutRejection(t *testing.T) {
 	}
 }
 
+// A treasury officer closes a rejected reimbursement through the API. The
+// drain check then has nothing left to reconcile and the operator can ask
+// for its claims again.
+func TestOperatorPayoutRejectionClosure(t *testing.T) {
+	t.Parallel()
+	p := interruptedOperatorPayout(t, false)
+	p.applyReport(p.report("REJECTED", "RJCT", ""))
+	before := p.a.unreconciledOperatorRejections(t.Context(), t)
+	if len(before) != 1 || before[0] != p.ref {
+		t.Fatalf("unreconciled before closure = %v, want [%s]", before, p.ref)
+	}
+
+	path := paymentsmodule.OperatorReimbursementsPath + "/" + p.ref + "/closure"
+	reason := paymentsmodule.CloseOperatorReimbursementRequest{Reason: "bank rejected the file"}
+	for name, token := range map[string]string{
+		"operator": cast.RefundOperator.Token, "payments officer": cast.PaymentsOfficer.Token,
+	} {
+		journeyStatus(t, name+" closes", journeyStepRequest(t, p.a, "close", http.MethodPost, path, token, reason),
+			http.StatusForbidden)
+	}
+	p.refused("closure without a reason", journeyStepRequest(t, p.a, "close", http.MethodPost, path,
+		cast.TreasuryOfficer2.Token, paymentsmodule.CloseOperatorReimbursementRequest{}),
+		http.StatusUnprocessableEntity, "/reason", "required")
+
+	closed := journeyDecodeResponse[paymentsmodule.OperatorReimbursement](t, "close", journeyStepRequest(t, p.a,
+		"close", http.MethodPost, path, cast.TreasuryOfficer2.Token, reason), http.StatusOK)
+	requireJourneyEqual(t, "closed state", closed.State, paymentsmodule.OperatorReimbursementStateCancelled)
+	requireJourneyEqual(t, "closed revision", closed.Revision, 2)
+	requireJourneyEqual(t, "closed instruction", closed.PayoutInstructionState, paymentsmodule.PayoutInstructionStateFailed)
+	repeated := journeyDecodeResponse[paymentsmodule.OperatorReimbursement](t, "close again", journeyStepRequest(t, p.a,
+		"close again", http.MethodPost, path, cast.TreasuryOfficer2.Token, reason), http.StatusOK)
+	requireJourneyEqual(t, "repeated revision", repeated.Revision, closed.Revision)
+	requireJourneyEqual(t, "closure audit records", readJSONCount(t, p.a.store,
+		`SELECT count(*) FROM history_record WHERE target=$1 AND action='operator_reimbursement_closed'
+		 AND reason=$2 AND previous_state='pending' AND next_state='cancelled'`,
+		p.ref, reason.Reason), int64(1))
+	requireJourneyEqual(t, "unreconciled after closure",
+		len(p.a.unreconciledOperatorRejections(t.Context(), t)), 0)
+	finishMoneyJourney(t, p.a)
+	requireJourneyEqual(t, "ledger journals after closure", len(p.ledgerTouristRefunds()), 0)
+	for _, name := range []string{"D", "E", "F"} {
+		p.requireState(name, paymentsmodule.TouristClaimStateExitValidated)
+		requireJourneyEqual(t, name+" paid instructions", readJSONCount(t, p.a.services.PaymentsStore,
+			`SELECT count(*) FROM payments.instruction WHERE message=$1 AND reference=$2`,
+			jp29PaidMessage, p.claims[name].Reference), int64(0))
+	}
+	again := journeyDecodeResponse[paymentsmodule.OperatorReimbursement](t, "re-request",
+		p.reimburse(cast.RefundOperator.Token, p.claims["D"].Reference, p.claims["E"].Reference, p.claims["F"].Reference),
+		http.StatusCreated)
+	requireJourneyEqual(t, "re-requested state", again.State, paymentsmodule.OperatorReimbursementStatePending)
+	if again.Reference == p.ref {
+		t.Fatal("re-request reused the closed reimbursement")
+	}
+}
+
 func TestOperatorPayoutReceiptRollback(t *testing.T) {
 	t.Parallel()
 	p := interruptedOperatorPayout(t, false)

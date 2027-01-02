@@ -37,12 +37,19 @@ func NewOperatorReimbursementHandler(db *Store, pack *countrypack.Pack,
 		Roles: paymentStaffRoles, Ownership: accessNone, Office: accessNone,
 		RequiresPrincipal: true, Description: operatorReimbursementReadDescription,
 	}
+	closure := httproute.Access{
+		Roles: h.svc.batches.releasePayoutRoles(), Ownership: accessNone, Office: accessNone,
+		RequiresPrincipal: true, Description: operatorReimbursementClosureAccess,
+	}
 	keyedCreate := idempotency.New(db).Handler(http.HandlerFunc(h.create))
+	keyedClose := idempotency.New(db).Handler(http.HandlerFunc(h.closeReimbursement))
 	mux := httproute.NewMux()
 	mux.Handle(OperatorReimbursementsPath,
 		h.authorize(http.MethodPost, create, keyedCreate.ServeHTTP), httproute.POST(create))
 	mux.Handle(OperatorReimbursementPath,
 		h.authorize(http.MethodGet, read, h.get), httproute.GET(read))
+	mux.Handle(OperatorReimbursementClosurePath,
+		h.authorize(http.MethodPost, closure, keyedClose.ServeHTTP), httproute.POST(closure))
 	return mux
 }
 
@@ -95,6 +102,22 @@ func (h operatorReimbursementHandler) create(w http.ResponseWriter, r *http.Requ
 func (h operatorReimbursementHandler) get(w http.ResponseWriter, r *http.Request) {
 	actor, _ := auth.PrincipalFrom(r.Context())
 	view, err := h.svc.Get(r.Context(), actor, r.PathValue("reimbursement"))
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, view)
+}
+
+func (h operatorReimbursementHandler) closeReimbursement(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.PrincipalFrom(r.Context())
+	var req CloseOperatorReimbursementRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.svc.Close(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("reimbursement"), req)
 	if err != nil {
 		writePaymentError(w, r, err)
 		return

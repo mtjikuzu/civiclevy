@@ -215,15 +215,7 @@ func (in payoutInstructionTransition) cancelReimbursement(ctx context.Context, i
 	if err != nil {
 		return err
 	}
-	tag, err := in.tx.Exec(ctx, `UPDATE payments.operator_reimbursement_claim SET released=true
-		WHERE reimbursement=$1 AND NOT released`, row.Reference)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != int64(len(lines)) {
-		return touristPayoutConflict()
-	}
-	return in.resetReimbursement(ctx, row, OperatorReimbursementStateCancelled, "operator_reimbursement_cancelled")
+	return in.closeReimbursement(ctx, row, len(lines), "operator_reimbursement_cancelled")
 }
 
 func (in payoutInstructionTransition) resetReimbursement(ctx context.Context, before storedOperatorReimbursement, next, action string) error {
