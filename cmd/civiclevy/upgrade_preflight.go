@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx database/sql driver
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 )
@@ -22,10 +22,11 @@ func upgradePreflight(ctx context.Context, getenv func(string) string, out io.Wr
 	if url == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	db, err := sql.Open("pgx", url)
+	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
 		return err
 	}
+	db := stdlib.OpenDB(*cfg)
 	defer func() { _ = db.Close() }()
 	receipts, err := payments.FindDuplicateCardReceipts(ctx, db)
 	if err != nil {

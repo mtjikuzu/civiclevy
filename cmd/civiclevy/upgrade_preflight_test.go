@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -32,8 +33,12 @@ func TestUpgradePreflightCommandFindsNothingOnAFreshDatabase(t *testing.T) {
 	}
 }
 
-func TestUpgradePreflightCommandListsDuplicateCardReceiptsOfAnUpgradedDatabase(t *testing.T) {
-	t.Parallel()
+const sharedReceipt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// upgradedDatabaseWithDuplicateReceipt returns a database an older build left
+// behind, with card payouts CLM-A and CLM-B on sharedReceipt.
+func upgradedDatabaseWithDuplicateReceipt(t *testing.T) string {
+	t.Helper()
 	ctx := t.Context()
 	url := storetest.FreshModuleURL(t, payments.Schema, storetest.MigrationsThrough(t, payments.Migrations(), 117))
 	conn, err := pgx.Connect(ctx, url)
@@ -41,7 +46,6 @@ func TestUpgradePreflightCommandListsDuplicateCardReceiptsOfAnUpgradedDatabase(t
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close(ctx) })
-	const receipt = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	for i, claim := range []string{"CLM-A", "CLM-B"} {
 		if _, err := conn.Exec(ctx, `INSERT INTO payments.tourist_claim
 			(reference,state,traveller_document_cipher,traveller_document_index,planned_departure,
@@ -54,10 +58,18 @@ func TestUpgradePreflightCommandListsDuplicateCardReceiptsOfAnUpgradedDatabase(t
 			(claim,mode,amount_minor,paying_account,evidence_sha256,state,recorded_by,recorded_at,confirmed_at)
 			VALUES ($1,'card',$2,'refunds',$3,'paid','desk-officer',
 			        '2026-12-16T09:00:00Z'::timestamptz + make_interval(mins => $4::int),'2026-12-16T09:00:00Z')`,
-			claim, 1000*(i+1), receipt, i); err != nil {
+			claim, 1000*(i+1), sharedReceipt, i); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return url
+}
+
+func TestUpgradePreflightCommandListsDuplicateCardReceiptsOfAnUpgradedDatabase(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	url := upgradedDatabaseWithDuplicateReceipt(t)
+	const receipt = sharedReceipt
 	var out bytes.Buffer
 	if start(ctx, func(string) string { return url }, &out, "upgrade-preflight") != 1 {
 		t.Fatalf("a blocked upgrade exited 0: %q", out.String())
@@ -94,5 +106,35 @@ func TestWriteDuplicateCardReceiptsStopsAtTheFirstWriteError(t *testing.T) {
 	}
 	if err := writeDuplicateCardReceipts(&failingWriter{after: 4}, receipts); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUpgradePreflightReportsUnwritableOutputAndUnparsableURLs(t *testing.T) {
+	t.Parallel()
+	url := storetest.MigratedURL(t)
+	if err := upgradePreflight(t.Context(), func(string) string { return url }, &failingWriter{}); err == nil {
+		t.Fatal("an unwritable clean report was treated as delivered")
+	}
+	if err := upgradePreflight(t.Context(), func(string) string { return "postgres://host:not-a-port/db" }, io.Discard); err == nil {
+		t.Fatal("an unparsable database URL was accepted")
+	}
+}
+
+func TestStartRefusesUnknownCommands(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"unknown"}, {"upgrade-preflight", "extra"}} {
+		if start(t.Context(), func(string) string { return "" }, io.Discard, args...) != 1 {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
+func TestUpgradePreflightReportsAnUnwritableBlockedReport(t *testing.T) {
+	t.Parallel()
+	url := upgradedDatabaseWithDuplicateReceipt(t)
+	err := upgradePreflight(t.Context(), func(string) string { return url }, &failingWriter{})
+	var blocked *payments.DuplicateCardReceiptsError
+	if err == nil || errors.As(err, &blocked) {
+		t.Fatalf("an unwritable report = %v, want the write error", err)
 	}
 }
