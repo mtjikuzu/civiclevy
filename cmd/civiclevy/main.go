@@ -54,9 +54,12 @@ func start(parent context.Context, getenv func(string) string, stdout io.Writer,
 		}
 		return 0
 	}
+	if len(args) == 1 && args[0] == "upgrade-preflight" {
+		return runUpgradePreflight(ctx, getenv, stdout)
+	}
 	if len(args) > 0 {
 		if len(args) != 1 || (args[0] != "register-statistics" && args[0] != "register-quality") {
-			_, _ = io.WriteString(os.Stderr, "usage: civiclevy [register-statistics|register-quality|accounting-import]\n")
+			_, _ = io.WriteString(os.Stderr, "usage: civiclevy [register-statistics|register-quality|accounting-import|upgrade-preflight]\n")
 			return 1
 		}
 		if err := exportRegister(ctx, getenv, stdout, args[0]); err != nil {
@@ -71,6 +74,23 @@ func start(parent context.Context, getenv func(string) string, stdout io.Writer,
 		return 1
 	}
 	return 0
+}
+
+// runUpgradePreflight prints what would block the pending migrations. It exits
+// 1 when the upgrade is blocked or cannot be checked and 0 when nothing blocks.
+func runUpgradePreflight(ctx context.Context, getenv func(string) string, stdout io.Writer) int {
+	err := upgradePreflight(ctx, getenv, stdout)
+	var blocked *payments.DuplicateCardReceiptsError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &blocked):
+		// The report on stdout already names every blocker.
+		return 1
+	default:
+		_, _ = io.WriteString(os.Stderr, "upgrade preflight unavailable, check DATABASE_URL\n")
+		return 1
+	}
 }
 
 // run builds the CivicLevy server and serves it until ctx is cancelled, then

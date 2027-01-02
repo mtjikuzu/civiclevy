@@ -10,6 +10,11 @@ CivicLevy is in early development and is not ready for live data. The only count
 ### Added
 
 - A hosting kit for a public demo under `demo/hosting`: a rate-limiting reverse proxy with a short landing page, memory and CPU caps and restart policies for every container, a nightly reset of the demo to fresh fictional data, and a check that runs in CI.
+- `civiclevy upgrade-preflight` lists card payouts that share one receipt digest before an upgrade. An existing database holding such payouts cannot take migration `00211`, which makes a card receipt unique. Payments now refuses to upgrade before applying any migration, names the receipts and claims in the start-up error, and changes nothing. [`docs/payments.md`](docs/payments.md#upgrading-a-database-with-a-duplicate-card-receipt) describes how to reconcile them.
+
+### Fixed
+
+- An operator reimbursement that lists a claim already queued for an individual payout is still refused with 409, and now answers `invalid_state` at that claim instead of `exit_not_validated`.
 
 ## [0.3.0] - 2026-12-28
 

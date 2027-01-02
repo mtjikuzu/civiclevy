@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
+	"strconv"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
 
@@ -194,4 +197,32 @@ func EnableAccountingSimulation(ctx context.Context, st *store.Store) error {
 		GRANT INSERT ON accounting.journal, accounting.handoff_acknowledgement
 		TO civiclevy_accounting_runtime`)
 	return err
+}
+
+// MigrationsThrough returns the migrations of files numbered up to version,
+// the set an older build shipped. Tests apply it with FreshModuleURL to build
+// a database as that build left it, then fill it with legacy data.
+func MigrationsThrough(t *testing.T, files fs.FS, version int) fs.FS {
+	t.Helper()
+	entries, err := fs.ReadDir(files, ".")
+	if err != nil {
+		t.Fatalf("read migrations: %v", err)
+	}
+	older := fstest.MapFS{}
+	for _, entry := range entries {
+		prefix, _, _ := strings.Cut(entry.Name(), "_")
+		number, err := strconv.Atoi(prefix)
+		if err != nil {
+			t.Fatalf("migration %s has no version: %v", entry.Name(), err)
+		}
+		if number > version {
+			continue
+		}
+		data, err := fs.ReadFile(files, entry.Name())
+		if err != nil {
+			t.Fatalf("read migration %s: %v", entry.Name(), err)
+		}
+		older[entry.Name()] = &fstest.MapFile{Data: data}
+	}
+	return older
 }
