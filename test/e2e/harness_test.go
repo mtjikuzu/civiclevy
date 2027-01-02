@@ -50,6 +50,9 @@ const (
 	testTokenLegalOfficer       = "legal-officer"
 	testTokenAuditorA           = "auditor-a"
 	testTokenService            = "service"
+	// testTokenTillBoth holds the cashier and the till supervisor roles so a
+	// journey can show the refusal when one officer fills both seats of a session.
+	testTokenTillBoth = "till-both"
 )
 
 var testInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -543,6 +546,12 @@ func journeyPrincipals() map[string]auth.Principal {
 	principals["maker-a2"] = auth.Principal{
 		ID:      "principal-maker-a2",
 		Roles:   []auth.Role{auth.RoleMaker},
+		Office:  "A",
+		Offices: []auth.Office{"A"},
+	}
+	principals[testTokenTillBoth] = auth.Principal{
+		ID:      "principal-till-both",
+		Roles:   []auth.Role{auth.Role(paymentsmodule.RoleCashier), auth.Role(paymentsmodule.RoleTillSupervisor)},
 		Office:  "A",
 		Offices: []auth.Office{"A"},
 	}

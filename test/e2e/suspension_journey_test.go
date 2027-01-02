@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -68,6 +69,8 @@ type journeySuspensionCase struct {
 	StartDate    string                   `json:"start_date"`
 	FinalChecker string                   `json:"final_checker"`
 	ExecutedAt   string                   `json:"executed_at"`
+	EndDate      string                   `json:"end_date"`
+	Referral     string                   `json:"referral"`
 	Checks       []journeySuspensionCheck `json:"checks"`
 }
 
@@ -239,6 +242,9 @@ type suspensionJourney struct {
 	caseRef          string
 	suspendReqRef    string
 	reactivateReqRef string
+	// terms adds fields, such as a reason code and end date, to the suspension
+	// proposal.
+	terms map[string]any
 }
 
 func (j *suspensionJourney) snapshot() suspensionJourneyState {
@@ -420,12 +426,14 @@ func (j *suspensionJourney) stepRefuseInvalidSuspensions() {
 func (j *suspensionJourney) stepRequestSuspension() {
 	t := j.t
 	j.app.syncFiling(t)
+	proposal := map[string]any{
+		"revision": 1, "proposed_state": "suspended",
+		"reason": "temporary seasonal halt", "event_date": j.today,
+	}
+	maps.Copy(proposal, j.terms)
 	rec := journeyCall(t, j.app, "request suspension", http.MethodPost,
 		"/api/v1/taxpayers/"+j.fx.TIN+"/tax-types/"+j.vatRef+"/status-requests", testTokenApplicant1,
-		journeyBody(t, "request suspension", map[string]any{
-			"revision": 1, "proposed_state": "suspended",
-			"reason": "temporary seasonal halt", "event_date": j.today,
-		}))
+		journeyBody(t, "request suspension", proposal))
 	journeyStatus(t, "request suspension", rec, http.StatusOK)
 	var request journeyTypeStatusRequest
 	journeyDecode(t, "request suspension", rec, &request)

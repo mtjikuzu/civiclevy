@@ -146,3 +146,45 @@ func TestBankEvidenceHeldOperatorStopsDelivery(t *testing.T) {
 	p.checkHandoff("confirmed:1", false)
 	p.checkEffects(false)
 }
+
+// TestBankEvidenceForeignCurrencyDoesNotSettle sends a bank report whose
+// amounts are in a currency the frozen instruction never used. The line is
+// held and nothing is paid, and the bank's later report in the right currency
+// still settles the same instruction.
+func TestBankEvidenceForeignCurrencyDoesNotSettle(t *testing.T) {
+	t.Parallel()
+	f := jp13Setup(t)
+	line := paymentFileLine{Reference: f.t2.claimRef, AmountMinor: 30050, Status: jp13StatusSettled}
+	file := uploadEvidence(t, f, pain002Spec{MessageID: "FOREIGN", Lines: []paymentFileLine{line}}, "USD")
+	if file.Applied || len(file.Holds) != 1 || file.Holds[0].Reason != "currency_mismatch" {
+		t.Fatalf("foreign currency report = %+v, want one currency_mismatch hold", file)
+	}
+	drainPaymentsDelivery(t, f.a)
+	jp13AssertInstruction(t, f, f.t2.claimRef, "sent")
+	requireJourneyEqual(t, "settlement journals", readJSONCount(t, f.a.services.PaymentsStore,
+		`SELECT count(*) FROM payments.instruction WHERE reference=$1 AND message='refund_disbursed'`, f.t2.claimRef), int64(0))
+
+	exact := jp13LoadStatus(t, f, "RIGHT-CURRENCY", jp13Day+"T12:10:00Z", []paymentFileLine{line})
+	requireJourneyEqual(t, "exact report applied", exact.Applied, true)
+	drainPaymentsDelivery(t, f.a)
+	jp13AssertInstruction(t, f, f.t2.claimRef, "settled")
+	jp13AssertClaimState(t, f, f.t2.claimRef, paymentsmodule.RefundClaimStatePaid)
+}
+
+// TestOperatorPayoutForeignCurrencyReport sends the bank's settlement for an
+// operator reimbursement in a currency the frozen batch never used. The line
+// is held and no claim is paid, and the report in the right currency settles
+// the whole reimbursement afterwards.
+func TestOperatorPayoutForeignCurrencyReport(t *testing.T) {
+	t.Parallel()
+	p := interruptedOperatorPayout(t, false)
+	foreignPack := *p.a.pack
+	foreignPack.Payments.Payouts.FileCurrency = "USD"
+	file := journeyDecodeResponse[paymentsmodule.PayoutStatusFile](t, jp13StepStatus,
+		p.a.doStatusFile(t, p.reportIn(&foreignPack, "FOREIGN", jp29Accepted, jp29Accepted)), http.StatusCreated)
+	if len(file.Holds) != 1 || file.Holds[0].Reason != "currency_mismatch" {
+		t.Fatalf("foreign currency operator report = %+v, want one currency_mismatch hold", file)
+	}
+	p.checkEffects(false)
+	p.settle()
+}
