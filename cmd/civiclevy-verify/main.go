@@ -18,12 +18,17 @@ import (
 )
 
 func main() {
-	ctx := context.Background()
 	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, client); err != nil {
+	os.Exit(execute(context.Background(), os.Args[1:], os.Stdin, os.Stdout, client))
+}
+
+// execute runs one verification and returns the process exit code.
+func execute(ctx context.Context, args []string, input io.Reader, output io.Writer, client *http.Client) int {
+	if err := run(ctx, args, input, output, client); err != nil {
 		slog.ErrorContext(ctx, "verification failed", slog.Any("error", err))
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, args []string, input io.Reader, output io.Writer, client *http.Client) error {
