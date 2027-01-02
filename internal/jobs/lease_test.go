@@ -159,3 +159,59 @@ func TestFailureCountSurvivesReclaimWithoutAdvancingProgress(t *testing.T) {
 		t.Fatalf("attempts=%d progress=%d err=%v", attempts, progress, err)
 	}
 }
+
+func TestCatchUpDistinguishesRunningAndComplete(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistry(t)
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	c := clock.NewFixedClock(now)
+	key := Key{"stage", "all", now}
+	ctx := WithCatchUp(t.Context())
+	active, err := Claim(ctx, st, c, key, now)
+	if err != nil || active == nil {
+		t.Fatalf("initial claim: %v, %v", active, err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if _, err := Claim(wait, st, c, key, now); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("live window skipped: %v", err)
+	}
+	if err := active.Complete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := Claim(ctx, st, c, key, now); err != nil || lease != nil {
+		t.Fatalf("completed stage claimed: %v, %v", lease, err)
+	}
+}
+
+func TestFenceClaimRespectsLateLease(t *testing.T) {
+	t.Parallel()
+	st := storetest.NewRegistry(t)
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	key := Key{"payments", "23", start}
+	c := clock.NewFixedClock(start.Add(leaseDuration / 2))
+	ctx := t.Context()
+	fence := func(at time.Time, want bool) {
+		t.Helper()
+		err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			got, err := FenceClaim(ctx, tx, key, start, at)
+			if got != want {
+				t.Errorf("fenced at %v = %v, want %v", at, got, want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	fence(c.Now(), false)
+	active, err := Claim(ctx, st, c, key, start)
+	if err != nil || active == nil {
+		t.Fatalf("late lease: %v, %v", active, err)
+	}
+	fence(start.Add(leaseDuration), false)
+	fence(c.Now().Add(leaseDuration), true)
+	if err := st.WithTx(ctx, active.Guard); !errors.Is(err, ErrLost) {
+		t.Fatalf("displaced worker guard: %v", err)
+	}
+}

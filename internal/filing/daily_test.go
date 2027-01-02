@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
+	"github.com/mtjikuzu/civiclevy/internal/jobs"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -464,5 +465,38 @@ func TestF2aDailyRejectsMissingDependenciesAndInvalidPack(t *testing.T) {
 	badPack.Timezone = "Not/AZone"
 	if err := filing.NewDaily(st, badPack, newDailyTestClock(inboxInstant)).RunScheduledDaily(t.Context(), ""); err == nil {
 		t.Fatal("daily with invalid pack zone succeeded")
+	}
+}
+
+func TestStartupResumesOpenAfterCrashInsideLease(t *testing.T) {
+	t.Parallel()
+	st, pack, _ := seedDailyRegistrations(t, 12, "typereg-1")
+	at := time.Date(2027, time.January, 15, 2, 0, 0, 0, time.UTC)
+	c := newDailyTestClock(at)
+	window, _, err := pack.LocalDayBounds("2027-01-15")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := jobs.Key{Job: filing.JobOpen, Scope: "all", Window: window}
+	lease, err := jobs.Claim(t.Context(), st, c, key, at)
+	if err != nil || lease == nil {
+		t.Fatalf("claim = %v, %v", lease, err)
+	}
+	// The first process never committed its opening transaction or released
+	// its lease. Restart while it is still live and let the clock cross expiry.
+	c.Set(at.Add(59 * time.Second))
+	timer := time.AfterFunc(100*time.Millisecond, func() { c.Set(at.Add(time.Minute)) })
+	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := filing.NewDaily(st, pack, c).RunScheduledDaily(ctx, "startup-catch-up"); err != nil {
+		t.Fatal(err)
+	}
+	assertOpenedObligation(t, st)
+	var token int
+	var cutoff time.Time
+	err = st.QueryRow(ctx, `SELECT token, cutoff FROM core.job_run WHERE job=$1 AND completed_at IS NOT NULL`, key.Job).Scan(&token, &cutoff)
+	if err != nil || token != 2 || !cutoff.Equal(at) {
+		t.Fatalf("resumed token=%d cutoff=%v error=%v", token, cutoff, err)
 	}
 }

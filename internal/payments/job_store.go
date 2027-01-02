@@ -46,9 +46,9 @@ func loadJobRun(ctx context.Context, db store.DBTX, id int64) (JobRun, error) {
 	return scanJobRun(db.QueryRow(ctx, `SELECT `+jobRunColumns+` FROM `+jobRunTable+` WHERE id = $1`, id))
 }
 
-func loadRunningJob(ctx context.Context, tx pgx.Tx, kind string) (JobRun, error) {
+func loadActiveJob(ctx context.Context, tx pgx.Tx, kind string) (JobRun, error) {
 	return scanJobRun(tx.QueryRow(ctx, `SELECT `+jobRunColumns+` FROM `+jobRunTable+`
-		WHERE kind = $1 AND state = $2`, kind, jobStateRunning))
+		WHERE kind = $1 AND state IN ($2, $3)`, kind, jobStateRunning, jobStateClaimed))
 }
 
 func changeJobState(ctx context.Context, tx pgx.Tx, run *JobRun, next string, at time.Time) error {

@@ -193,3 +193,24 @@ func TestDeliveryLookupPropagatesUnavailableSource(t *testing.T) {
 		t.Fatal("unavailable handoff lookup succeeded")
 	}
 }
+
+func TestHandoffRedeliveryAfterReceiverCommit(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	event := requestedEvent(t, f.Handoff("CRASH", 100))
+	event.ID = "liability-handoff-requested:HO-CRASH"
+	// The dispatcher died before acknowledging the first delivery. A
+	// deliberate Filing retry, in contrast, has its own event identity.
+	for _, id := range []string{event.ID, event.ID, event.ID + ":retry:1"} {
+		event.ID = id
+		if err := f.receiver().SendEvent(t.Context(), handoffDestination, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var replies, journals int
+	err := f.store.QueryRow(t.Context(), `SELECT count(*), (SELECT count(*) FROM ledger_journal)
+		FROM outbox WHERE subject='HO-CRASH'`).Scan(&replies, &journals)
+	if err != nil || replies != 2 || journals != 1 {
+		t.Fatalf("replies=%d journals=%d error=%v", replies, journals, err)
+	}
+}

@@ -413,7 +413,11 @@ destination supervisor can reject it.
   Repeating the same key and content returns the stored response without
   running the command again. Reusing a key with different content answers
   `409`. A reservation still in progress answers `409` with
-  `Retry-After: 1`. A `5xx` response deletes the reservation. GET and HEAD are
+  `Retry-After: 1`. After a lost response, retry with the same key and content.
+  The database commits the command and its replay response together. A retry
+  can take over an abandoned reservation after one second. An active database
+  transaction keeps ownership until it ends. A `5xx` response rolls back the
+  command and allows a retry. GET and HEAD are
   safe and repeatable. Decision POSTs without an idempotency key are not
   repeatable after success: retrying with the old revision returns `409`.
 - If PostgreSQL aborts a transaction because of a deadlock or serialization

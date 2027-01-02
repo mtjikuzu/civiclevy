@@ -33,9 +33,38 @@ type Lease struct {
 	cutoff time.Time
 }
 
+type catchUpKey struct{}
+
+// WithCatchUp makes startup wait for a running window to complete or
+// become reclaimable before advancing to dependent stages.
+func WithCatchUp(ctx context.Context) context.Context {
+	return context.WithValue(ctx, catchUpKey{}, true)
+}
+
 // Claim commits before returning. A nil lease means the window is already
 // running or complete. Reclaim retains the original cutoff and progress.
 func Claim(ctx context.Context, db *store.Store, c clock.Clock, key Key, cutoff time.Time) (*Lease, error) {
+	wait, _ := ctx.Value(catchUpKey{}).(bool)
+	for {
+		lease, err := tryClaim(ctx, db, c, key, cutoff)
+		if err != nil || lease != nil || !wait {
+			return lease, err
+		}
+		var done bool
+		err = db.QueryRow(ctx, `SELECT completed_at IS NOT NULL FROM core.job_run
+			WHERE job=$1 AND scope=$2 AND due_window=$3`, key.Job, key.Scope, key.Window).Scan(&done)
+		if err != nil || done {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func tryClaim(ctx context.Context, db *store.Store, c clock.Clock, key Key, cutoff time.Time) (*Lease, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -55,6 +84,21 @@ func Claim(ctx context.Context, db *store.Store, c clock.Clock, key Key, cutoff 
 		return nil, err
 	}
 	return l, nil
+}
+
+// FenceClaim retires a claim that may have died before creating its lease.
+// Insert an expired generation in the missing slot so a concurrent first
+// claim and this fence serialize on the same key.
+func FenceClaim(ctx context.Context, tx pgx.Tx, key Key, started, now time.Time) (bool, error) {
+	if now.Before(started.Add(leaseDuration)) {
+		return false, nil
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO core.job_run (job,scope,due_window,cutoff,expires_at)
+		VALUES ($1,$2,$3,$3,$4)
+		ON CONFLICT (job,scope,due_window) DO UPDATE SET token=job_run.token+1
+		WHERE job_run.completed_at IS NULL AND job_run.expires_at <= $4`,
+		key.Job, key.Scope, key.Window, now)
+	return tag.RowsAffected() == 1, err
 }
 
 // FenceExpired invalidates a dead generation without taking its work. An

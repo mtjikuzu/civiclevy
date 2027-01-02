@@ -39,7 +39,10 @@ info:
       method, path, query and body returns the stored response and status; no
       second command executes. Reusing a key with different content answers
       `409` with the RFC 9457 problem envelope. A still-open reservation answers
-      `409` with `Retry-After: 1`. A `5xx` response releases the reservation.
+      `409` with `Retry-After: 1`. After interruption, retry with the same key
+      and content. The command and replay response commit together. A retry can
+      take over an abandoned reservation after one second, once its transaction
+      has ended. A `5xx` response allows a retry.
       Keys are scoped to the authenticated principal.
     - The same key rules apply to operator reimbursement creation, tourist
       payouts and payout batch preparation, withdrawal, signature and cancellation.

@@ -3,10 +3,14 @@ package payments
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/jobs"
 	"github.com/mtjikuzu/civiclevy/internal/payments/remittance"
 )
 
@@ -128,4 +132,56 @@ func TestConfigureBankLinesRequiresWorkerAndMatchingPolicy(t *testing.T) {
 	if err := service.ConfigureBankLines(&copyPack, reader); !errors.Is(err, remittance.ErrNoPatterns) {
 		t.Fatalf("no patterns = %v", err)
 	}
+}
+
+func TestBankMatchingRecoversAfterCrashBeforeRunning(t *testing.T) {
+	t.Parallel()
+	for _, leased := range []bool{false, true} {
+		t.Run(fmt.Sprintf("leased=%t", leased), func(t *testing.T) {
+			t.Parallel()
+			checkBankMatchingRecovery(t, leased)
+		})
+	}
+}
+
+func checkBankMatchingRecovery(t *testing.T, leased bool) {
+	t.Helper()
+	ctx := t.Context()
+	st := openHistoryStore(t)
+	pack, c := paymentTestPack(t)
+	now := c.Now()
+	run := interruptBankMatching(t, st, c, leased)
+	restarted, err := NewJobService(ctx, st, clock.NewFixedClock(now.Add(time.Minute)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.ConfigureBankLines(pack, &statementTestReader{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.RunEvent(ctx, BankStatementLoadedEventType, now); err != nil {
+		t.Fatal(err)
+	}
+	old, err := loadJobRun(ctx, st, run.ID)
+	if err != nil || old.State != jobStateStopped || len(clearTestEvidence(t, st)) == 0 {
+		t.Fatalf("missing bank match or orphan still active: %+v, %v", old, err)
+	}
+}
+
+func interruptBankMatching(t *testing.T, st *Store, c clock.Clock, leased bool) JobRun {
+	t.Helper()
+	ctx := t.Context()
+	now := c.Now()
+	worker := newJobWorker(t, st, now)
+	run, err := worker.Start(ctx, JobBankLineMatching, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Lose the worker on either side of the separate lease commit.
+	if leased {
+		lease, err := jobs.Claim(ctx, st, c, run.leaseKey(), now)
+		if err != nil || lease == nil {
+			t.Fatalf("lease = %v, %v", lease, err)
+		}
+	}
+	return run
 }

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -251,4 +253,61 @@ func TestResolvePayoutAdaptersUsesPackDefaultsAndEnvironment(t *testing.T) {
 
 func mapGetenv(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
+}
+
+func TestPayoutChannelRestartsBeforeRename(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	temp := ".payout-handoff-" + rand.Text()
+	for _, name := range []string{temp, "PBT-1.xml", ".payout-handoff-notes", ".payout-handoff-held.xml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("held"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	channel, err := NewFilePayoutChannel(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, temp)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandoned temporary file survived restart: %v", err)
+	}
+	if err := channel.HandOff(t.Context(), paymentsmodule.PayoutHandoff{MessageID: "PBT-2", File: []byte("retry")}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 4 {
+		t.Fatalf("channel after retry = %v, %v", entries, err)
+	}
+}
+
+func TestPayoutCleanupExcludesLiveWriters(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := cleanPayoutTemps(filepath.Join(dir, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing channel: %v", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := lockPayoutDirectory(root, syscall.LOCK_SH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writer.Close() }()
+	if cleanup, err := lockPayoutDirectory(root, syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		if cleanup != nil {
+			_ = cleanup.Close()
+		}
+		t.Fatalf("cleanup did not wait for the active writer: %v", err)
+	}
+	if err := storePayoutFile(root, "missing/batch.xml", []byte("retry")); err == nil {
+		t.Fatal("confirmed an unsuccessful rename")
+	}
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := storePayoutFile(root, "batch.xml", []byte("retry")); err == nil {
+		t.Fatal("confirmed without a directory lock")
+	}
 }

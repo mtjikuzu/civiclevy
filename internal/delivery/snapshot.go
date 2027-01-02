@@ -49,10 +49,7 @@ func (d *Dispatcher) withSourceSnapshot(ctx context.Context, registry pgx.Tx, so
 // The source transaction holds the letter lock and commits the requeue and
 // history together. For Registry letters the same transaction does both jobs.
 func (d *Dispatcher) withRecoverySnapshot(ctx context.Context, source *sourceBinding, run func(tx, registry pgx.Tx) error) error {
-	return d.store.WithTx(ctx, func(ctx context.Context, registry pgx.Tx) error {
-		if _, err := registry.Exec(ctx, scopeIsolation); err != nil {
-			return err
-		}
+	return d.store.WithRepeatableRead(ctx, func(ctx context.Context, registry pgx.Tx) error {
 		return d.withSourceSnapshot(ctx, registry, source, func(tx pgx.Tx) error {
 			return run(tx, registry)
 		})

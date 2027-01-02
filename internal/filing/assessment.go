@@ -164,6 +164,12 @@ func (a *AssessmentService) AfterSubmission(ctx context.Context, returnRef strin
 	if a == nil || a.store == nil || a.pack == nil || returnRef == "" || versionNo < 1 {
 		return
 	}
+	a.store.AfterCommit(ctx, func(ctx context.Context) {
+		a.assessAfterCommit(ctx, returnRef, versionNo)
+	})
+}
+
+func (a *AssessmentService) assessAfterCommit(ctx context.Context, returnRef string, versionNo int) {
 	if err := a.assessIfSubmitted(ctx, returnRef, versionNo, nil); err == nil {
 		return
 	}

@@ -44,12 +44,18 @@ func (s *PayoutBatchService) Release(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		if conflict, ok := errors.AsType[domain.ConflictError](err); ok &&
 			conflict.Conflict().Reason == domain.ReasonBatchAlreadyReleased {
-			_ = s.handOff(ctx, reference)
+			s.handOffAfterCommit(ctx, reference)
 		}
 		return PayoutBatch{}, err
 	}
-	_ = s.handOff(ctx, reference)
+	s.handOffAfterCommit(ctx, reference)
 	return out, nil
+}
+
+func (s *PayoutBatchService) handOffAfterCommit(ctx context.Context, reference string) {
+	s.store.AfterCommit(ctx, func(ctx context.Context) {
+		_ = s.handOff(ctx, reference)
+	})
 }
 
 func (s *PayoutBatchService) releaseTx(ctx context.Context, tx pgx.Tx,
