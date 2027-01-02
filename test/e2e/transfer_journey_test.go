@@ -179,6 +179,7 @@ func TestTransferJourneyThroughProductionRoutes(t *testing.T) {
 		{"the destination supervisor cannot accept a pending case", j.refusesAcceptBeforeHandover, pending},
 		{"an independent supervisor in A hands over the case, replayed with the same key", j.handsOver, transferred},
 		{"the receiving office sees one acceptance task and the handed-over dossier", j.readsAcceptanceTaskAndDossier, transferred},
+		{"only a supervisor reads the acceptance queue or accepts, whatever else the office staff may read", j.refusesQueueBeyondSupervisors, transferred},
 		{"the sending supervisor cannot accept the case and GET is not allowed", j.refusesSendingOfficeAccept, transferred},
 		{"the destination supervisor accepts the case, replayed with the same key", j.accepts, accepted},
 		{"the destination office reads the dossier with the verified address", j.readsMovedDossier, accepted},
@@ -458,6 +459,25 @@ func j52PhysicalAddress(t *testing.T, dossier j52Dossier) j52Address {
 	}
 	t.Fatalf("dossier has no physical address: %+v", dossier.Profile.Addresses)
 	return j52Address{}
+}
+
+// refusesQueueBeyondSupervisors reads the destination acceptance queue as every
+// non-supervisor role the office has. The destination maker and checker may
+// read the handed-over dossier, but the queue and the acceptance are the
+// supervisor's alone.
+func (j *j52Journey) refusesQueueBeyondSupervisors(t *testing.T) {
+	t.Helper()
+	for _, token := range []string{testTokenApplicant1, testTokenMakerB, testTokenCheckerB, testTokenAuditorA, testTokenMakerA, testTokenCheckerA} {
+		step := token + " reads the acceptance queue"
+		resp := journeyCall(t, j.a, step, http.MethodGet, "/api/v1/transfers/acceptance-tasks", token, "")
+		journeyProblem(t, step, resp, http.StatusForbidden)
+	}
+	for _, token := range []string{testTokenMakerB, testTokenCheckerB} {
+		step := token + " accepts the transfer"
+		resp := journeyCall(t, j.a, step, http.MethodPost, j52TransferPath(j.caseRef, "accept"), token, "")
+		journeyProblem(t, step, resp, http.StatusForbidden)
+	}
+	requireJourneyEqual(t, "supervisor B still sees the task", len(j52AcceptanceTasks(t, j.a, testTokenSupervisorB)), 1)
 }
 
 func (j *j52Journey) refusesSendingOfficeAccept(t *testing.T) {

@@ -178,7 +178,7 @@ func (j *jp27Journey) openTill() {
 	opening := strings.Replace(paymentsmodule.TillSessionOpeningPath, "{session}", prepared.Reference, 1)
 	j.requireProblem("supervisor opens own session", journeyStepRequest(j.t, j.a, "supervisor opens own session",
 		http.MethodPost, opening, cast.TillSupervisor.Token, paymentsmodule.TillSessionTransitionRequest{}),
-		http.StatusForbidden, "supervisor_is_cashier", "")
+		"supervisor_is_cashier")
 	opened := journeyDecodeResponse[paymentsmodule.TillSession](j.t, "open till session",
 		journeyStepRequest(j.t, j.a, "open till session", http.MethodPost, opening, cast.Cashier.Token,
 			paymentsmodule.TillSessionTransitionRequest{}), http.StatusOK)
@@ -186,15 +186,16 @@ func (j *jp27Journey) openTill() {
 	j.session = prepared.Reference
 }
 
-func (j *jp27Journey) requireProblem(step string, resp httpResult, status int, reason, pointer string) {
+// requireProblem expects a 403 refusal carrying the reason.
+func (j *jp27Journey) requireProblem(step string, resp httpResult, reason string) {
 	j.t.Helper()
-	problem := journeyProblemResponse(j.t, step, resp, status)
+	problem := journeyProblemResponse(j.t, step, resp, http.StatusForbidden)
 	for _, issue := range problem.Errors {
-		if issue.Reason == reason && (pointer == "" || issue.Pointer == pointer) {
+		if issue.Reason == reason {
 			return
 		}
 	}
-	j.t.Fatalf("%s: errors = %+v, want reason %q pointer %q", step, problem.Errors, reason, pointer)
+	j.t.Fatalf("%s: errors = %+v, want reason %q", step, problem.Errors, reason)
 }
 
 type jp27ChequeSpec struct {
@@ -374,7 +375,7 @@ func (j *jp27Journey) dishonourRefusals(cheque string) {
 	j.t.Helper()
 	before := j.readCheque(cheque)
 	j.requireProblem("cashier dishonours a cheque", j.dishonour("cashier dishonours a cheque", cheque,
-		jp27ReasonFunds, cast.Cashier.Token), http.StatusForbidden, "role_missing", "")
+		jp27ReasonFunds, cast.Cashier.Token), "role_missing")
 	journeyAssertIssue(j.t, "unknown dishonour reason", j.dishonour("unknown dishonour reason", cheque,
 		jp27ReasonUnknown, cast.PaymentsOfficer.Token), "/reason", "dishonour_reason_unknown", "")
 	after := j.readCheque(cheque)
@@ -408,7 +409,7 @@ func (j *jp27Journey) dishonourClearedCheque() {
 	attempt := journeyStepRequest(j.t, j.a, "payments officer verifies in ledger", http.MethodPost,
 		jp5ProblemPath+problem.ProblemReference+jp5ProblemVerification, cast.PaymentsOfficer.Token,
 		map[string]any{"revision": problem.Revision, "decision": "verify"})
-	j.requireProblem("payments officer verifies in ledger", attempt, http.StatusForbidden, "role_missing", "")
+	j.requireProblem("payments officer verifies in ledger", attempt, "role_missing")
 	verified := jp5VerifyProblem(j.t, j.a, problem.ProblemReference, problem.Revision)
 	requireJourneyEqual(j.t, "verified problem state", verified.State, jp5ProblemStateReversed)
 	paymentFamilyDrain(j.t, j.a)

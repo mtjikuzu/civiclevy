@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
@@ -53,12 +54,18 @@ func (p operatorPayout) checkHandoff(want string, file bool) {
 }
 
 func (p operatorPayout) report(id, group, code string) []byte {
+	return p.reportIn(p.a.pack, id, group, code)
+}
+
+// reportIn builds the bank report with the file currency of pack, so a test
+// can send a report the bank wrote in a currency the frozen batch never used.
+func (p operatorPayout) reportIn(pack *countrypack.Pack, id, group, code string) []byte {
 	spec := pain002Spec{MessageID: id, OriginalMessageID: p.batch, CreatedOn: jp29StatusCreated, GroupStatus: group}
 	if code != "" {
 		spec.CreatedOn = "2026-12-20T13:00:00Z"
 		spec.Lines = []paymentFileLine{{Reference: p.ref, Status: code, AmountMinor: 60000, ValueOn: jp29DayTwenty}}
 	}
-	return pain002Status(p.a.pack, spec)
+	return pain002Status(pack, spec)
 }
 
 func (p operatorPayout) applyReport(data []byte) {
