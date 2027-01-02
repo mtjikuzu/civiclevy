@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
@@ -59,11 +60,21 @@ func TestObservedPollRetainsSinkAndHookFailures(t *testing.T) {
 	event := commitEvent(t, st, transition("observe", "application_submitted", "draft", "submitted"))
 	failure := errors.New("sink down")
 	hook := errors.New("hook down")
-	sender := SenderFunc(func(context.Context, string, outbox.Event) error { return failure })
+	// Outlast the window in which a poll waits for its source, as a loaded CI
+	// runner does, so the first observed poll reports the source in flight.
+	sender := SenderFunc(func(context.Context, string, outbox.Event) error {
+		time.Sleep(250 * time.Millisecond)
+		return failure
+	})
 	cfg := testConfig()
 	cfg.MaxAttempts = 1
 	d := NewDispatcher(st, newTestClock(testInstant), cfg, testRegistry(t, map[string]Sender{"local": sender}))
 	d.RunObserved(ctx, func(result Result, err error) {
+		// A slow first pass stays in flight and reports nothing yet. Wait for
+		// the poll that collects its result.
+		if len(result.InFlightSources) > 0 && result.DeadLettered == 0 {
+			return
+		}
 		cancel()
 		if !errors.Is(err, hook) || result.DeadLettered != 1 || result.Deliveries[0].Error != failure.Error() {
 			t.Errorf("poll = %+v, %v", result, err)
