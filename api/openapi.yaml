@@ -8832,7 +8832,7 @@ paths:
       operationId: get_api_v1_operator_reimbursements_reimbursement
       tags: [Payments]
       summary: Read an operator reimbursement
-      description: Returns one operator reimbursement with its claim lines, total, state, payout batch reference and instruction state. A bank rejection leaves an unpaid reimbursement pending with a failed instruction and its claims reserved for reconciliation. Rejection after confirmation reverses each paid claim and its credit. Later acceptance or settlement cannot pay the failed instruction. A cancelled reimbursement retains its original lines. Payments staff roles may read it.
+      description: Returns one operator reimbursement with its claim lines, total, state, payout batch reference and instruction state. A bank rejection leaves an unpaid reimbursement pending with a failed instruction and its claims reserved until a treasury officer closes it. Rejection after confirmation reverses each paid claim and its credit. Later acceptance or settlement cannot pay the failed instruction. A cancelled reimbursement retains its original lines. Payments staff roles may read it.
       parameters:
         - {name: reimbursement, in: path, required: true, schema: {type: string}, example: ORR-1}
       x-access-policy:
@@ -8867,6 +8867,56 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/operator-reimbursements/{reimbursement}/closure:
+    post:
+      operationId: post_api_v1_operator_reimbursements_reimbursement_closure
+      tags: [Payments]
+      summary: Close an operator reimbursement the bank rejected or returned
+      description: A treasury officer with release_payout closes a pending operator reimbursement whose payout instruction the bank rejected, recalled or left unclaimed, and records the reason. The reimbursement moves to cancelled and its claims are released, so the operator can request them again with a new reimbursement. The bank outcome and any reversed credit are not changed and no money moves. A reimbursement that is confirmed, prepared, or awaiting the bank answers 409 invalid_state, as does one whose credit reversal Accounting has not yet answered. A reason that is missing or longer than 500 characters answers 422 at /reason. Closing a reimbursement that is already cancelled returns it again without a second audit record. A caller without the release payout role receives 403 role_missing and an unknown reimbursement answers 404.
+      parameters:
+        - {name: reimbursement, in: path, required: true, schema: {type: string}, example: ORR-1}
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout closes an operator reimbursement whose payout the bank rejected or returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseOperatorReimbursementRequest' }
+            example:
+              reason: The bank rejected the file. The operator will request the claims again.
+      responses:
+        '200':
+          description: Operator reimbursement, cancelled with its claims released
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorReimbursement' }
+              example:
+                reference: ORR-1
+                state: cancelled
+                operator: operator-example
+                payout_account_reference: payout-example1234
+                payout_batch_reference: PBT-1
+                payout_instruction_state: failed
+                total: '600.00'
+                currency: example
+                claims:
+                  - {claim_reference: touristclaim-example1, amount: '100.00'}
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/tourist-claim-batches:
     post:
       operationId: post_api_v1_tourist_claim_batches
@@ -21818,6 +21868,12 @@ components:
           minItems: 1
           items: {type: string, minLength: 1}
           description: References of the operator's exit-validated, unpaid tourist claims with payout mode operator.
+    CloseOperatorReimbursementRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500, description: Why the reimbursement is closed.}
     OperatorReimbursementClaim:
       type: object
       additionalProperties: false

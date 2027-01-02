@@ -948,6 +948,7 @@ claim they made or approved, or sign a batch containing that claim.
 | GET | `/api/v1/tourist-claim-batches/{batch}` | `get_api_v1_tourist_claim_batches_batch` |
 | POST | `/api/v1/operator-reimbursements` | `post_api_v1_operator_reimbursements` |
 | GET | `/api/v1/operator-reimbursements/{reimbursement}` | `get_api_v1_operator_reimbursements_reimbursement` |
+| POST | `/api/v1/operator-reimbursements/{reimbursement}/closure` | `post_api_v1_operator_reimbursements_reimbursement_closure` |
 | POST | `/api/v1/agency-claims` | `post_api_v1_agency_claims` |
 | GET | `/api/v1/agency-claims/{agency_claim}` | `get_api_v1_agency_claims_agency_claim` |
 | POST | `/api/v1/agency-claims/{agency_claim}/decision` | `post_api_v1_agency_claims_agency_claim_decision` |
@@ -1904,7 +1905,8 @@ the ledger. A later settlement updates the instruction and batch without
 paying the claims again. A rejection before confirmation leaves the claims
 unpaid. A rejection after confirmation, or a return after settlement, reverses
 each claim's credit and moves each claim back to `exit_validated`. The
-reimbursement returns to `pending` with its claims reserved for reconciliation.
+reimbursement returns to `pending` with its claims reserved until a treasury
+officer closes it.
 An attempt to reimburse a reserved claim answers `409 invalid_state` at
 `/claims`. An already paid claim still answers `409 claim_already_paid`.
 
@@ -1917,10 +1919,22 @@ reimbursement, its claim lines, total, state, payout batch reference and
 `payout_instruction_state` to payments staff roles. A bank rejection of
 the group or the individual instruction marks the instruction `failed`
 and records `RJCT` in its history. An unpaid reimbursement stays `pending`
-for reconciliation. A later acceptance or settlement cannot pay it.
-The claims remain reserved. Another reimbursement request answers
-`409 claim_already_paid` and an individual payout answers `409 invalid_state`.
+until a treasury officer closes it. A later acceptance or settlement cannot
+pay it. The claims remain reserved until then. Another reimbursement request
+answers `409 invalid_state` and an individual payout answers `409 invalid_state`.
 A rejection after confirmation does not reverse an existing posting.
+
+A treasury officer with `release_payout` closes a pending reimbursement whose
+payout the bank rejected, recalled or left unclaimed with
+`POST /api/v1/operator-reimbursements/{reimbursement}/closure` and a `reason`
+of up to 500 characters. The reimbursement becomes `cancelled`, its claims are
+released and the reason is kept in its audit history. The bank outcome and any
+reversed credit stay as they were and no money moves. The operator then
+requests the unpaid claims again with a new reimbursement. A reimbursement
+that is confirmed, prepared or awaiting the bank answers `409 invalid_state`,
+as does one whose credit reversal Accounting has not answered. A missing
+`reason` answers `422` at `/reason`. Closing a reimbursement that is already
+`cancelled` returns it again and writes no second audit record.
 
 ### Bulk claim files
 

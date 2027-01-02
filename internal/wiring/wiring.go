@@ -559,6 +559,7 @@ func operatorReimbursementRoutes(st *store.Store, pack *countrypack.Pack, c cloc
 	return []server.Option{
 		server.WithRoute(paymentsmodule.OperatorReimbursementsPath, handler),
 		server.WithRoute(paymentsmodule.OperatorReimbursementPath, handler),
+		server.WithRoute(paymentsmodule.OperatorReimbursementClosurePath, handler),
 	}
 }
 

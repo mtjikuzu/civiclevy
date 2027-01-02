@@ -9,6 +9,7 @@ CivicLevy is in early development and is not ready for live data. The only count
 
 ### Added
 
+- A treasury officer can close an operator reimbursement whose payout the bank rejected or returned with `POST /api/v1/operator-reimbursements/{reimbursement}/closure`. The reimbursement is cancelled with a recorded reason, its claims are released so the operator can request them again, and the bank outcome and any reversed credit stay unchanged.
 - A hosting kit for a public demo under `demo/hosting`: a rate-limiting reverse proxy with a short landing page, memory and CPU caps and restart policies for every container, a nightly reset of the demo to fresh fictional data, and a check that runs in CI.
 
 ## [0.3.0] - 2026-12-28

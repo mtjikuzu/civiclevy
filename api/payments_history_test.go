@@ -120,6 +120,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/tourist-claims/{}/inspection":                      observeTouristInspectionHistory,
 		"POST /api/v1/tourist-claims/{}/payout":                          observeTouristPayoutHistory,
 		"POST /api/v1/operator-reimbursements":                           observeOperatorReimbursementHistory,
+		"POST /api/v1/operator-reimbursements/{}/closure":                observeOperatorReimbursementClosureHistory,
 		"POST /api/v1/payout-accounts":                                   observePayoutAccountRegistrationHistory,
 		"POST /api/v1/payout-accounts/{}/verification":                   observePayoutAccountVerificationHistory,
 		"POST /api/v1/payout-accounts/{}/third-party-approval":           observePayoutAccountThirdPartyApprovalHistory,
@@ -1482,12 +1483,22 @@ func observeTouristPayoutHistory(t *testing.T) bool {
 	return true
 }
 
-func observeOperatorReimbursementHistory(t *testing.T) bool {
+const (
+	operatorReimbursementHistoryToken     = "operator-reimb-history"
+	operatorReimbursementHistoryPrincipal = "principal-operator-history"
+	operatorReimbursementHistoryTreasury  = "operator-reimb-treasury"
+	operatorReimbursementHistoryPath      = "/api/v1/operator-reimbursements"
+)
+
+// Seed an operator, a verified payout account and one validated claim, then
+// let the operator claim its reimbursement.
+func requestOperatorReimbursementForHistory(t *testing.T) (*testEnv, string) {
 	t.Helper()
-	const token = "operator-reimb-history"
-	const principal = "principal-operator-history"
+	token, principal := operatorReimbursementHistoryToken, operatorReimbursementHistoryPrincipal
 	env := newTestEnv(t, map[string]auth.Principal{
 		token: {ID: domain.PrincipalID(principal), Roles: []auth.Role{"refund_operator"}},
+		operatorReimbursementHistoryTreasury: {ID: operatorReimbursementHistoryTreasury,
+			Roles: []auth.Role{"treasury_officer"}},
 	})
 	at := env.clock.Now().UTC()
 	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.refund_operator
@@ -1525,11 +1536,45 @@ func observeOperatorReimbursementHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	body := `{"payout_account_reference":"payout-history","claims":["CLM-REIMB"]}`
-	payoutHistoryRequest(t, env, token, "/api/v1/operator-reimbursements", body, http.StatusCreated)
+	var created historyClaimReference
+	response := payoutHistoryRequest(t, env, token, operatorReimbursementHistoryPath, body, http.StatusCreated)
+	if json.Unmarshal([]byte(response), &created) != nil || created.Reference == "" {
+		t.Fatalf("operator reimbursement = %s", response)
+	}
+	return env, created.Reference
+}
+
+func observeOperatorReimbursementHistory(t *testing.T) bool {
+	t.Helper()
+	env, _ := requestOperatorReimbursementForHistory(t)
 	var count int
 	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
 		WHERE target_kind='operator_reimbursement'
-		  AND action='operator_reimbursement_requested' AND actor=$1`, principal).Scan(&count); err != nil {
+		  AND action='operator_reimbursement_requested' AND actor=$1`,
+		operatorReimbursementHistoryPrincipal).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
+}
+
+// The bank rejected the payout, so an officer closes the reimbursement.
+func observeOperatorReimbursementClosureHistory(t *testing.T) bool {
+	t.Helper()
+	env, reference := requestOperatorReimbursementForHistory(t)
+	for _, state := range []string{"sent", "failed"} {
+		if _, err := env.payments.Exec(t.Context(),
+			`UPDATE payments.payout_instruction SET state=$2 WHERE operator_reimbursement_reference=$1`,
+			reference, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payoutHistoryRequest(t, env, operatorReimbursementHistoryTreasury,
+		operatorReimbursementHistoryPath+"/"+reference+"/closure", `{"reason":"bank rejected the file"}`, http.StatusOK)
+	var count int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='operator_reimbursement'
+		  AND action='operator_reimbursement_closed' AND actor=$1`,
+		operatorReimbursementHistoryTreasury).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count == 1
