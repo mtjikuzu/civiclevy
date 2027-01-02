@@ -34,6 +34,7 @@ const (
 	operatorReimbursementClaimOwnerDetail  = "The claim belongs to another operator."
 	operatorReimbursementClaimPaidDetail   = "The claim has already been paid or claimed."
 	operatorReimbursementClaimExitDetail   = "The claim's exit must be validated before reimbursement."
+	operatorReimbursementClaimQueuedDetail = "The claim already has a payout in progress."
 	operatorReimbursementNoAmountDetail    = "The claim has no positive refundable VAT."
 	operatorReimbursementCommissionDetail  = "The operator's commission exceeds the pack cap."
 	operatorReimbursementConfirmField      = "confirmed_at"
@@ -131,6 +132,9 @@ func operatorReimbursementClaimRefusal(row storedTouristClaim, actor domain.Prin
 	case TouristClaimStatePaid:
 		return domain.NewConflict(domain.ReasonClaimAlreadyPaid, pointer,
 			operatorReimbursementClaimPaidDetail)
+	case TouristClaimStatePayoutQueued:
+		return domain.NewConflict(domain.ReasonInvalidState, pointer,
+			operatorReimbursementClaimQueuedDetail)
 	default:
 		return domain.NewConflict(domain.ReasonExitNotValidated, pointer,
 			operatorReimbursementClaimExitDetail)
