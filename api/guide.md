@@ -1888,7 +1888,8 @@ mode returns `409 invalid_state` at its list position, such as `/claims/1`.
 A refused list creates no reimbursement or payout instruction. The request
 reserves every listed claim as soon as it succeeds. An individual payout
 already queued for any claim prevents the entire reimbursement with
-`409 exit_not_validated` at that claim.
+`409 invalid_state` at that claim, the same reason that answers a payout of a
+claim reserved for a reimbursement.
 
 If an existing reimbursement includes a claim with another payout mode,
 release and confirmation return `409 invalid_state`. The claim stays

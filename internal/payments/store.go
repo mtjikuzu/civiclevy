@@ -20,6 +20,7 @@ func OpenStore(ctx context.Context, url string, opts ...store.Option) (*Store, e
 		store.WithMigrations(Migrations()),
 		store.WithSchemaBootstrap(Schema),
 		store.WithRuntimeGrants(paymentsmigrations.CoreAccess),
+		store.WithBeforeMigrate(CheckCardReceipts),
 	}
 	options = append(options, opts...)
 	return store.New(ctx, url, options...)

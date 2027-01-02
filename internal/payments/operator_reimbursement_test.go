@@ -847,3 +847,26 @@ func TestTouristReleaseRechecksFrozenInstruction(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorReimbursementRefusesClaimQueuedForDirectPayoutAsInvalidState(t *testing.T) {
+	t.Parallel()
+	rt := newOperatorReimbursementRuntime(t)
+	queued := rt.validatedClaim(t, "INV-1", "100.00")
+	free := rt.validatedClaim(t, "INV-2", "200.00")
+	rec := payoutHTTP(t, NewTouristPayoutHandler(rt.store, rt.pack, rt.clock), payoutOfficerPrincipal(),
+		http.MethodPost, TouristClaimsPath+"/"+queued.Reference+"/payout", bankAccountPayoutBody(rt.account.Reference))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("queue direct payout = %d %s", rec.Code, rec.Body)
+	}
+	rec = rt.post(t, rt.operatorAct,
+		operatorReimbursementBody(rt.account.Reference, free.Reference, queued.Reference))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("reimbursement with a queued claim = %d %s", rec.Code, rec.Body)
+	}
+	var problem api.Problem
+	if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || len(problem.Errors) != 1 ||
+		problem.Errors[0].Pointer != "/claims/1" || problem.Errors[0].Reason != "invalid_state" ||
+		strings.Contains(rec.Body.String(), "exit_not_validated") {
+		t.Fatalf("problem = %+v, %v", problem, err)
+	}
+}

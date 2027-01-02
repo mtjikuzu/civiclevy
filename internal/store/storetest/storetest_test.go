@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/url"
 	"strings"
 	"sync"
@@ -965,5 +966,25 @@ func TestRaceOnRowDoesNotStartCommandsWithoutLock(t *testing.T) {
 	err = raceOnRow(ctx, st, `SELECT $1::text`, "cancel", cancel, unexpected)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled wait: %v", err)
+	}
+}
+
+func TestMigrationsThroughKeepsOnlyTheOlderFiles(t *testing.T) {
+	t.Parallel()
+	all := fstest.MapFS{
+		"00001_a.sql": &fstest.MapFile{Data: []byte("one")},
+		"00002_b.sql": &fstest.MapFile{Data: []byte("two")},
+		"00010_c.sql": &fstest.MapFile{Data: []byte("ten")},
+	}
+	older := MigrationsThrough(t, all, 2)
+	entries, err := fs.ReadDir(older, ".")
+	if err != nil || len(entries) != 2 || entries[0].Name() != "00001_a.sql" || entries[1].Name() != "00002_b.sql" {
+		t.Fatalf("entries = %v, %v", entries, err)
+	}
+	if data, err := fs.ReadFile(older, "00002_b.sql"); err != nil || string(data) != "two" {
+		t.Fatalf("contents = %q, %v", data, err)
+	}
+	if entries, err := fs.ReadDir(MigrationsThrough(t, all, 0), "."); err != nil || len(entries) != 0 {
+		t.Fatalf("version 0 kept %v, %v", entries, err)
 	}
 }

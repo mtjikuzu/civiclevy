@@ -129,7 +129,7 @@ func TestOperatorReimbursementClaimRefusal(t *testing.T) {
 		}, actor: actor, code: domain.ReasonExitNotValidated},
 		{name: "payout queued", row: storedTouristClaim{
 			OperatorPrincipal: string(actor), State: TouristClaimStatePayoutQueued,
-		}, actor: actor, code: domain.ReasonExitNotValidated},
+		}, actor: actor, code: domain.ReasonInvalidState},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

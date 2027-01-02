@@ -86,6 +86,7 @@ type Store struct {
 	bootstrapSchema string
 	runtimeGrants   string
 	versionTable    string
+	beforeMigrate   func(context.Context, *sql.DB) error
 }
 
 // DBTX is the subset of a database handle or transaction that queries and
@@ -114,6 +115,16 @@ type storeConfig struct {
 	runtimeRole     string
 	bootstrapSchema string
 	runtimeGrants   string
+	beforeMigrate   func(context.Context, *sql.DB) error
+}
+
+// WithBeforeMigrate registers a check that Init runs on the migration
+// connection after the schema bootstrap and before any migration is applied.
+// A module uses it to refuse an upgrade whose data the pending migrations
+// cannot accept, with an error that names what to fix. The check must not
+// change data.
+func WithBeforeMigrate(check func(context.Context, *sql.DB) error) Option {
+	return func(c *storeConfig) { c.beforeMigrate = check }
 }
 
 // WithMigrations overrides the embedded migration set with fsys. The
@@ -266,6 +277,7 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		bootstrapSchema: cfg.bootstrapSchema,
 		runtimeGrants:   cfg.runtimeGrants,
 		versionTable:    cfg.versionTable,
+		beforeMigrate:   cfg.beforeMigrate,
 	}
 	expected, err := s.expectedVersion()
 	if err != nil {
@@ -283,6 +295,11 @@ func (s *Store) Init(ctx context.Context) error {
 	if s.bootstrapSchema != "" {
 		if err := s.ensureSchema(ctx); err != nil {
 			return fmt.Errorf("ensure %s schema: %w", s.bootstrapSchema, err)
+		}
+	}
+	if s.beforeMigrate != nil {
+		if err := s.beforeMigrate(ctx, s.db); err != nil {
+			return fmt.Errorf("upgrade check: %w", err)
 		}
 	}
 	if _, err := s.provider.Up(ctx); err != nil {

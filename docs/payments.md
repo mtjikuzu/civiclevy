@@ -257,6 +257,63 @@ target is a ready service within 15 minutes. Rehearse restoration on an
 isolated copy with the same pack edition, deployment settings and migration
 version before launch.
 
+## Upgrading a database with a duplicate card receipt
+
+A card payout reserves its receipt when it is recorded, and migration
+`00211` enforces that with a unique index on the receipt digest. A database
+that ran an older build can already hold two card payouts with the same
+`evidence_sha256`, for example when a desk officer pasted one receipt for two
+claims. The index cannot be built over them, so the upgrade is refused before
+any Payments migration runs. A new installation is not affected.
+
+**Check before upgrading.** With the new build and the database's
+`DATABASE_URL`, run:
+
+```sh
+civiclevy upgrade-preflight
+```
+
+The command only reads. It exits 0 and prints `no blockers found` when the
+upgrade can proceed. It exits 1 and lists every receipt digest recorded on
+more than one card payout, with each claim, amount, state, recording officer
+and time, when it cannot. Payouts by cash desk are not affected.
+
+**What a blocked start looks like.** The service keeps listening, `/healthz`
+answers 200 and `/readyz` answers 503. The start-up log carries `database
+initialisation failed` with `payments upgrade blocked` and the first receipts
+and claims. Payments stays at its earlier migration version and no data has
+changed, so nothing needs to be rolled back.
+
+**Reconcile each receipt.** Compare the listed payouts with the card
+processor's records and decide which claim the receipt really belongs to. Every
+other payout on that digest needs its own genuine receipt digest, the SHA-256
+of the receipt the processor issued for it, in lowercase hexadecimal. Take a
+database backup, then run this as the schema owner (`civiclevy_owner` or a
+superuser), one payout at a time. The service's own role has no right to change
+this column, by design:
+
+```sql
+BEGIN;
+UPDATE payments.tourist_payout
+   SET evidence_sha256 = '<the payout''s own 64-digit receipt digest>'
+ WHERE claim = '<claim reference>'
+   AND mode = 'card'
+   AND evidence_sha256 = '<the shared digest>';
+COMMIT;
+```
+
+The statement must change exactly one row. It does not touch the claim, the
+amount or the ledger. Record the correction, who made it and the processor
+evidence in your change log. Do not invent a digest, and do not delete a
+payout. If a payout has no receipt of its own, for example because the card was
+never charged for it or was charged twice, settle that with the finance owner
+and the processor first. The upgrade stays blocked until every card payout
+holds a digest of its own.
+
+**Finish.** Run `civiclevy upgrade-preflight` again until it exits 0, then
+restart the service. Migrations `00211` to `00213` apply, `/readyz` answers 200
+and Payments reports its new migration version.
+
 ## Where to read next
 
 - [ADR 0008](adr/0008-payments-model.md) for the module boundary and decisions.

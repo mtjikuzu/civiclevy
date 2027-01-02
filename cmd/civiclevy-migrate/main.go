@@ -19,11 +19,16 @@ import (
 const opPreview = "preview"
 
 func main() {
-	ctx := context.Background()
-	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil {
+	os.Exit(execute(context.Background(), os.Args[1:], os.Stdin, os.Stdout))
+}
+
+// execute runs one request and returns the process exit code.
+func execute(ctx context.Context, args []string, input io.Reader, output io.Writer) int {
+	if err := run(ctx, args, input, output); err != nil {
 		slog.ErrorContext(ctx, "migration request failed", slog.Any("error", err))
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run(ctx context.Context, args []string, input io.Reader, output io.Writer) error {
