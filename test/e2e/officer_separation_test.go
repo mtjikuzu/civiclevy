@@ -161,7 +161,7 @@ func TestTaskNoticeAccessFollowsOfficerRoles(t *testing.T) {
 			step := tc.name + " " + method
 			journeyProblem(t, step, noticeRequest(t, a, step, method, id, tc.token, "deny-"+tc.token), http.StatusForbidden)
 		}
-		if got := journeyCount(t, a, `SELECT count(*) FROM task_notice WHERE acknowledged_at IS NOT NULL`); got != 0 {
+		if journeyCount(t, a, `SELECT count(*) FROM task_notice WHERE acknowledged_at IS NOT NULL`) != 0 {
 			t.Fatalf("%s acknowledged the notice", tc.name)
 		}
 	}

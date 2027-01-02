@@ -35,6 +35,18 @@ type killedProcess struct {
 	admin *pgx.Conn
 }
 
+// crashScenario describes one kill: the test whose child branch runs, the
+// statement the trigger stalls, and when the child's clock starts.
+type crashScenario struct {
+	db      *testDatabase
+	test    string
+	table   string // table whose updates stall
+	trigger string // WHEN condition of the stalling trigger
+	ready   string // optional query that must return true before the kill
+	instant time.Time
+	env     []string // extra child environment
+}
+
 // killServiceProcess starts a child process that runs the named test's child
 // branch against the shared database, stalls it inside a statement that the
 // trigger blocks on an advisory lock only this parent holds, waits until the
@@ -42,10 +54,9 @@ type killedProcess struct {
 // dead client's session. The stalled statement's transaction rolls back, so the
 // child's work stops exactly at the trigger, while everything it committed
 // before stays committed.
-func killServiceProcess(t *testing.T, db *testDatabase, owner *app, test, table, trigger, ready string,
-	instant time.Time, extraEnv ...string,
-) killedProcess {
+func killServiceProcess(t *testing.T, owner *app, k crashScenario) killedProcess {
 	t.Helper()
+	db, test, table, trigger, ready, instant := k.db, k.test, k.table, k.trigger, k.ready, k.instant
 	execAsOwner(t, owner, `CREATE FUNCTION stall_crash() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN PERFORM pg_advisory_xact_lock(`+"7310201"+`); RETURN NEW; END; $$;
 		CREATE TRIGGER stall_crash BEFORE UPDATE ON `+table+`
@@ -66,7 +77,7 @@ func killServiceProcess(t *testing.T, db *testDatabase, owner *app, test, table,
 	child := exec.CommandContext(context.Background(), binary, "-test.run=^"+test+"$")
 	child.Env = append(os.Environ(), crashChildEnv+"="+test, crashDatabaseEnv+"="+db.url,
 		crashInstantEnv+"="+instant.Format(time.RFC3339Nano))
-	child.Env = append(child.Env, extraEnv...)
+	child.Env = append(child.Env, k.env...)
 	var output bytes.Buffer
 	child.Stdout, child.Stderr = &output, &output
 	if err := child.Start(); err != nil {
@@ -158,8 +169,11 @@ func TestStartupResumesDailyStageAfterProcessKillInsideLease(t *testing.T) {
 
 	// The open stage stalls inside its transaction, after the child has
 	// claimed the lease.
-	killed := killServiceProcess(t, db, a, name, "filing.obligation", "OLD.state = 'scheduled' AND NEW.state = 'open'",
-		`SELECT count(*) = 1 FROM core.job_run WHERE job = 'filing_open' AND completed_at IS NULL`, instant)
+	killed := killServiceProcess(t, a, crashScenario{
+		db: db, test: name, table: "filing.obligation", instant: instant,
+		trigger: "OLD.state = 'scheduled' AND NEW.state = 'open'",
+		ready:   `SELECT count(*) = 1 FROM core.job_run WHERE job = 'filing_open' AND completed_at IS NULL`,
+	})
 	storedState := func() string {
 		var state string
 		if err := killed.admin.QueryRow(t.Context(), `SELECT state FROM filing.obligation
@@ -246,9 +260,10 @@ func TestHandoffRedeliveryAfterProcessKillIsAnsweredOnce(t *testing.T) {
 	instant := a.clock.Now()
 	a.stopForRestart(t)
 
-	killServiceProcess(t, db, a, name, "filing.event_delivery",
-		"NEW.state = 'acknowledged' AND NEW.destination = 'accounting' AND NEW.event_id = '"+request.ID+"'",
-		"", instant)
+	killServiceProcess(t, a, crashScenario{
+		db: db, test: name, table: "filing.event_delivery", instant: instant,
+		trigger: "NEW.state = 'acknowledged' AND NEW.destination = 'accounting' AND NEW.event_id = '" + request.ID + "'",
+	})
 
 	// Accounting committed the posting and the reply before the kill.
 	admin, err := pgx.Connect(t.Context(), db.url)
@@ -324,8 +339,11 @@ func TestPayoutChannelRecoversAfterProcessKill(t *testing.T) {
 	p := operatorPayout{j, reimbursement.Reference, reimbursement.PayoutBatchReference, dir}
 	j.a.stopForRestart(t)
 
-	killServiceProcess(t, &testDatabase{url: j.a.dbURL}, j.a, name, "payments.payout_handoff", "NEW.state = 'confirmed'", "", instant,
-		crashChannelEnv+"="+dir, crashBatchEnv+"="+p.batch)
+	killServiceProcess(t, j.a, crashScenario{
+		db: &testDatabase{url: j.a.dbURL}, test: name, table: "payments.payout_handoff", instant: instant,
+		trigger: "NEW.state = 'confirmed'",
+		env:     []string{crashChannelEnv + "=" + dir, crashBatchEnv + "=" + p.batch},
+	})
 	// The bank's file is complete, and the database still has the handoff open.
 	frozen := readFrozenPayout(t, j.a.dbURL, p.batch)
 	if got := jp12ChannelFile(t, dir, p.batch); len(frozen) == 0 || !bytes.Equal(got, frozen) {
