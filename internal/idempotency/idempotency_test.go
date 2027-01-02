@@ -537,52 +537,61 @@ func TestRetryAfterCrashBeforeResponseStorage(t *testing.T) {
 		t.Run(point, func(t *testing.T) {
 			t.Parallel()
 			st := storetest.NewRegistry(t)
-			post := func(kill string) *httptest.ResponseRecorder {
-				t.Helper()
-				rec := httptest.NewRecorder()
-				handler := New(st).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if kill == "reserved" {
-						panic(http.ErrAbortHandler)
-					}
-					err := st.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
-						_, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('one command')")
-						return err
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					if kill == "written" {
-						panic(http.ErrAbortHandler)
-					}
-					if kill == "committed" {
-						st.AfterCommit(r.Context(), func(context.Context) { panic(http.ErrAbortHandler) })
-					}
-					w.WriteHeader(http.StatusCreated)
-					_, _ = w.Write([]byte("receipt"))
-				}))
-				handler.ServeHTTP(rec, newRequest(t, http.MethodPost, "{}", "lost", principal()))
-				return rec
-			}
-			func() {
-				defer func() {
-					if got, _ := recover().(error); !errors.Is(got, http.ErrAbortHandler) {
-						t.Fatalf("interruption = %v", got)
-					}
-				}()
-				post(point)
-			}()
-			if _, err := st.Exec(t.Context(), "UPDATE idempotency_record SET created_at=now()-interval '2 days'"); err != nil {
-				t.Fatal(err)
-			}
-			for range 2 {
-				if rec := post(""); rec.Code != http.StatusCreated || rec.Body.String() != "receipt" {
-					t.Fatalf("retry = %d %s", rec.Code, rec.Body)
-				}
-			}
-			if count, err := st.CountRows(t.Context()); err != nil || count != 1 {
-				t.Fatalf("committed writes = %d, %v", count, err)
-			}
+			interruptCrashProbe(t, st, point)
+			checkCrashRetries(t, st)
 		})
+	}
+}
+
+func postCrashProbe(t *testing.T, st *store.Store, kill string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	handler := New(st).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if kill == "reserved" {
+			panic(http.ErrAbortHandler)
+		}
+		err := st.WithTx(r.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('one command')")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kill == "written" {
+			panic(http.ErrAbortHandler)
+		}
+		if kill == "committed" {
+			st.AfterCommit(r.Context(), func(context.Context) { panic(http.ErrAbortHandler) })
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("receipt"))
+	}))
+	handler.ServeHTTP(rec, newRequest(t, http.MethodPost, "{}", "lost", principal()))
+	return rec
+}
+
+func interruptCrashProbe(t *testing.T, st *store.Store, point string) {
+	t.Helper()
+	defer func() {
+		if got, _ := recover().(error); !errors.Is(got, http.ErrAbortHandler) {
+			t.Fatalf("interruption = %v", got)
+		}
+	}()
+	postCrashProbe(t, st, point)
+}
+
+func checkCrashRetries(t *testing.T, st *store.Store) {
+	t.Helper()
+	if _, err := st.Exec(t.Context(), "UPDATE idempotency_record SET created_at=now()-interval '2 days'"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if rec := postCrashProbe(t, st, ""); rec.Code != http.StatusCreated || rec.Body.String() != "receipt" {
+			t.Fatalf("retry = %d %s", rec.Code, rec.Body)
+		}
+	}
+	if count, err := st.CountRows(t.Context()); err != nil || count != 1 {
+		t.Fatalf("committed writes = %d, %v", count, err)
 	}
 }
 
